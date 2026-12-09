@@ -22,6 +22,9 @@ READY_SCRIPT = ("pebble.send_and_read(protocol.AppRunState(data=protocol.AppRunS
                 f"protocol.AppRunState, timeout=10); print({READY_MARKER!r})\n")
 REBOOT_LIMIT = 90
 SETTLE = 5
+# The firmware can reset with "Event Queue Full" when an install lands within
+# about 20-30 s of a boot, so installs wait until it has been up this long.
+MIN_UPTIME = 60
 
 
 def pebble(*args, timeout=TIMEOUT, input=None):
@@ -55,6 +58,28 @@ def wait_until_ready(platform, label):
     return False
 
 
+def settle_after_boot(capture, booted_at, boots, platform, label):
+    """Wait until the firmware has been up MIN_UPTIME s; a reboot restarts the wait.
+
+    Returns the updated (booted_at, boots).
+    """
+    remaining = MIN_UPTIME - (time.monotonic() - booted_at)
+    if remaining > 0:
+        print(f"{label}: waiting {remaining:.0f} s until the firmware has been up "
+              f"{MIN_UPTIME} s", flush=True)
+    while time.monotonic() - booted_at < MIN_UPTIME:
+        time.sleep(1)
+        current = capture.boots() if capture else boots
+        if current > boots:
+            reasons = capture.reset_reasons() if capture else []
+            print(f"{label}: firmware rebooted while settling", flush=True)
+            for reason in reasons:
+                print(f"    reset reason: {reason}", flush=True)
+            wait_until_ready(platform, label)
+            booted_at, boots = time.monotonic(), current
+    return booted_at, boots
+
+
 def tail(text, lines=20):
     return "\n".join(f"    {line}" for line in text.splitlines()[-lines:])
 
@@ -81,11 +106,11 @@ def main(argv=None):
 
     capture = None
     need_boot = True
+    booted_at, boots_seen = time.monotonic(), 0
     records = []
     success = False
     for attempt in range(1, args.attempts + 1):
         started = time.monotonic()
-        boots_before = capture.boots() if capture else 0
         returncode, output = 0, ""
         if need_boot:
             returncode, output = pebble("emu-set-location", "--emulator", platform,
@@ -98,13 +123,20 @@ def main(argv=None):
                     capture = state.ConsoleCapture(platform, console_path,
                                                    append=capture is not None)
                     capture.start()
-                    boots_before = 0
+                booted_at = time.monotonic()
+                boots_seen = capture.boots()
+        boots_before = boots_seen
         if not need_boot:
+            booted_at, boots_seen = settle_after_boot(capture, booted_at, boots_seen,
+                                                      platform, label)
+            boots_before = boots_seen
+            started = time.monotonic()
             returncode, output = pebble("install", "--emulator", platform, "--vnc", args.pbw)
         seconds = time.monotonic() - started
-        ok = returncode == 0 and "App install succeeded" in output
         alive = state.qemu_alive(platform)
         boots = capture.boots() if capture else 0
+        # An install that "succeeds" while the firmware reboots is not ready.
+        ok = returncode == 0 and "App install succeeded" in output and boots == boots_before
         reasons = capture.reset_reasons() if capture else []
         records.append({"attempt": attempt, "success": ok, "seconds": round(seconds, 1),
                         "returncode": returncode, "qemu_alive": alive,
@@ -130,6 +162,7 @@ def main(argv=None):
         elif boots > boots_before:
             print(f"{label}: firmware rebooted; waiting for the watch to answer", flush=True)
             wait_until_ready(platform, label)
+            booted_at, boots_seen = time.monotonic(), boots
         else:
             time.sleep(5)
 

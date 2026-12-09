@@ -344,9 +344,13 @@ python3 test/emulator/warmup.py --platform diorite --pbw build/Pebble-PushTo-Too
   --report build/warmup.json   # optional --location LAT LON (default 40 -105), --attempts N
 ```
 
-Between attempts it restarts a dead QEMU (`pebble kill`). After a firmware
-reboot it polls the watch until it answers (up to 90 s) and lets it settle for
-5 s; otherwise it waits 5 s. The report lists each attempt's duration,
+The reset hits an install made within about 20–30 s of a firmware boot,
+including the runner's own install after a quick warm-up, so every install
+waits until the firmware has been up 60 s, watching the console; a reboot
+restarts that wait. An install during which the firmware rebooted does not
+count as success. Between attempts it restarts a dead QEMU (`pebble kill`).
+After a firmware reboot it polls the watch until it answers (up to 90 s) and
+lets it settle for 5 s; otherwise it waits 5 s. The report lists each attempt's duration,
 return code, QEMU liveness, firmware boots and reset reasons. The runner never
 retries `start()` or tests, and real app errors still fail.
 

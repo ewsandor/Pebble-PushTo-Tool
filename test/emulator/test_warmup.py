@@ -35,13 +35,16 @@ class FakeCapture:
 
 class WarmupTests(unittest.TestCase):
     def run_warmup(self, results, alive=True, extra=(), boots=None):
-        """results: list of (returncode, output) for successive pebble calls."""
+        """results: (returncode, output[, firmware boots after the call]) per pebble call."""
         calls = []
         queue = list(results)
 
         def fake_pebble(*args, **kwargs):
             calls.append(args)
-            return queue.pop(0) if queue else (0, "App install succeeded\n")
+            result = queue.pop(0) if queue else (0, "App install succeeded\n")
+            if len(result) == 3:
+                FakeCapture.instances[-1].boot_count = result[2]
+            return result[:2]
 
         FakeCapture.instances = []
         out = io.StringIO()
@@ -51,6 +54,7 @@ class WarmupTests(unittest.TestCase):
                  patch.object(warmup.state, "ConsoleCapture", FakeCapture), \
                  patch.object(warmup.state, "qemu_alive",
                               side_effect=alive if isinstance(alive, list) else lambda p: alive), \
+                 patch.object(warmup, "MIN_UPTIME", 0), \
                  patch.object(warmup.time, "sleep") as sleep, \
                  contextlib.redirect_stdout(out):
                 code = warmup.main(["--platform", "diorite", "--pbw", "x.pbw",
@@ -78,16 +82,43 @@ class WarmupTests(unittest.TestCase):
         self.assertEqual(report["attempts"][0]["returncode"], 1)
 
     def test_firmware_boot_during_failed_attempt_waits_for_reboot(self):
-        with patch.object(FakeCapture, "boots", lambda self: 1):
-            _, calls, output, _, sleep = self.run_warmup(
-                [(0, ""), (1, "x\n"), (1, "Connection refused\n"),
-                 (0, ">>> AppRunState(...)\nWARMUP_WATCH_READY\n"),
-                 (0, "App install succeeded\n")])
+        _, calls, output, _, sleep = self.run_warmup(
+            [(0, ""), (1, "x\n", 1), (1, "Connection refused\n"),
+             (0, ">>> AppRunState(...)\nWARMUP_WATCH_READY\n"),
+             (0, "App install succeeded\n")])
         self.assertEqual([c[0] for c in calls],
                          ["emu-set-location", "install", "repl", "repl", "install"])
         self.assertEqual([c.args for c in sleep.call_args_list], [(2,), (warmup.SETTLE,)])
         self.assertIn("firmware rebooted", output)
         self.assertIn("watch answered", output)
+
+    def test_install_that_succeeds_during_a_reboot_is_retried(self):
+        code, calls, output, report, _ = self.run_warmup(
+            [(0, ""), (0, "App install succeeded\n", 1),
+             (0, "WARMUP_WATCH_READY\n"), (0, "App install succeeded\n")])
+        self.assertEqual(code, 0)
+        self.assertEqual([c[0] for c in calls],
+                         ["emu-set-location", "install", "repl", "install"])
+        self.assertEqual([a["success"] for a in report["attempts"]], [False, True])
+
+    def test_settle_waits_for_uptime_and_restarts_after_a_reboot(self):
+        clock = {"now": 0.0}
+        capture = FakeCapture("diorite", None)
+
+        def fake_sleep(seconds):
+            clock["now"] += seconds
+            if clock["now"] >= 10:
+                capture.boot_count = 1
+
+        with patch.object(warmup.time, "monotonic", lambda: clock["now"]), \
+             patch.object(warmup.time, "sleep", side_effect=fake_sleep), \
+             patch.object(warmup, "wait_until_ready") as ready, \
+             contextlib.redirect_stdout(io.StringIO()) as out:
+            booted_at, boots = warmup.settle_after_boot(capture, 0.0, 0, "diorite", "w")
+        ready.assert_called_once()
+        self.assertEqual((booted_at, boots), (10.0, 1))
+        self.assertGreaterEqual(clock["now"], 10 + warmup.MIN_UPTIME)
+        self.assertIn("firmware rebooted while settling", out.getvalue())
 
     def test_all_attempts_fail_and_attempts_are_respected(self):
         code, calls, output, report, _ = self.run_warmup(

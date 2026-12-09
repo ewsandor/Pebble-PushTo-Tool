@@ -38,7 +38,9 @@ python3 test/emulator/warmup.py --platform emery --pbw build/Pebble-PushTo-Tool.
 Root cause of the intermittent startup failure: a freshly booted, CPU-starved
 diorite (seen on 2-vCPU CI runners, reproducible locally with `taskset -c 0`)
 can reset during the first install ("Safely rebooted due to Event Queue Full")
-before the app starts. The warm-up absorbs it and reports the retry.
+before the app starts. It hits any install within about 20–30 s of a boot, so
+the warm-up waits until the firmware has been up 60 s before installing and
+reports any retry. Do not shorten that wait.
 
 The runner also fails with `App/emulator error` when the log contains any
 "error", including the phone simulator's `Phone geolocation failed: unknown error`.
