@@ -78,13 +78,17 @@ close after 1 s (`NOTICE_MS`).
 
 Each `pebble emu-button` or `pebble screenshot` call takes about 1–3 s, which is
 longer than the banner and much longer than the screen transitions
-(`SLIDE_MS` 150 ms, `REVEAL_MS` 250 ms in `src/c/ui/main_window.c`).
+(`SLIDE_MS` 200 ms, `CRT_MS` 250 ms in `src/c/ui/main_window.c`).
 
 - To press twice inside the banner window, use one command:
   `pebble emu-button --emulator $P --vnc click down --repeat 2 --interval 300`.
 - To see an animation mid-way, temporarily raise its duration (for example to
-  6000) and use `AnimationCurveLinear`. Back the file up first, rebuild, install,
-  screenshot, then restore the file and check that `git diff` shows only intended changes.
+  20000), use `AnimationCurveLinear`, and raise `BANNER_MS` in
+  `src/c/pebble_pushto_tool.c` so the banner stays open. Back both files up
+  first, build, copy the PBW elsewhere, restore the files at once and check that
+  `git diff` shows only intended changes. Then install the copied PBW and take
+  screenshots in a loop (about one per second) after each button press. Pillow
+  can assemble the frames into a contact sheet or a GIF for review.
 - A `TEST_CAPTURE` app message (used by the test runner) stops any running
   transition so captures show the settled screen.
 - To compare several states, paste screenshots side by side with Pillow and

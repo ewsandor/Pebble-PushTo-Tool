@@ -65,6 +65,13 @@ python3 test/emulator/run.py --tier comprehensive    # release tier
   runs isolated workers in parallel. It needs `unshare`, `bwrap` and `ip`.
 - A fresh diorite emulator sometimes resets during install with SDK 4.44. Rerun
   that platform before treating it as a real failure.
+- Release/chalk can stop answering after an app restart at a new UTC time
+  followed by catalog switches (`send-app-message failed`, and the failure
+  screenshot shows the watch reset to "Install an app to continue"). This also
+  happens on `main`; see `test/emulator/clock-change-issue.md`. Before blaming a
+  change, run the same suite on a base PBW (built from the base commit) on a
+  freshly started emulator (`pebble kill` first). A crashed emulator can make the
+  next run fail with `Emulator log connection exited unexpectedly`.
 
 ## 3. What to run for a change
 
