@@ -137,15 +137,12 @@ jobs:
         with:
           name: pbw-${{ matrix.mode }}
           path: dist
-      - name: Initialize emulator
+      - name: Warm up emulator
         env:
           PLATFORM: ${{ matrix.platform }}
         run: |
           set -euo pipefail
-          pebble emu-set-location --emulator "$PLATFORM" --vnc 40 -105
-          reply=$(printf '%s\n' 'pebble.send_and_read(protocol.AppRunState(data=protocol.AppRunStateRequest()), protocol.AppRunState, timeout=15); print("TEST_WATCH_READY")' | pebble repl --emulator "$PLATFORM" --vnc)
-          printf '%s\n' "$reply"
-          printf '%s\n' "$reply" | grep -qx 'TEST_WATCH_READY'
+          python3 test/emulator/warmup.py --platform "$PLATFORM" --pbw "$(find dist -name '*.pbw')" --report test-results/warmup.json
       - name: Sanity emulator suite
         run: |
           python3 test/emulator/run.py --tier sanity --mode "${{ matrix.mode }}" \
@@ -239,15 +236,12 @@ jobs:
         with:
           name: pbw-release
           path: dist
-      - name: Initialize emulator
+      - name: Warm up emulator
         env:
           PLATFORM: ${{ matrix.platform }}
         run: |
           set -euo pipefail
-          pebble emu-set-location --emulator "$PLATFORM" --vnc 40 -105
-          reply=$(printf '%s\n' 'pebble.send_and_read(protocol.AppRunState(data=protocol.AppRunStateRequest()), protocol.AppRunState, timeout=15); print("TEST_WATCH_READY")' | pebble repl --emulator "$PLATFORM" --vnc)
-          printf '%s\n' "$reply"
-          printf '%s\n' "$reply" | grep -qx 'TEST_WATCH_READY'
+          python3 test/emulator/warmup.py --platform "$PLATFORM" --pbw "$(find dist -name '*.pbw')" --report test-results/warmup.json
       - name: Comprehensive release emulator suite
         run: |
           python3 test/emulator/run.py --tier comprehensive --mode release \
@@ -326,8 +320,10 @@ jobs:
         with:
           name: pbw-release
           path: dist
-      - name: Set emulator phone location
-        run: pebble emu-set-location --emulator "${{ matrix.platform }}" --vnc 51.4779 0
+      - name: Warm up emulator
+        run: |
+          set -euo pipefail
+          python3 test/emulator/warmup.py --platform "${{ matrix.platform }}" --location 51.4779 0 --pbw "dist/Pebble-PushTo-Tool-${{ needs.build.outputs.version }}.pbw" --report store-screenshots/warmup-${{ matrix.platform }}.json
       - name: Capture store listing candidates
         run: |
           python3 test/emulator/store_screenshots.py --platform "${{ matrix.platform }}" \

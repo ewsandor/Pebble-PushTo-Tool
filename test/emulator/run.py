@@ -19,6 +19,8 @@ from dataclasses import dataclass, replace
 
 from PIL import Image
 
+import emulator_state
+
 ROOT = Path(__file__).resolve().parents[2]
 HOST = ROOT / "build/host-tests"
 KINDS = {"sun": 0, "moon": 1, "planet": 2, "pluto": 3, "minor": 4}
@@ -303,6 +305,8 @@ class Emulator:
         self.log_path = output / "app.log"
         self.log_file = None
         self.commands = (output / "commands.log").open("w")
+        self.console = None
+        self.qemu_was_running = None
         self.env = {**os.environ, "PYTHONUNBUFFERED": "1"}
 
     def args(self, action, *args):
@@ -373,6 +377,9 @@ class Emulator:
         raise TimeoutError(f"No matching emulator response: {pattern}")
 
     def start(self):
+        self.qemu_was_running = emulator_state.qemu_alive(self.platform)
+        self.console = emulator_state.ConsoleCapture(self.platform, self.output / "console.log")
+        self.console.start()
         self.log_file = self.log_path.open("w")
         self.process = subprocess.Popen(self.args("install", self.pbw, "--logs"),
                                         cwd=ROOT, env=self.env, stdout=self.log_file,
@@ -765,7 +772,33 @@ print("TEST_INTERACTIONS_COMPLETE")
             raise ValueError(f"Unknown interaction: {name}")
         return {"case": name}
 
+    def firmware_resets(self):
+        """Firmware resets seen on the console, or None when it was not captured."""
+        if self.console is None or not self.console.connected:
+            return None
+        boots = self.console.boots()
+        # Without a running QEMU the install itself boots the watch: not a reset.
+        return max(0, boots - (0 if self.qemu_was_running else 1))
+
+    def diagnostics(self, stage):
+        alive = emulator_state.qemu_alive(self.platform)
+        resets = self.firmware_resets()
+        captured = resets is not None
+        if resets:
+            verdict = "emulator reset"
+        elif alive is False:
+            verdict = "emulator process exited"
+        elif captured:
+            verdict = "no emulator reset: log connection dropped or app error"
+        else:
+            verdict = "unknown: console not captured"
+        return {"stage": stage, "qemu_alive": alive, "firmware_resets": resets,
+                "reset_reasons": self.console.reset_reasons() if captured else [],
+                "console_captured": captured, "verdict": verdict}
+
     def close(self):
+        if self.console is not None:
+            self.console.stop()
         if self.process is not None and self.process.poll() is None:
             os.killpg(self.process.pid, signal.SIGINT)
             try:
@@ -826,6 +859,32 @@ def main():
                               (output / args.tier).glob("*/*/report.json")
                               if path.stat().st_mtime >= summary["started"]]
         (output / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+
+
+def collect_diagnostics(report, emulator):
+    # Collect before any screenshot: pebble commands can relaunch a dead QEMU.
+    stage = "case" if "active_case" in report else "startup"
+    try:
+        return emulator.diagnostics(stage)
+    except Exception as error:  # Diagnostics must never hide the real failure.
+        return {"stage": stage, "qemu_alive": None, "firmware_resets": None,
+                "reset_reasons": [], "console_captured": False,
+                "verdict": f"unknown: diagnostics failed ({error})"}
+
+
+def print_diagnostics(diagnostics, emulator, directory, mode, platform):
+    print(f"{mode}/{platform}: diagnostics: {diagnostics['verdict']} "
+          f"(stage {diagnostics['stage']}, qemu alive {diagnostics['qemu_alive']}, "
+          f"firmware resets {diagnostics['firmware_resets']})", flush=True)
+    for reason in diagnostics["reset_reasons"]:
+        print(f"  reset reason: {reason}", flush=True)
+    try:
+        emulator.commands.flush()
+    except (AttributeError, ValueError, OSError):
+        pass
+    for name in ("app.log", "commands.log"):
+        print(f"--- {name} (last 30 lines) ---", flush=True)
+        print(emulator_state.printable_tail(directory / name, 30), flush=True)
 
 
 def run_suite(args, project, platforms, output):
@@ -900,7 +959,8 @@ def run_suite(args, project, platforms, output):
             except Exception as error:
                 report["success"] = False
                 report["error"] = str(error)
-                report["evidence"] = ["app.log", "commands.log", "failure.png"]
+                report["diagnostics"] = collect_diagnostics(report, emulator)
+                report["evidence"] = ["app.log", "commands.log", "console.log", "failure.png"]
                 if "active_case" in report:
                     failed_screen = directory / f"{report['active_case']}.png"
                     if failed_screen.exists():
@@ -912,6 +972,7 @@ def run_suite(args, project, platforms, output):
                     report["capture_error"] = str(capture_error)
                 failures.append(f"{mode}/{platform}: {error}")
                 print(f"{mode}/{platform}: FAILED: {error}", flush=True)
+                print_diagnostics(report["diagnostics"], emulator, directory, mode, platform)
             finally:
                 report["passed"] = len(report["cases"])
                 try:
@@ -921,6 +982,7 @@ def run_suite(args, project, platforms, output):
                     if report.get("success"):
                         emulator.log_path.unlink()
                         (directory / "commands.log").unlink()
+                        (directory / "console.log").unlink(missing_ok=True)
     if failures:
         raise AssertionError("\n".join(failures))
     print(f"{args.tier}: passed all enabled cases for {len(platforms)} platform(s), {len(modes)} mode(s)")

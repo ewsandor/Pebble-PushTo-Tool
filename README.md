@@ -330,6 +330,36 @@ python3 test/emulator/run.py --tier comprehensive --mode release --platform chal
   --group navigation --group filters
 ```
 
+Emulator warm-up and failure diagnostics. Root cause of the intermittent
+`Emulator log connection exited unexpectedly` failures: a freshly booted,
+CPU-starved Diorite (seen on 2-vCPU CI runners, reproducible locally with
+`taskset -c 0`) can reset during the first install ("Safely rebooted due to
+Event Queue Full") before the app starts. CI and the parallel workers therefore
+start every emulator with `warmup.py`, which sets the phone location (this
+boots the emulator), then retries only the initial `pebble install` (default 4
+attempts) and prints every retry:
+
+```sh
+python3 test/emulator/warmup.py --platform diorite --pbw build/Pebble-PushTo-Tool.pbw \
+  --report build/warmup.json   # optional --location LAT LON (default 40 -105), --attempts N
+```
+
+Between attempts it restarts a dead QEMU (`pebble kill`). After a firmware
+reboot it polls the watch until it answers (up to 90 s) and lets it settle for
+5 s; otherwise it waits 5 s. The report lists each attempt's duration,
+return code, QEMU liveness, firmware boots and reset reasons. The runner never
+retries `start()` or tests, and real app errors still fail.
+
+When a runner case fails, `report.json` has a `diagnostics` object (`stage`
+`startup` or `case`, `qemu_alive`, `firmware_resets`, `reset_reasons`,
+`console_captured`, `verdict`) and the job log prints a
+`diagnostics: <verdict>` line followed by the tails of `app.log` and
+`commands.log`. The verdict is `emulator reset`, `emulator process exited`,
+`no emulator reset: log connection dropped or app error`, or `unknown: console
+not captured`. The runner records the firmware debug console in `console.log`
+(kept as failure evidence, deleted on success); a firmware boot prints
+`Booting firmware`.
+
 On Linux, `test/emulator/parallel.py` can run platform/mode combinations in
 parallel without Docker or downloading an image. It requires `unshare` (from
 util-linux), `bwrap` (Bubblewrap), `ip` (iproute2), and permission to create
@@ -363,10 +393,10 @@ results; `workers/<mode>/<platform>/` contains the normal runner reports and
 state are discarded after the run. As with the serial suite, quarantined cases
 are reported as skipped, not passed.
 
-With SDK 4.44, a fresh Diorite emulator has intermittently reset during app
-installation. The worker reports this as a failure rather than retrying it;
-rerun the affected platform to distinguish a transient installation failure
-from a repeatable test failure.
+Each worker boots its emulator with `test/emulator/warmup.py` before the runner
+starts (see above), and writes `warmup.json` next to its reports. A failure
+after warm-up is reported with diagnostics; neither the worker nor the runner
+retries tests.
 
 `--case` accepts a case name or a quoted shell-style glob. `--group` selects
 `pointing`, `clock`, `navigation`, `weather`, `display`, or `filters`. Both
