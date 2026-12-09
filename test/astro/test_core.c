@@ -3,6 +3,7 @@
 
 #include <assert.h>
 #include <math.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -70,12 +71,75 @@ static void test_stellar_pointing(bool export) {
          sizeof(references) / sizeof(references[0]), max_az, max_el);
 }
 
+static uint64_t lcg_state = 0x9E3779B97F4A7C15ull;
+
+static double lcg_uniform(double low, double high) {
+  lcg_state = lcg_state * 6364136223846793005ull + 1442695040888963407ull;
+  return low + (high - low) * ((double)(lcg_state >> 11) / 9007199254740992.0);
+}
+
+static double check_sincos_value(double x, double *max_tan) {
+  double s, c;
+  astro_sincos(x, &s, &c);
+  assert(s == astro_sin(x) && c == astro_cos(x));
+  double error = fmax(fabs(s - sin(x)), fabs(c - cos(x)));
+  if (fabs(cos(x)) > 1e-3) {
+    double expected = tan(x);
+    double relative = fabs(astro_tan(x) - expected) / fmax(1.0, fabs(expected));
+    *max_tan = fmax(*max_tan, relative);
+  }
+  return error;
+}
+
+static void test_sincos(void) {
+  double max_small = 0, max_large = 0, max_tan = 0, max_edge = 0;
+  for (int i = 0; i < 1000000; ++i) {
+    max_small = fmax(max_small, check_sincos_value(lcg_uniform(-2 * ASTRO_PI, 2 * ASTRO_PI), &max_tan));
+  }
+  for (int i = 0; i < 1000000; ++i) {
+    max_large = fmax(max_large, check_sincos_value(lcg_uniform(-1e5, 1e5), &max_tan));
+  }
+  // Quadrant boundaries and their neighbours.
+  for (int k = -64; k <= 64; ++k) {
+    double x = k * (ASTRO_PI / 2);
+    max_edge = fmax(max_edge, check_sincos_value(x, &max_tan));
+    max_edge = fmax(max_edge, check_sincos_value(nextafter(x, INFINITY), &max_tan));
+    max_edge = fmax(max_edge, check_sincos_value(nextafter(x, -INFINITY), &max_tan));
+  }
+  // Beyond the exact-reduction range the argument is wrapped first.
+  near(astro_sin(1e9), sin(1e9), 1e-6);
+  near(astro_cos(-1e9), cos(-1e9), 1e-6);
+  assert(max_small <= 1e-13 && max_large <= 1e-10 && max_edge <= 1e-13);
+  assert(max_tan <= 1e-10);
+  double s = 1, c = 0;
+  astro_sincos(0.0, &s, &c);
+  assert(s == 0 && !signbit(s) && c == 1);
+  astro_sincos(-0.0, &s, &c);
+  assert(s == 0 && signbit(s) && c == 1);
+  assert(signbit(astro_sin(-0.0)) && astro_cos(-0.0) == 1);
+  const double bad[] = {INFINITY, -INFINITY, NAN};
+  for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); ++i) {
+    astro_sincos(bad[i], &s, &c);
+    assert(isnan(s) && isnan(c));
+    assert(isnan(astro_sin(bad[i])) && isnan(astro_cos(bad[i])) && isnan(astro_tan(bad[i])));
+  }
+  astro_sincos(1.0, &s, NULL);
+  near(s, sin(1.0), 1e-15);
+  astro_sincos(1.0, NULL, &c);
+  near(c, cos(1.0), 1e-15);
+  astro_sincos(1.0, NULL, NULL);
+  astro_sincos(INFINITY, NULL, NULL);
+  printf("astro_sincos: max abs error %.2e (|x|<=2pi), %.2e (|x|<=1e5), %.2e (quadrant edges); max tan error %.2e\n",
+         max_small, max_large, max_edge, max_tan);
+}
+
 int main(int argc, char **argv) {
   if (argc == 2 && strcmp(argv[1], "--references") == 0) {
     test_stellar_pointing(true);
     return 0;
   }
   assert(argc == 1);
+  test_sincos();
   test_stellar_pointing(false);
   near(astro_julian_day(0), 2440587.5, 1e-10);
   const double utc_dates[] = {2457754.5, 2461041.5, 2461545.5};

@@ -28,6 +28,11 @@ double astro_julian_day(int64_t unix_seconds);
 double astro_wrap(double angle);
 double astro_asin(double value);
 double astro_acos(double value);
+// Use these instead of libm sin/cos/tan, which link ~4.5 KB of argument
+// reduction code the app does not need (see astro.c).
+void astro_sincos(double angle, double *sine, double *cosine);
+double astro_sin(double angle);
+double astro_cos(double angle);
 double astro_tan(double angle);
 double astro_julian_tt(double jd_utc);
 double astro_gmst(double jd_utc);

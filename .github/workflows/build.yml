@@ -32,6 +32,20 @@ jobs:
       - name: Build
         run: pebble build
 
+      - name: Verify no libm trig is linked
+        run: |
+          # sin/cos/tan pull ~4.5 KB of argument reduction into the app; use
+          # astro_sin/astro_cos/astro_sincos/astro_tan instead (issue #27).
+          nm="$HOME/.local/share/pebble-sdk/SDKs/current/toolchain/arm-none-eabi/bin/arm-none-eabi-nm"
+          status=0
+          for elf in build/*/pebble-app.elf; do
+            if "$nm" "$elf" | grep -E ' [A-Za-z] (sin|cos|tan|sincos|__ieee754_rem_pio2|__kernel_rem_pio2|__kernel_sin|__kernel_cos|scalbn)$'; then
+              echo "$elf links libm trig code" >&2
+              status=1
+            fi
+          done
+          exit $status
+
       - name: Read version
         id: meta
         run: |

@@ -294,7 +294,7 @@ Requirements are in §2; this section records implementation choices and rationa
 
 | ID | Implementation choice | Alternative | Rationale |
 |---|---|---|---|
-| D-1 | Double-precision `libm` (soft-float) | SDK lookups; fixed point; FPU | SDK lookup errors exceed the 0.1° display budget; complete-app memory use is measured in §12.2. |
+| D-1 | Double-precision `libm` (soft-float), except own range-reduced sin/cos/tan | SDK lookups; fixed point; FPU | SDK lookup errors exceed the 0.1° display budget; complete-app memory use is measured in §12.2. |
 | D-2 | Truncated VSOP87D for Sun and planets [Meeus Ch. 32] | JPL approximate elements | JPL elements omit Pluto and have up to 0.17° error; the measured complete ephemeris resource is about 109 KB (§7.5). |
 | D-3 | Meeus Ch. 47 abridged ELP-2000/82 for the Moon, with topocentric parallax | Lower-precision lunar model | About 10″ accuracy; parallax is essential for pointing (§7.5). |
 | D-4 | Meeus Ch. 37 for Pluto | Keplerian elements | About 1″ accuracy within 1885–2099 (§7.5). |
@@ -1500,6 +1500,28 @@ firmware-specific. The 64 KB targets have a tight heap budget; further growth re
 | `ephemeris.bin` (VSOP87D + Moon/Pluto coefficients + 4 × 68 minor-body records) | 109,120 B |
 | `app_resources.pbpack` (all registered app resources, including icons; Pebble SDK 4.44) | 123,995 B |
 | Pebble resource limit | 256 KB |
+
+**Own range-reduced sin/cos/tan (issue #27).** The app no longer links newlib's `sin`, `cos`
+or `tan`. These pull in `__ieee754_rem_pio2`, `__kernel_rem_pio2`, `__kernel_sin`, `__kernel_cos`,
+their tables and `scalbn`, an arbitrary-size argument reduction the app never needs.
+`astro_sincos`, `astro_sin`, `astro_cos` and `astro_tan` in `astro.c` use a Cody-Waite reduction
+and Taylor polynomials (maximum absolute error 1.1e-16 against libm for |x| <= 1e5; host test
+`test_sincos`). Inverse functions and `sqrt` remain libm. Measured with Pebble SDK 4.44 release
+builds, before (commit ea7510b) and after:
+
+| Platform | `.text` before | `.text` after | Saving | Free heap at load before | after |
+|---|---:|---:|---:|---:|---:|
+| flint | 54,592 B | 50,160 B | 4,432 B | 6,624 B | 11,056 B |
+| basalt | 54,488 B | 50,056 B | 4,432 B | 6,732 B | 11,164 B |
+| diorite | 54,488 B | 50,056 B | 4,432 B | 6,732 B | 11,164 B |
+| chalk | 54,112 B | 49,680 B | 4,432 B | 7,108 B | 11,540 B |
+| emery | 58,376 B | 53,840 B | 4,536 B | 68,392 B | 72,928 B |
+| gabbro | 58,224 B | 53,688 B | 4,536 B | 68,544 B | 73,080 B |
+
+The Flint debug build in the emulator logged **6,300 B free heap after startup** with this change.
+Rise/set times and positions are unchanged within 3e-13 degrees on the full dump comparison. The
+§12.1 trig-cost estimates are unchanged. The build workflow fails if a libm trig symbol is linked
+again.
 
 ### 12.3 Power
 
