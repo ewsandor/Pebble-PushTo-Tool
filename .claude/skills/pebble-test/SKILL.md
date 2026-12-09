@@ -40,7 +40,9 @@ diorite (seen on 2-vCPU CI runners, reproducible locally with `taskset -c 0`)
 can reset during the first install ("Safely rebooted due to Event Queue Full")
 before the app starts. It hits any install within about 20–30 s of a boot, so
 the warm-up waits until the firmware has been up 60 s before installing and
-reports any retry. Do not shorten that wait.
+reports any retry. Do not shorten that wait. The runner also retries startup
+once if the firmware resets during its own install (`startup_retry` in
+`report.json`); a second reset, or any failure without a reset, still fails.
 
 The runner also fails with `App/emulator error` when the log contains any
 "error", including the phone simulator's `Phone geolocation failed: unknown error`.
