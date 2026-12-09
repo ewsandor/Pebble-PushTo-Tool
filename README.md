@@ -352,8 +352,13 @@ count as success. Between attempts it restarts the emulator (`pebble kill`, then
 when QEMU died, a command hung for 120 s, or the boot step failed.
 After a firmware reboot it polls the watch until it answers (up to 90 s) and
 lets it settle for 5 s; otherwise it waits 5 s. The report lists each attempt's duration,
-return code, QEMU liveness, firmware boots and reset reasons. Diorite can also
-reset during the runner's own install, so the runner retries `start()` once,
+return code, QEMU liveness, firmware boots and reset reasons. In CI, the runner's
+own `pebble install --logs` right after the warm-up reset diorite in about a
+quarter of jobs (a plain warm-up install: about 1 in 20), so CI and the
+parallel workers pass `--skip-install`: the runner attaches `pebble logs` and
+restarts the app the warm-up installed instead of reinstalling it. Use it only
+with the `--pbw` that `warmup.py` just installed. As a backstop, the runner
+retries `start()` once,
 only when the console shows a firmware reset and before any case runs; it
 prints the retry and records it as `startup_retry` in `report.json`. It never
 retries test cases, and app errors and crashes (which do not reboot the

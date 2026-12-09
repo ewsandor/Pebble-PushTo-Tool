@@ -33,6 +33,8 @@ location, then retries only the initial install and prints each retry:
 
 ```bash
 python3 test/emulator/warmup.py --platform emery --pbw build/Pebble-PushTo-Tool.pbw
+python3 test/emulator/run.py --tier sanity --mode release --platform emery \
+  --pbw build/Pebble-PushTo-Tool.pbw --skip-install   # reuse the warm-up's install
 ```
 
 Root cause of the intermittent startup failure: a freshly booted, CPU-starved

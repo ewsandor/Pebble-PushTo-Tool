@@ -309,6 +309,8 @@ class Emulator:
         self.console = None
         self.qemu_was_running = None
         self.boot_baseline = 0
+        # Set when warmup.py has just installed this PBW: see start().
+        self.skip_install = False
         self.env = {**os.environ, "PYTHONUNBUFFERED": "1"}
 
     def args(self, action, *args):
@@ -386,10 +388,23 @@ class Emulator:
         self.boot_baseline = self.console.boots() if restart else 0
         self.console.start()
         self.log_file = self.log_path.open("a" if restart else "w")
-        self.process = subprocess.Popen(self.args("install", self.pbw, "--logs"),
-                                        cwd=ROOT, env=self.env, stdout=self.log_file,
-                                        stderr=subprocess.STDOUT, start_new_session=True)
-        self.wait(r"App install succeeded", timeout=120)
+        if self.skip_install:
+            # On diorite, an install with --logs right after the warm-up's install
+            # resets the firmware far more often than a plain install, so attach
+            # the log stream and restart the already installed app instead.
+            self.process = subprocess.Popen(self.args("logs"), cwd=ROOT, env=self.env,
+                                            stdout=self.log_file, stderr=subprocess.STDOUT,
+                                            start_new_session=True)
+            time.sleep(2)
+            if self.process.poll() is not None:
+                raise RuntimeError("Emulator log connection exited unexpectedly")
+            self.set_app_running(False)
+            self.set_app_running(True)
+        else:
+            self.process = subprocess.Popen(self.args("install", self.pbw, "--logs"),
+                                            cwd=ROOT, env=self.env, stdout=self.log_file,
+                                            stderr=subprocess.STDOUT, start_new_session=True)
+            self.wait(r"App install succeeded", timeout=120)
         time.sleep(1)
         self.configure()
 
@@ -832,6 +847,9 @@ def main():
     parser.add_argument("--group", action="append", choices=GROUPS, default=[],
                         help="Select a case group; repeatable and combined with --case")
     parser.add_argument("--list-cases", action="store_true", help="List selected cases and exit")
+    parser.add_argument("--skip-install", action="store_true",
+                        help="The --pbw was just installed by warmup.py: attach logs and "
+                             "restart the app instead of reinstalling it")
     args = parser.parse_args()
     args.mode = args.mode or ("both" if args.tier == "sanity" else "release")
     project = json.loads((ROOT / "package.json").read_text())
@@ -840,6 +858,8 @@ def main():
         parser.error("Platform must be a supported targetPlatforms entry")
     if args.pbw and args.mode == "both":
         parser.error("--pbw requires --mode release or --mode debug")
+    if args.skip_install and not args.pbw:
+        parser.error("--skip-install requires --pbw (the package warmup.py installed)")
     if args.list_cases:
         command(["make", "-C", "test/astro", "references"])
         try:
@@ -955,6 +975,7 @@ def run_suite(args, project, platforms, output):
             for name in ["failure.png", *(f"{case.name}.png" for case in pointing)]:
                 (directory / name).unlink(missing_ok=True)
             emulator = Emulator(platform, pbw, directory, appinfo)
+            emulator.skip_install = getattr(args, "skip_install", False)
             report = {"tier": args.tier, "mode": mode, "platform": platform,
                       "total": len(selected), "selected": [name for name, _ in selected],
                       "cases": [], "skipped": []}

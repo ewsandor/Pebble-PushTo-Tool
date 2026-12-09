@@ -54,7 +54,7 @@ def worker_command(workspace, home, result, sdk, platform, mode, args):
     runner = ["python3", "test/emulator/run.py", "--tier", args.tier,
               "--mode", mode, "--platform", platform,
               "--pbw", f"/tmp/workspace/build/parallel-packages/{mode}.pbw",
-              "--output", "/tmp/results"]
+              "--output", "/tmp/results", "--skip-install"]
     for pattern in args.case:
         runner += ["--case", pattern]
     for group in args.group:

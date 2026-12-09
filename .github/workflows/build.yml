@@ -147,7 +147,7 @@ jobs:
         run: |
           python3 test/emulator/run.py --tier sanity --mode "${{ matrix.mode }}" \
             --platform "${{ matrix.platform }}" --pbw "$(find dist -name '*.pbw')" \
-            --output test-results
+            --skip-install --output test-results
       - name: Ensure a final sanity report exists
         if: always()
         run: |
@@ -247,7 +247,7 @@ jobs:
           python3 test/emulator/run.py --tier comprehensive --mode release \
             --platform "${{ matrix.platform }}" --pbw "$(find dist -name '*.pbw')" \
             --group "${{ matrix.group }}" \
-            --output test-results
+            --skip-install --output test-results
       - name: Ensure a final comprehensive report exists
         if: always()
         env:
