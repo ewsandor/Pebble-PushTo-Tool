@@ -213,50 +213,15 @@ pebble emu-button click up --repeat 3 --interval 100
   ```
 
   Remove the temporary shim after testing; do not modify product code or install additional packages for this environment-only issue.
-## Delegating Implementation to Smaller Models
+## Delegating to Subagents
 
-This is a standing instruction: it counts as the user asking for subagents when
-the conditions below are met. Plan with the strongest model; implement with a
-smaller one once the work is fully specified.
+The general delegation policy is account-wide (user-level `~/.claude/CLAUDE.md`).
+For this project:
 
-**Workflow**
-
-1. **Clarify in the main session** (Opus or Fable). Settle the scenarios,
-   requirements, edge cases, affected files, acceptance checks and open
-   questions. Ask the user about anything that is really their decision. Do not
-   delegate while an open item could change the design.
-2. **Delegate the implementation** to the `implementer` subagent (Sonnet,
-   `.claude/agents/implementer.md`). Use `model: "haiku"` for purely mechanical
-   work: renames, repetitive edits across files, regenerating fixtures, running
-   a known command matrix and summarizing the results.
-3. **Review in the main session.** Read the diff, run or check the
-   verification, and decide on any follow-up. Fix small problems yourself;
-   re-delegate only a sizeable rework with a corrected brief.
-
-**Delegate only when it pays off.** Do it when all of these hold:
-
-- The requirements are clear and stable, and the brief can say what "done"
-  looks like (tests to pass, behavior to see, platforms to check).
-- The work is large enough that writing the brief costs much less than doing
-  it: several files, many edits, a long build/test/emulator loop, or output
-  (logs, screenshots, test matrices) that would flood the main context.
-- The subagent can work from the brief and the repo without needing the
-  conversation's reasoning.
-
-Do the work yourself when the change is a few lines or one file, when the
-brief would be about as long as the diff, when the work is exploratory or the
-design is still moving, or when it hinges on subtle judgment (astronomy math,
-RAM budgets on the 64 KB platforms, UX trade-offs) that was worked out in
-conversation and is hard to hand over.
-
-**Writing the brief.** The subagent starts cold. Include: the goal in one or
-two sentences; the decided requirements and scenarios; files and functions to
-touch (and not to touch); constraints and conventions that matter; the exact
-verification to run (from "Verify your work" and the pebble skills); and what
-to report back. Do not paste the whole discussion; pass decisions, not
-deliberation. Independent pieces may go to parallel subagents; keep pieces
-that touch the same files in one.
-
-**Ownership stays with the main session.** Subagents do not commit, push,
-open PRs or widen the scope. The main session reviews their output, commits
-and reports to the user, including what was delegated and what was verified.
+- Keep in the main session, or use a strong model, for work that hinges on the
+  astronomy math, RAM and code-size budgets on the 64 KB platforms, or UX
+  trade-offs worked out in conversation.
+- Good candidates to hand off once specified: multi-platform build/emulator
+  verification loops, acceptance-suite runs and triage summaries, and
+  repetitive edits across platforms or test fixtures. Point the brief at the
+  exact commands in "Verify your work" and the pebble-* skills.
