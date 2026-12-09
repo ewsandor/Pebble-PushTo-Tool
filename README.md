@@ -26,6 +26,8 @@ See [limitations](#limitations-and-open-issues) before using it.
   supported watches, and elevation and magnitude filters.
 - A timed flashlight, warning icons and a selection banner; credits remain in
   the phone settings.
+- Short screen transitions when browsing objects and catalogs and when opening
+  or closing the banner, which can be turned off in the phone settings.
 
 The app targets Pebble Time 2 (**emery**), Pebble 2 Duo (**flint**) and
 Pebble Round 2 (**gabbro**), as well as Pebble Time (**basalt**), Time Round

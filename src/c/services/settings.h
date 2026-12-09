@@ -21,6 +21,8 @@ typedef struct {
   uint8_t red_tint;
   uint8_t flashlight_enabled;
   uint8_t flashlight_minutes;
+  // Added after the first release; older saved settings end before it.
+  uint8_t animations;
 } Settings;
 
 void settings_load(Settings *settings);

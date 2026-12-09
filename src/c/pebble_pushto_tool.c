@@ -375,6 +375,7 @@ static void update_display(void) {
   s_screen.inverted = s_settings.inverted;
   s_screen.precise = precise_display();
   s_screen.flashlight = s_flashlight_on;
+  s_screen.animate = s_settings.animations;
   if (s_settings.show_time && clock_valid(now)) {
     format_time(s_screen.clock, sizeof(s_screen.clock), now);
   }
@@ -679,7 +680,8 @@ static SearchStatus select_catalog(uint8_t catalog_index, bool filter_new,
   return SEARCH_MATCH;
 }
 
-static bool cycle_object(int direction) {
+// Held repeats change the object without a transition.
+static bool cycle_object(int direction, bool animate) {
   if (s_filter_notice_active) {
     s_filter_notice_active = false;
     s_filter_notice_acknowledged = true;
@@ -698,8 +700,12 @@ static bool cycle_object(int direction) {
     start_banner(l10n(status == SEARCH_FAILED ? STR_EVALUATION_FAILED : STR_NO_MATCHES), false);
     return false;
   }
+  // With one visible object, the search wraps around to the current one.
+  bool moved = s_search.index != s_object_index;
   activate_object(&s_search);
   save_selection_later();
+  if (animate && moved) ui_slide_next_update(direction > 0 ? UI_SLIDE_UP : UI_SLIDE_DOWN);
+  else if (animate) ui_bump_next_update(direction > 0 ? UI_SLIDE_UP : UI_SLIDE_DOWN);
   if (s_banner_controls) s_search.notices.ignored_elevation = false;
   show_filter_banner(s_search.notices);
   return false;
@@ -767,6 +773,7 @@ static void cycle_catalog(int direction) {
                                        catalog_count(), true, &notices);
   if (status == SEARCH_MATCH) {
     save_selection_later();
+    ui_slide_next_update(direction > 0 ? UI_SLIDE_LEFT : UI_SLIDE_RIGHT);
     show_filter_banner(notices);
   } else {
     start_banner(l10n(status == SEARCH_NO_MATCH ? STR_NO_MATCHES :
@@ -818,7 +825,7 @@ static bool step_cancelled(int direction, uint16_t repeat_ms) {
 static void run_step(int direction, uint16_t repeat_ms) {
   s_search_yield = s_working;
   s_search_calculated = false;
-  bool pending = cycle_object(direction);
+  bool pending = cycle_object(direction, repeat_ms != OBJECT_REPEAT_MS);
   s_search_yield = false;
   if (pending && !step_cancelled(direction, repeat_ms)) {
     s_step_timer = app_timer_register(WORKING_RENDER_MS, deferred_step, NULL);

@@ -18,6 +18,17 @@
 #define STATUS_TEXT_INK_H 11
 #define FOOTER_TEXT_INK_H 14
 
+// Remove this definition to build without screen transitions.
+#define UI_ANIMATIONS
+// Held buttons repeat 200 ms after a step finishes, so a slide never queues up.
+#define SLIDE_MS 200
+#define CRT_OPEN_MS 250
+// Returning to the main screen is quicker, like the OS dismissing a window.
+#define CRT_CLOSE_MS 150
+#define BUMP_MS 200
+// A bump moves the screen by this fraction of its height or width.
+#define BUMP_FRACTION 16
+
 #if defined(PBL_PLATFORM_EMERY)
 #define CAPTION_INK_TOP GOTHIC_18_INK_TOP
 #define CAPTION_INK_H 11
@@ -60,6 +71,41 @@ static bool s_font_initialized;
 static bool s_icons_inverted;
 static uint8_t s_icon_errors;
 static uint32_t s_capture;
+
+typedef enum {
+  TRANSITION_NONE,
+  TRANSITION_SLIDE,
+  // The banner opens from, and closes to, a line across the middle like a CRT.
+  TRANSITION_CRT_OPEN,
+  TRANSITION_CRT_CLOSE,
+  // The screen nudges toward the pressed direction and springs back.
+  TRANSITION_BUMP,
+} Transition;
+
+// A copy of a drawn state, so the outgoing screen can still be drawn while
+// the caller's state already holds the next one.
+typedef struct {
+  ScreenState state;
+  char message[128];
+  char catalog[40];
+  char id[32];
+  char name[64];
+} Snapshot;
+
+// The back layer shows the screen that is uncovered during a transition.
+static Layer *s_back;
+static const Snapshot *s_back_snapshot;
+static const Snapshot *s_front_snapshot;
+static Snapshot s_snapshots[2];
+static uint8_t s_current;
+static bool s_shown;
+static Animation *s_animation;
+static Transition s_transition;
+static AnimationProgress s_progress;
+// The direction the incoming screen enters from, in whole screens.
+static GPoint s_slide_from;
+static UiSlide s_pending_slide;
+static UiSlide s_pending_bump;
 
 #ifdef LARGE_COORDINATE_LAYOUT
 static const uint32_t s_icon_resources[] = {
@@ -229,17 +275,22 @@ static void unload_icon(unsigned icon) {
   s_icons[icon] = NULL;
 }
 
-static void update_icons(const ScreenState *state) {
+static bool flashlight_visible(const ScreenState *state) {
+#if defined(PBL_ROUND)
+  return state->flashlight && state->icon == STATUS_ICON_NONE;
+#else
+  return state->flashlight;
+#endif
+}
+
+// Keeps the icons of both screens loaded while a transition draws them.
+static void update_icons(const ScreenState *state, const ScreenState *outgoing) {
   for (unsigned i = 1; i <= STATUS_ICON_WARNING; ++i) {
-    if (i != state->icon) unload_icon(i);
+    if (i != state->icon && (!outgoing || i != outgoing->icon)) unload_icon(i);
   }
   load_icon(state->icon);
-#if defined(PBL_ROUND)
-  bool flashlight_visible = state->flashlight && state->icon == STATUS_ICON_NONE;
-#else
-  bool flashlight_visible = state->flashlight;
-#endif
-  if (flashlight_visible) {
+  if (outgoing) load_icon(outgoing->icon);
+  if (flashlight_visible(state) || (outgoing && flashlight_visible(outgoing))) {
     load_icon(5);
   } else {
     unload_icon(5);
@@ -451,19 +502,195 @@ static void draw_banner(GContext *context, GRect bounds, const Layout *item) {
   }
 }
 
+static const char *copy_text(char *buffer, size_t size, const char *text) {
+  snprintf(buffer, size, "%s", text ? text : "");
+  return buffer;
+}
+
+static void snapshot_copy(Snapshot *snapshot, const ScreenState *state) {
+  snapshot->state = *state;
+  snapshot->state.banner_message = copy_text(snapshot->message, sizeof(snapshot->message),
+                                             state->banner_message);
+  snapshot->state.banner_catalog = copy_text(snapshot->catalog, sizeof(snapshot->catalog),
+                                             state->banner_catalog);
+  snapshot->state.banner_id = copy_text(snapshot->id, sizeof(snapshot->id), state->banner_id);
+  snapshot->state.banner_name = copy_text(snapshot->name, sizeof(snapshot->name),
+                                          state->banner_name);
+}
+
+static void place_layer(Layer *layer, GRect frame, GSize screen) {
+  layer_set_frame(layer, frame);
+  // Content stays where it is on screen when the frame only clips it.
+  layer_set_bounds(layer, GRect(0, frame.origin.y > 0 && frame.size.h < screen.h ?
+                                   -frame.origin.y : 0, screen.w, screen.h));
+  layer_mark_dirty(layer);
+}
+
+static void apply_transition(void) {
+  if (!s_canvas || !s_back) return;
+  GSize screen = layer_get_bounds(window_get_root_layer(s_window)).size;
+  GRect full = GRect(0, 0, screen.w, screen.h);
+  const Snapshot *current = &s_snapshots[s_current];
+  const Snapshot *outgoing = &s_snapshots[s_current ^ 1];
+  int32_t remaining = ANIMATION_NORMALIZED_MAX - s_progress;
+  s_front_snapshot = current;
+  s_back_snapshot = outgoing;
+  switch (s_transition) {
+    case TRANSITION_SLIDE: {
+      // Both screens move together; the incoming one pushes the outgoing one off.
+      GPoint in = GPoint(s_slide_from.x * screen.w * remaining / ANIMATION_NORMALIZED_MAX,
+                         s_slide_from.y * screen.h * remaining / ANIMATION_NORMALIZED_MAX);
+      place_layer(s_canvas, GRect(in.x, in.y, screen.w, screen.h), screen);
+      place_layer(s_back, GRect(in.x - s_slide_from.x * screen.w,
+                                in.y - s_slide_from.y * screen.h, screen.w, screen.h), screen);
+      break;
+    }
+    case TRANSITION_CRT_OPEN:
+    case TRANSITION_CRT_CLOSE: {
+      // The banner is always in the front band; closing uncovers the main screen.
+      bool open = s_transition == TRANSITION_CRT_OPEN;
+      if (!open) {
+        s_front_snapshot = outgoing;
+        s_back_snapshot = current;
+      }
+      int16_t height = screen.h * (open ? s_progress : remaining) / ANIMATION_NORMALIZED_MAX;
+      place_layer(s_canvas, GRect(0, (screen.h - height) / 2, screen.w, height), screen);
+      place_layer(s_back, full, screen);
+      break;
+    }
+    case TRANSITION_BUMP: {
+      // Out to the full distance at the midpoint, then back.
+      int32_t half = ANIMATION_NORMALIZED_MAX / 2;
+      int32_t reach = s_progress < half ? s_progress : ANIMATION_NORMALIZED_MAX - s_progress;
+      s_back_snapshot = NULL;
+      place_layer(s_canvas, GRect(-s_slide_from.x * screen.w / BUMP_FRACTION * reach / half,
+                                  -s_slide_from.y * screen.h / BUMP_FRACTION * reach / half,
+                                  screen.w, screen.h), screen);
+      break;
+    }
+    default:
+      s_back_snapshot = NULL;
+      place_layer(s_canvas, full, screen);
+      break;
+  }
+  layer_set_hidden(s_back, !s_back_snapshot);
+}
+
+static void transition_update(Animation *animation, const AnimationProgress progress) {
+  if (animation != s_animation) return;
+  s_progress = progress;
+  apply_transition();
+}
+
+static void finish_transition(void) {
+  s_transition = TRANSITION_NONE;
+  if (s_shown) update_icons(&s_snapshots[s_current].state, NULL);
+  apply_transition();
+}
+
+static void transition_stopped(Animation *animation, bool finished, void *context) {
+  (void)finished; (void)context;
+  // stop_transition() has already finished an animation it unscheduled.
+  if (animation != s_animation) return;
+  s_animation = NULL;
+  finish_transition();
+}
+
+static void stop_transition(void) {
+  Animation *animation = s_animation;
+  s_animation = NULL;
+  if (animation) animation_unschedule(animation);
+  finish_transition();
+}
+
+#ifdef UI_ANIMATIONS
+static void start_transition(Transition transition, uint32_t duration, AnimationCurve curve) {
+  static const AnimationImplementation implementation = {.update = transition_update};
+  Animation *animation = animation_create();
+  if (!animation) {
+    ASTRO_LOG(APP_LOG_LEVEL_WARNING, "Could not create screen transition");
+    return;
+  }
+  animation_set_implementation(animation, &implementation);
+  animation_set_duration(animation, duration);
+  animation_set_curve(animation, curve);
+  animation_set_handlers(animation, (AnimationHandlers){.stopped = transition_stopped}, NULL);
+  s_animation = animation;
+  s_transition = transition;
+  s_progress = 0;
+  if (!animation_schedule(animation)) {
+    s_animation = NULL;
+    s_transition = TRANSITION_NONE;
+    animation_destroy(animation);
+  }
+}
+
+static GPoint slide_origin(UiSlide slide) {
+  switch (slide) {
+    case UI_SLIDE_UP: return GPoint(0, 1);
+    case UI_SLIDE_DOWN: return GPoint(0, -1);
+    case UI_SLIDE_LEFT: return GPoint(1, 0);
+    case UI_SLIDE_RIGHT: return GPoint(-1, 0);
+    default: return GPointZero;
+  }
+}
+
+static Transition choose_transition(const ScreenState *state, UiSlide slide, UiSlide bump,
+                                    GPoint *from) {
+  if (!state->animate || !s_shown || !s_canvas || !s_back) return TRANSITION_NONE;
+  const ScreenState *shown = &s_snapshots[s_current].state;
+  // Theme and precision changes redraw at once.
+  if (shown->inverted != state->inverted || shown->precise != state->precise) {
+    return TRANSITION_NONE;
+  }
+  // A press that moves on slides, even when it also opens the banner.
+  if (slide != UI_SLIDE_NONE) {
+    *from = slide_origin(slide);
+    return TRANSITION_SLIDE;
+  }
+  if (shown->banner != state->banner) {
+    return state->banner ? TRANSITION_CRT_OPEN : TRANSITION_CRT_CLOSE;
+  }
+  if (bump != UI_SLIDE_NONE) {
+    *from = slide_origin(bump);
+    return TRANSITION_BUMP;
+  }
+  return TRANSITION_NONE;
+}
+#endif
+
+// The edges of a CRT band are drawn as bright scan lines.
+static void draw_band_edges(GContext *context, GRect visible, GSize screen) {
+  if (s_transition != TRANSITION_CRT_OPEN && s_transition != TRANSITION_CRT_CLOSE) return;
+  if (visible.size.h >= screen.h) return;
+  graphics_fill_rect(context, GRect(0, visible.origin.y, screen.w, 2), 0, GCornerNone);
+  graphics_fill_rect(context, GRect(0, visible.origin.y + visible.size.h - 2, screen.w, 2),
+                     0, GCornerNone);
+}
+
 static void canvas_update(Layer *layer, GContext *context) {
-  if (!s_screen) return;
+  const Snapshot *snapshot = layer == s_back ? s_back_snapshot : s_front_snapshot;
+  if (!snapshot) return;
+  s_screen = &snapshot->state;
+  GRect frame = layer_get_frame(layer);
   GRect bounds = layer_get_bounds(layer);
+  // Drawing is relative to the bounds origin; cover all of the visible frame.
+  GRect visible = GRect(-bounds.origin.x, -bounds.origin.y, frame.size.w, frame.size.h);
+  bounds.origin = GPointZero;
   Layout item = layout();
   GColor background = s_screen->inverted ? GColorBlack : GColorWhite;
   GColor foreground = s_screen->inverted ? GColorWhite : GColorBlack;
   graphics_context_set_fill_color(context, background);
-  graphics_fill_rect(context, bounds, 0, GCornerNone);
+  graphics_fill_rect(context, visible, 0, GCornerNone);
   graphics_context_set_text_color(context, foreground);
   graphics_context_set_stroke_color(context, foreground);
   if (s_screen->banner) draw_banner(context, bounds, &item);
   else draw_main(context, bounds, &item);
-  if (s_capture) {
+  if (layer == s_canvas) {
+    graphics_context_set_fill_color(context, foreground);
+    draw_band_edges(context, visible, bounds.size);
+  }
+  if (s_capture && snapshot == &s_snapshots[s_current]) {
     APP_LOG(APP_LOG_LEVEL_INFO, "TEST_SCREEN %lu %d %d %d %s|%s|%s",
       (unsigned long)s_capture, s_screen->banner, s_screen->inverted,
       s_screen->precise, s_screen->label,
@@ -482,22 +709,31 @@ static void canvas_update(Layer *layer, GContext *context) {
 
 static void window_load(Window *window) {
   Layer *root = window_get_root_layer(window);
+  s_back = layer_create(layer_get_bounds(root));
   s_canvas = layer_create(layer_get_bounds(root));
-  if (!s_canvas) {
+  if (!s_canvas || !s_back) {
     ASTRO_LOG(APP_LOG_LEVEL_ERROR, "Could not create main display layer");
+    if (s_back) layer_destroy(s_back);
+    if (s_canvas) layer_destroy(s_canvas);
+    s_back = s_canvas = NULL;
     return;
   }
+  layer_set_update_proc(s_back, canvas_update);
   layer_set_update_proc(s_canvas, canvas_update);
+  layer_set_hidden(s_back, true);
+  layer_add_child(root, s_back);
   layer_add_child(root, s_canvas);
 }
 
 static void window_unload(Window *window) {
   (void)window;
+  stop_transition();
   for (unsigned i = 1; i < ARRAY_LENGTH(s_icons); ++i) {
     unload_icon(i);
   }
   if (s_canvas) layer_destroy(s_canvas);
-  s_canvas = NULL;
+  if (s_back) layer_destroy(s_back);
+  s_canvas = s_back = NULL;
 }
 
 bool ui_init(ClickConfigProvider click_provider) {
@@ -516,6 +752,9 @@ void ui_deinit(void) {
   if (s_window) window_destroy(s_window);
   s_window = NULL;
   s_screen = NULL;
+  s_front_snapshot = s_back_snapshot = NULL;
+  s_shown = false;
+  s_pending_slide = s_pending_bump = UI_SLIDE_NONE;
 }
 
 void ui_set_click_config_provider(ClickConfigProvider click_provider) {
@@ -524,13 +763,66 @@ void ui_set_click_config_provider(ClickConfigProvider click_provider) {
 
 void ui_update(const ScreenState *state) {
   if (!state) return;
+  UiSlide slide = s_pending_slide, bump = s_pending_bump;
+  s_pending_slide = s_pending_bump = UI_SLIDE_NONE;
+  Transition transition = TRANSITION_NONE;
+  GPoint from = GPointZero;
+#ifdef UI_ANIMATIONS
+  transition = choose_transition(state, slide, bump, &from);
+#else
+  (void)slide; (void)bump;
+#endif
+  // A bump uncovers the window behind the canvas.
+  if (s_window) {
+    window_set_background_color(s_window, state->inverted ? GColorBlack : GColorWhite);
+  }
+  if (transition != TRANSITION_NONE) {
+    // An interrupted transition continues from the screen it was bringing in.
+    Animation *animation = s_animation;
+    s_animation = NULL;
+    if (animation) animation_unschedule(animation);
+    s_current ^= 1;
+  }
+  snapshot_copy(&s_snapshots[s_current], state);
+  s_shown = true;
   set_icon_theme(state->inverted);
-  update_icons(state);
-  s_screen = state;
-  if (s_canvas) layer_mark_dirty(s_canvas);
+#ifdef UI_ANIMATIONS
+  if (transition != TRANSITION_NONE) {
+    s_slide_from = from;
+    if (transition == TRANSITION_SLIDE) {
+      start_transition(transition, SLIDE_MS, AnimationCurveEaseInOut);
+    } else if (transition == TRANSITION_BUMP) {
+      start_transition(transition, BUMP_MS, AnimationCurveEaseInOut);
+    } else if (transition == TRANSITION_CRT_OPEN) {
+      start_transition(transition, CRT_OPEN_MS, AnimationCurveEaseOut);
+    } else {
+      start_transition(transition, CRT_CLOSE_MS, AnimationCurveEaseOut);
+    }
+  }
+#endif
+  // Turning animations off also ends a transition that is still running.
+  if (!state->animate && s_animation) {
+    Animation *animation = s_animation;
+    s_animation = NULL;
+    animation_unschedule(animation);
+  }
+  if (!s_animation) s_transition = TRANSITION_NONE;
+  update_icons(&s_snapshots[s_current].state,
+               s_transition != TRANSITION_NONE ? &s_snapshots[s_current ^ 1].state : NULL);
+  apply_transition();
+}
+
+void ui_slide_next_update(UiSlide slide) {
+  s_pending_slide = slide;
+}
+
+void ui_bump_next_update(UiSlide direction) {
+  s_pending_bump = direction;
 }
 
 void ui_capture_next_frame(uint32_t request) {
+  // Captured frames show the settled screen.
+  stop_transition();
   s_capture = request;
   if (s_canvas) layer_mark_dirty(s_canvas);
 }

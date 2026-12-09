@@ -15,6 +15,7 @@ typedef struct {
   bool precise;
   bool no_coordinates;
   bool flashlight;
+  bool animate;
   StatusIcon icon;
   char clock[20];
   char temperature[16];
@@ -36,9 +37,25 @@ typedef struct {
   uint16_t banner_count;
 } ScreenState;
 
+// The direction the screen content moves when it changes.
+typedef enum {
+  UI_SLIDE_NONE,
+  UI_SLIDE_UP,
+  UI_SLIDE_DOWN,
+  UI_SLIDE_LEFT,
+  UI_SLIDE_RIGHT,
+} UiSlide;
+
 bool ui_init(ClickConfigProvider click_provider);
 void ui_deinit(void);
 void ui_set_click_config_provider(ClickConfigProvider click_provider);
-// The state must remain valid until the next update or ui_deinit().
+// The state is copied, so the caller may change it after the call.
 void ui_update(const ScreenState *state);
+// The next ui_update() pushes the shown screen off in this direction, also when
+// it opens the banner. Opening or closing the banner without a slide uses its
+// own transition.
+void ui_slide_next_update(UiSlide slide);
+// The next ui_update() nudges the screen in this direction and back, to show
+// that there was nothing further to move to.
+void ui_bump_next_update(UiSlide direction);
 void ui_capture_next_frame(uint32_t request);

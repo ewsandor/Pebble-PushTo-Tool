@@ -1,0 +1,101 @@
+---
+name: pebble-debug
+description: Run PushTo Tool on a Pebble emulator, drive its buttons, take and inspect screenshots, read APP_LOG output, and capture short-lived UI states such as banners and animations. Use to see a UI change, to reproduce a bug, or when emulator commands fail (connection refused, timeouts).
+---
+
+# Debugging PushTo Tool on the emulator
+
+Build first (`pebble-build` skill). In a headless sandbox every emulator
+command needs `--vnc`, and every command must name the same
+`--emulator <platform>`.
+
+```bash
+export PATH="$HOME/.local/bin:$PATH"
+P=emery                                  # basalt chalk diorite emery flint gabbro
+pebble install --emulator $P --vnc
+pebble screenshot --emulator $P --vnc --scale 1 --no-open shot.png   # then Read shot.png
+pebble emu-button --emulator $P --vnc click down
+```
+
+Use `--scale 1` for screenshots only you inspect; use `--scale 6` for images
+meant for people.
+
+## Emulator startup problems
+
+- **`[Errno 111] Connection refused`** has two causes:
+  1. **pypkjs could not listen** (IPv4-only containers, such as cloud sessions).
+     `ss -ltn` shows no listener on the pypkjs port from `/tmp/pb-emulator.json`,
+     although `pgrep -af pypkjs` shows the process. Write the IPv4
+     `sitecustomize.py` shim from `AGENTS.md` to a directory outside the repo and
+     export `PYTHONPATH=<that dir>` for **every** emulator command and the test
+     runner. pypkjs reads it only at startup, so run `pebble kill` and start
+     again with the shim set. Don't commit the shim. Commands run by the system
+     Python print `ModuleNotFoundError: No module named 'gevent'` from the shim;
+     that message is harmless.
+  2. **A cold boot**: the first install after `pebble kill` can time out while
+     the firmware boots. Run the same install again; the second attempt
+     normally succeeds.
+- The emulator state (settings, selection) persists between installs.
+
+- **No phone location**: pypkjs finds its location from the public IP through
+  `api.ipify.org`. Where that host is blocked, the log shows
+  `Phone geolocation failed: unknown error`; the test runner treats that line
+  as fatal. Give the simulated phone a fixed location after the emulator starts
+  (`parallel.py` does the same):
+  `pebble emu-set-location --emulator $P --vnc 40 -105`.
+
+## Logs
+
+```bash
+pebble build -- --mode=debug && pebble install --emulator $P --vnc
+timeout 20 pebble logs --emulator $P --vnc > logs.txt 2>&1 &
+# ...drive the app...
+wait; grep -v PHONESIM logs.txt
+```
+
+- `ASTRO_LOG` (`src/c/logging.h`) prints only in debug builds, except errors,
+  which always print with the prefix `ASTRO_ERROR`.
+- `[PHONESIM] Exception decoding QemuInboundPacket.footer` and
+  `Phone geolocation failed` are emulator noise.
+- Always stop a log stream when done (`timeout` or kill it). On a real watch, an
+  open stream drains the battery.
+
+## App controls (for driving it)
+
+| Screen | Button | Action |
+|---|---|---|
+| Main | Up / Down | Previous / next object (opens the banner when enabled) |
+| Main | Select / hold Select | Next catalog / flashlight |
+| Main | Hold Down | Refresh location |
+| Banner | Up / Down (hold repeats) | Previous / next object |
+| Banner | Select / hold Select | Next / previous catalog |
+| Banner | Back | Close the banner |
+
+The selection banner closes 1.5 s after the last press (`BANNER_MS`); notices
+close after 1 s (`NOTICE_MS`).
+
+## Capturing short-lived states
+
+Each `pebble emu-button` or `pebble screenshot` call takes about 1–3 s, which is
+longer than the banner and much longer than the screen transitions
+(`SLIDE_MS` 200 ms, `CRT_MS` 250 ms in `src/c/ui/main_window.c`).
+
+- To press twice inside the banner window, use one command:
+  `pebble emu-button --emulator $P --vnc click down --repeat 2 --interval 300`.
+- To see an animation mid-way, temporarily raise its duration (for example to
+  20000), use `AnimationCurveLinear`, and raise `BANNER_MS` in
+  `src/c/pebble_pushto_tool.c` so the banner stays open. Back both files up
+  first, build, copy the PBW elsewhere, restore the files at once and check that
+  `git diff` shows only intended changes. Then install the copied PBW and take
+  screenshots in a loop (about one per second) after each button press. Pillow
+  can assemble the frames into a contact sheet or a GIF for review.
+- A `TEST_CAPTURE` app message (used by the test runner) stops any running
+  transition so captures show the settled screen.
+- To compare several states, paste screenshots side by side with Pillow and
+  read the single combined image.
+
+## Check every platform
+
+Round screens (chalk, gabbro) and the smaller 144×168 screens (basalt, diorite,
+flint) lay out differently from emery. Check each materially different state on
+at least one round and one small platform before finishing.
