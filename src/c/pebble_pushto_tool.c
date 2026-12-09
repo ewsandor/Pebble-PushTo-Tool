@@ -28,6 +28,10 @@
 #define WORKING_RENDER_MS 20
 #define REFRESH_MIN_MS 1000
 #define REFRESH_MAX_MS 60000
+/* Native apps have a 2 KB stack, and an overflow inside a syscall (such as the ephemeris
+ * resource reads) reboots the watch (issue #66). Keep large or one-off frames out of the
+ * paths that reach those reads. */
+#define NOINLINE __attribute__((noinline))
 
 typedef struct {
   bool valid;
@@ -842,7 +846,7 @@ static void deferred_step(void *context) {
   }
 }
 
-static bool step_may_be_slow(int direction) {
+static NOINLINE bool step_may_be_slow(int direction) {
   if (!s_slow_positions || !s_object_valid || s_catalog.provider != CATALOG_SOLAR_SYSTEM) {
     return false;
   }
@@ -1042,7 +1046,7 @@ static void outbox_failed(DictionaryIterator *iterator, AppMessageResult reason,
   location_outbox_failed();
 }
 
-static void init(void) {
+static NOINLINE void init(void) {
   if (!setlocale(LC_ALL, "")) {
     ASTRO_LOG(APP_LOG_LEVEL_WARNING, "Could not initialize system locale");
   }

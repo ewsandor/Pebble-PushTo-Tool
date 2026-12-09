@@ -265,7 +265,9 @@ static void draw_footer(GContext *context, GRect bounds, const Layout *item) {
     }
     return;
   }
-  char magnitude[32] = "";
+  // Static scratch: drawing is not reentrant, and the app stack is only 2 KB (issue #66).
+  static char magnitude[32];
+  magnitude[0] = '\0';
   if (item->round) {
     // The shorter rise/set text goes on the lower line, where the circle is narrowest.
     int line_h = 18;
@@ -336,7 +338,7 @@ static void draw_main(GContext *context, GRect bounds, Layout *item) {
     draw_text(context, s_screen->label, item->label_font,
               GRect(4, item->label_y - 2, width - 8, item->label_h), GTextAlignmentLeft);
   } else {
-    char status[40];
+    static char status[40];  // Off the 2 KB stack; see draw_footer.
     unsigned icon = s_screen->icon ? s_screen->icon : (s_screen->flashlight ? 5 : 0);
     bool show_temperature = width >= 200 && s_screen->temperature[0] && !icon;
     snprintf(status, sizeof(status), "%s%s%s", s_screen->clock,
@@ -404,7 +406,7 @@ static void draw_banner(GContext *context, GRect bounds, const Layout *item) {
       GTextOverflowModeWordWrap, GTextAlignmentCenter, NULL);
     return;
   }
-  char index[24];
+  static char index[24];  // Off the 2 KB stack; see draw_footer.
   snprintf(index, sizeof(index), "%u / %u", s_screen->banner_index, s_screen->banner_count);
   const char *title_fonts[] = {FONT_KEY_GOTHIC_18_BOLD, FONT_KEY_GOTHIC_14_BOLD};
   const char *title_font = fit_font(s_screen->banner_catalog, width - 2 * side,

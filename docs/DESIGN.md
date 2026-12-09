@@ -1484,6 +1484,19 @@ rise/set search's reported C frames did not grow with LTO. Catalog navigation us
 storage for its candidate and search result to avoid overflowing the small app stack during
 ephemeris calculations.
 
+PebbleOS gives a native app only a 2,048 B task stack (including the MPU guard), and syscalls such
+as `resource_load_byte_range` run privileged on that same stack. An overflow inside a syscall is a
+kernel fault that reboots the whole watch rather than ending the app (issue #66). The ephemeris
+reads were the deepest path: a release stack high-water probe (firmware painted below `main`)
+measured 1,872 B on basalt and 1,840 B on emery while scrolling the Sol System list after a
+location update; padding the read by 192 B made the basalt emulator hard-fault and reboot. To keep
+frames small, `astro_ephemeris_position` is split into `noinline` per-body helpers, the Pluto read
+buffer holds 2 terms, `step_may_be_slow` and `init` are `noinline`, and the draw scratch buffers
+in `main_window.c` are static. Static worst-case depth down to the read call dropped from 1,416 B
+to 944 B from the navigation handler (basalt); measured peaks fell to 1,672 B (basalt) and 1,704 B
+(emery), and a 320 B pad on the read no longer reboots (peak 1,984 B). Release `.text` grew by
+704 B (flint, +56 B `.bss`). Keep new frames on these paths small and re-measure after changes.
+
 Pebble SDK 4.44 linked `.text` sizes after this change were 58,904 B (basalt), 58,584 B
 (chalk), 58,904 B (diorite), 59,056 B (emery), 59,008 B (flint), and 59,016 B (gabbro).
 No production C source changed, so the Moon-table change has a measured `.text` delta of 0 B;
