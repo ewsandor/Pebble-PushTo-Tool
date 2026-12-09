@@ -36,9 +36,21 @@ typedef struct {
   uint16_t banner_count;
 } ScreenState;
 
+// The direction the screen content moves when it changes.
+typedef enum {
+  UI_SLIDE_NONE,
+  UI_SLIDE_UP,
+  UI_SLIDE_DOWN,
+  UI_SLIDE_LEFT,
+  UI_SLIDE_RIGHT,
+} UiSlide;
+
 bool ui_init(ClickConfigProvider click_provider);
 void ui_deinit(void);
 void ui_set_click_config_provider(ClickConfigProvider click_provider);
 // The state must remain valid until the next update or ui_deinit().
 void ui_update(const ScreenState *state);
+// Slide the content drawn by the next ui_update() into place. Switching between the
+// main and banner screens uses its own transition instead.
+void ui_slide_next_update(UiSlide slide);
 void ui_capture_next_frame(uint32_t request);

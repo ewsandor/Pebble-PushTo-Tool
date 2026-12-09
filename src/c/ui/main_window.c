@@ -18,6 +18,14 @@
 #define STATUS_TEXT_INK_H 11
 #define FOOTER_TEXT_INK_H 14
 
+// Remove this definition to build without screen transitions.
+#define UI_ANIMATIONS
+// A slide must finish within the 200 ms repeat of a held button.
+#define SLIDE_MS 150
+#define REVEAL_MS 250
+// Slides start a quarter of the screen away from their final position.
+#define SLIDE_FRACTION 4
+
 #if defined(PBL_PLATFORM_EMERY)
 #define CAPTION_INK_TOP GOTHIC_18_INK_TOP
 #define CAPTION_INK_H 11
@@ -60,6 +68,21 @@ static bool s_font_initialized;
 static bool s_icons_inverted;
 static uint8_t s_icon_errors;
 static uint32_t s_capture;
+
+typedef enum {
+  MOTION_NONE,
+  MOTION_SLIDE,
+  MOTION_GROW,
+  MOTION_SHRINK,
+} Motion;
+
+static Animation *s_animation;
+static Motion s_motion;
+static AnimationProgress s_progress;
+static GPoint s_slide_from;
+static UiSlide s_pending_slide;
+static bool s_shown;
+static bool s_shown_banner;
 
 #ifdef LARGE_COORDINATE_LAYOUT
 static const uint32_t s_icon_resources[] = {
@@ -449,18 +472,115 @@ static void draw_banner(GContext *context, GRect bounds, const Layout *item) {
   }
 }
 
+// A slide offsets the canvas bounds, which moves everything drawn in it.
+static void apply_motion(void) {
+  if (!s_canvas) return;
+  GRect bounds = layer_get_bounds(s_canvas);
+  GPoint offset = GPointZero;
+  if (s_motion == MOTION_SLIDE) {
+    int32_t remaining = ANIMATION_NORMALIZED_MAX - s_progress;
+    offset.x = s_slide_from.x * remaining / ANIMATION_NORMALIZED_MAX;
+    offset.y = s_slide_from.y * remaining / ANIMATION_NORMALIZED_MAX;
+  }
+  if (!gpoint_equal(&bounds.origin, &offset)) {
+    bounds.origin = offset;
+    layer_set_bounds(s_canvas, bounds);
+  }
+  layer_mark_dirty(s_canvas);
+}
+
+static void motion_update(Animation *animation, const AnimationProgress progress) {
+  if (animation != s_animation) return;
+  s_progress = progress;
+  apply_motion();
+}
+
+static void motion_stopped(Animation *animation, bool finished, void *context) {
+  (void)finished; (void)context;
+  // stop_motion() has already reset the state for an animation it unscheduled.
+  if (animation != s_animation) return;
+  s_animation = NULL;
+  s_motion = MOTION_NONE;
+  apply_motion();
+}
+
+static void stop_motion(void) {
+  Animation *animation = s_animation;
+  s_animation = NULL;
+  s_motion = MOTION_NONE;
+  if (animation) animation_unschedule(animation);
+  apply_motion();
+}
+
+#ifdef UI_ANIMATIONS
+static void start_motion(Motion motion, uint32_t duration) {
+  static const AnimationImplementation implementation = {.update = motion_update};
+  stop_motion();
+  Animation *animation = animation_create();
+  if (!animation) {
+    ASTRO_LOG(APP_LOG_LEVEL_WARNING, "Could not create screen transition");
+    return;
+  }
+  animation_set_implementation(animation, &implementation);
+  animation_set_duration(animation, duration);
+  animation_set_curve(animation, AnimationCurveEaseOut);
+  animation_set_handlers(animation, (AnimationHandlers){.stopped = motion_stopped}, NULL);
+  s_animation = animation;
+  s_motion = motion;
+  s_progress = 0;
+  if (!animation_schedule(animation)) {
+    s_animation = NULL;
+    s_motion = MOTION_NONE;
+    animation_destroy(animation);
+  }
+  apply_motion();
+}
+
+static void start_slide(UiSlide slide) {
+  if (!s_canvas) return;
+  GSize size = layer_get_bounds(s_canvas).size;
+  int16_t dx = size.w / SLIDE_FRACTION, dy = size.h / SLIDE_FRACTION;
+  switch (slide) {
+    case UI_SLIDE_UP: s_slide_from = GPoint(0, dy); break;
+    case UI_SLIDE_DOWN: s_slide_from = GPoint(0, -dy); break;
+    case UI_SLIDE_LEFT: s_slide_from = GPoint(dx, 0); break;
+    case UI_SLIDE_RIGHT: s_slide_from = GPoint(-dx, 0); break;
+    default: return;
+  }
+  start_motion(MOTION_SLIDE, SLIDE_MS);
+}
+#endif
+
+// A circle outline opens out to the banner and closes back to the main screen.
+static void draw_reveal(GContext *context, GSize size) {
+  if (s_motion != MOTION_GROW && s_motion != MOTION_SHRINK) return;
+  int32_t progress = s_motion == MOTION_GROW ? s_progress :
+                     ANIMATION_NORMALIZED_MAX - s_progress;
+  // Approximates half the diagonal from above, so the circle leaves every corner.
+  int32_t longest = size.w > size.h ? size.w : size.h;
+  int32_t shortest = size.w > size.h ? size.h : size.w;
+  int32_t radius = (longest / 2 + shortest / 4) * progress / ANIMATION_NORMALIZED_MAX;
+  if (radius < 2) return;
+  graphics_context_set_stroke_width(context, size.w >= 200 ? 3 : 2);
+  graphics_draw_circle(context, GPoint(size.w / 2, size.h / 2), (uint16_t)radius);
+}
+
 static void canvas_update(Layer *layer, GContext *context) {
   if (!s_screen) return;
   GRect bounds = layer_get_bounds(layer);
+  // Drawing is relative to the bounds origin; cover the whole frame during a slide.
+  GRect visible = GRect(-bounds.origin.x, -bounds.origin.y, bounds.size.w, bounds.size.h);
+  bounds.origin = GPointZero;
   Layout item = layout();
   GColor background = s_screen->inverted ? GColorBlack : GColorWhite;
   GColor foreground = s_screen->inverted ? GColorWhite : GColorBlack;
   graphics_context_set_fill_color(context, background);
-  graphics_fill_rect(context, bounds, 0, GCornerNone);
+  graphics_fill_rect(context, visible, 0, GCornerNone);
   graphics_context_set_text_color(context, foreground);
   graphics_context_set_stroke_color(context, foreground);
   if (s_screen->banner) draw_banner(context, bounds, &item);
   else draw_main(context, bounds, &item);
+  draw_reveal(context, bounds.size);
   if (s_capture) {
     APP_LOG(APP_LOG_LEVEL_INFO, "TEST_SCREEN %lu %d %d %d %s|%s|%s",
       (unsigned long)s_capture, s_screen->banner, s_screen->inverted,
@@ -491,6 +611,7 @@ static void window_load(Window *window) {
 
 static void window_unload(Window *window) {
   (void)window;
+  stop_motion();
   for (unsigned i = 1; i < ARRAY_LENGTH(s_icons); ++i) {
     unload_icon(i);
   }
@@ -514,6 +635,8 @@ void ui_deinit(void) {
   if (s_window) window_destroy(s_window);
   s_window = NULL;
   s_screen = NULL;
+  s_shown = false;
+  s_pending_slide = UI_SLIDE_NONE;
 }
 
 void ui_set_click_config_provider(ClickConfigProvider click_provider) {
@@ -525,10 +648,29 @@ void ui_update(const ScreenState *state) {
   set_icon_theme(state->inverted);
   update_icons(state);
   s_screen = state;
+  UiSlide slide = s_pending_slide;
+  s_pending_slide = UI_SLIDE_NONE;
+#ifdef UI_ANIMATIONS
+  if (s_shown && state->banner != s_shown_banner) {
+    start_motion(state->banner ? MOTION_GROW : MOTION_SHRINK, REVEAL_MS);
+  } else if (slide != UI_SLIDE_NONE) {
+    start_slide(slide);
+  }
+#else
+  (void)slide;
+#endif
+  s_shown = true;
+  s_shown_banner = state->banner;
   if (s_canvas) layer_mark_dirty(s_canvas);
 }
 
+void ui_slide_next_update(UiSlide slide) {
+  s_pending_slide = slide;
+}
+
 void ui_capture_next_frame(uint32_t request) {
+  // Captured frames show the settled screen.
+  stop_motion();
   s_capture = request;
   if (s_canvas) layer_mark_dirty(s_canvas);
 }

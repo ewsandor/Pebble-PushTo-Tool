@@ -696,6 +696,7 @@ static bool cycle_object(int direction) {
   }
   activate_object(&s_search);
   save_selection_later();
+  ui_slide_next_update(direction > 0 ? UI_SLIDE_UP : UI_SLIDE_DOWN);
   if (s_banner_controls) s_search.notices.ignored_elevation = false;
   show_filter_banner(s_search.notices);
   return false;
@@ -763,6 +764,7 @@ static void cycle_catalog(int direction) {
                                        catalog_count(), true, &notices);
   if (status == SEARCH_MATCH) {
     save_selection_later();
+    ui_slide_next_update(direction > 0 ? UI_SLIDE_LEFT : UI_SLIDE_RIGHT);
     show_filter_banner(notices);
   } else {
     start_banner(l10n(status == SEARCH_NO_MATCH ? STR_NO_MATCHES :
