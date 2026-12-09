@@ -487,7 +487,7 @@ class RunnerTests(unittest.TestCase):
                      patch.object(run, "reference_cases", return_value=[]), \
                      patch.object(run, "INTERACTIONS", {}), \
                      patch.object(run.Emulator, "screenshot"):
-                    def failing_start(emulator):
+                    def failing_start(emulator, restart=False):
                         emulator.qemu_was_running = True
                         emulator.console = FakeConsole("diorite", emulator.output / "console.log")
                         emulator.console.start()
@@ -498,11 +498,16 @@ class RunnerTests(unittest.TestCase):
                     stdout = io.StringIO()
                     args = argparse.Namespace(pbw=pbw, tier="sanity", mode="release")
                     with patch.object(run.Emulator, "start", failing_start), \
+                         patch.object(run.warmup, "wait_until_ready") as ready, \
+                         patch.object(run.time, "sleep"), \
                          redirect_stdout(stdout):
                         with self.assertRaises(AssertionError):
                             run.run_suite(args, {"pebble": {"uuid": "test"}},
                                           ["diorite"], output)
                 text = stdout.getvalue()
+                # Only a firmware reset earns the single startup retry.
+                self.assertEqual(ready.call_count, 1 if resets else 0)
+                self.assertEqual(text.count("retrying startup once"), 1 if resets else 0)
                 self.assertIn(f"release/diorite: diagnostics: {verdict} (stage startup, "
                               f"qemu alive {alive}, firmware resets {resets})", text)
                 self.assertEqual("reset reason: Safely rebooted" in text, bool(resets))
@@ -513,6 +518,42 @@ class RunnerTests(unittest.TestCase):
                 self.assertEqual(report["diagnostics"]["verdict"], verdict)
                 self.assertEqual(report["diagnostics"]["console_captured"], captured)
                 self.assertIn("console.log", report["evidence"])
+
+    def test_startup_retries_once_after_a_firmware_reset_then_passes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            pbw = output / "release.pbw"
+            with zipfile.ZipFile(pbw, "w") as archive:
+                archive.writestr("appinfo.json", json.dumps({"uuid": "test", "appKeys": {}}))
+            starts = []
+
+            def start(emulator, restart=False):
+                starts.append(restart)
+                emulator.console = SimpleNamespace(
+                    connected=True, boots=lambda: 1, stop=lambda: None,
+                    reset_reasons=lambda: ["Safely rebooted due to Event Queue Full"])
+                emulator.qemu_was_running = True
+                emulator.log_path.write_text("log\n")
+                if not restart:
+                    raise RuntimeError("Emulator log connection exited unexpectedly")
+
+            stdout = io.StringIO()
+            args = argparse.Namespace(pbw=pbw, tier="sanity", mode="release")
+            with patch.object(run, "command"), patch.object(run, "catalogs"), \
+                 patch.object(run, "reference_cases", return_value=[]), \
+                 patch.object(run, "INTERACTIONS", {}), \
+                 patch.object(run.Emulator, "start", start), \
+                 patch.object(run.warmup, "wait_until_ready"), \
+                 patch.object(run.time, "sleep") as sleep, redirect_stdout(stdout):
+                run.run_suite(args, {"pebble": {"uuid": "test"}}, ["diorite"], output)
+            self.assertEqual(starts, [False, True])
+            sleep.assert_any_call(run.warmup.MIN_UPTIME)
+            self.assertIn("release/diorite: firmware reset during startup", stdout.getvalue())
+            report = json.loads((output / "sanity/release/diorite/report.json").read_text())
+            self.assertTrue(report["success"])
+            self.assertEqual(report["startup_retry"]["firmware_resets"], 1)
+            self.assertEqual(report["startup_retry"]["reset_reasons"],
+                             ["Safely rebooted due to Event Queue Full"])
 
     def test_emulator_does_not_count_the_initial_boot_as_a_reset(self):
         with tempfile.TemporaryDirectory() as directory:

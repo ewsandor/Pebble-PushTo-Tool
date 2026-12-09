@@ -20,6 +20,7 @@ from dataclasses import dataclass, replace
 from PIL import Image
 
 import emulator_state
+import warmup
 
 ROOT = Path(__file__).resolve().parents[2]
 HOST = ROOT / "build/host-tests"
@@ -307,6 +308,7 @@ class Emulator:
         self.commands = (output / "commands.log").open("w")
         self.console = None
         self.qemu_was_running = None
+        self.boot_baseline = 0
         self.env = {**os.environ, "PYTHONUNBUFFERED": "1"}
 
     def args(self, action, *args):
@@ -376,11 +378,14 @@ class Emulator:
             time.sleep(0.05)
         raise TimeoutError(f"No matching emulator response: {pattern}")
 
-    def start(self):
+    def start(self, restart=False):
         self.qemu_was_running = emulator_state.qemu_alive(self.platform)
-        self.console = emulator_state.ConsoleCapture(self.platform, self.output / "console.log")
+        # A restart appends, so the first attempt's evidence is kept.
+        self.console = emulator_state.ConsoleCapture(self.platform, self.output / "console.log",
+                                                     append=restart)
+        self.boot_baseline = self.console.boots() if restart else 0
         self.console.start()
-        self.log_file = self.log_path.open("w")
+        self.log_file = self.log_path.open("a" if restart else "w")
         self.process = subprocess.Popen(self.args("install", self.pbw, "--logs"),
                                         cwd=ROOT, env=self.env, stdout=self.log_file,
                                         stderr=subprocess.STDOUT, start_new_session=True)
@@ -776,7 +781,7 @@ print("TEST_INTERACTIONS_COMPLETE")
         """Firmware resets seen on the console, or None when it was not captured."""
         if self.console is None or not self.console.connected:
             return None
-        boots = self.console.boots()
+        boots = self.console.boots() - self.boot_baseline
         # Without a running QEMU the install itself boots the watch: not a reset.
         return max(0, boots - (0 if self.qemu_was_running else 1))
 
@@ -796,7 +801,7 @@ print("TEST_INTERACTIONS_COMPLETE")
                 "reset_reasons": self.console.reset_reasons() if captured else [],
                 "console_captured": captured, "verdict": verdict}
 
-    def close(self):
+    def stop_logs(self):
         if self.console is not None:
             self.console.stop()
         if self.process is not None and self.process.poll() is None:
@@ -808,6 +813,9 @@ print("TEST_INTERACTIONS_COMPLETE")
                 self.process.wait(timeout=5)
         if self.log_file:
             self.log_file.close()
+
+    def close(self):
+        self.stop_logs()
         self.commands.close()
 
 
@@ -859,6 +867,33 @@ def main():
                               (output / args.tier).glob("*/*/report.json")
                               if path.stat().st_mtime >= summary["started"]]
         (output / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+
+
+def start_with_retry(emulator, label):
+    """Start, retrying once only when the firmware reset during startup.
+
+    The diorite firmware can reset during any install ("Event Queue Full").
+    App errors and crashes do not reboot the firmware, so they still fail.
+    Returns a record of the retry, or None.
+    """
+    try:
+        emulator.start()
+        return None
+    except (RuntimeError, TimeoutError) as error:
+        resets = emulator.firmware_resets()
+        if not resets:
+            raise
+        retry = {"error": str(error), "firmware_resets": resets,
+                 "reset_reasons": emulator.console.reset_reasons()}
+    print(f"{label}: firmware reset during startup ({retry['error']}); "
+          f"retrying startup once", flush=True)
+    for reason in retry["reset_reasons"]:
+        print(f"  reset reason: {reason}", flush=True)
+    emulator.stop_logs()
+    warmup.wait_until_ready(emulator.platform, label)
+    time.sleep(warmup.MIN_UPTIME)
+    emulator.start(restart=True)
+    return retry
 
 
 def collect_diagnostics(report, emulator):
@@ -925,7 +960,9 @@ def run_suite(args, project, platforms, output):
                       "cases": [], "skipped": []}
             quarantine = CLOCK_CHANGE_QUARANTINE.get((mode, platform))
             try:
-                emulator.start()
+                retry = start_with_retry(emulator, f"{mode}/{platform}")
+                if retry:
+                    report["startup_retry"] = retry
                 if "live-clock-change" in selected_names and quarantine:
                     report["skipped"].append({
                         "case": "live-clock-change", "issue": quarantine,
