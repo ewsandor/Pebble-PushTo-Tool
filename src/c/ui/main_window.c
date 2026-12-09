@@ -25,6 +25,9 @@
 #define CRT_OPEN_MS 250
 // Returning to the main screen is quicker, like the OS dismissing a window.
 #define CRT_CLOSE_MS 150
+#define BUMP_MS 200
+// A bump moves the screen by this fraction of its height or width.
+#define BUMP_FRACTION 16
 
 #if defined(PBL_PLATFORM_EMERY)
 #define CAPTION_INK_TOP GOTHIC_18_INK_TOP
@@ -75,6 +78,8 @@ typedef enum {
   // The banner opens from, and closes to, a line across the middle like a CRT.
   TRANSITION_CRT_OPEN,
   TRANSITION_CRT_CLOSE,
+  // The screen nudges toward the pressed direction and springs back.
+  TRANSITION_BUMP,
 } Transition;
 
 // A copy of a drawn state, so the outgoing screen can still be drawn while
@@ -100,6 +105,7 @@ static AnimationProgress s_progress;
 // The direction the incoming screen enters from, in whole screens.
 static GPoint s_slide_from;
 static UiSlide s_pending_slide;
+static UiSlide s_pending_bump;
 
 #ifdef LARGE_COORDINATE_LAYOUT
 static const uint32_t s_icon_resources[] = {
@@ -550,6 +556,16 @@ static void apply_transition(void) {
       place_layer(s_back, full, screen);
       break;
     }
+    case TRANSITION_BUMP: {
+      // Out to the full distance at the midpoint, then back.
+      int32_t half = ANIMATION_NORMALIZED_MAX / 2;
+      int32_t reach = s_progress < half ? s_progress : ANIMATION_NORMALIZED_MAX - s_progress;
+      s_back_snapshot = NULL;
+      place_layer(s_canvas, GRect(-s_slide_from.x * screen.w / BUMP_FRACTION * reach / half,
+                                  -s_slide_from.y * screen.h / BUMP_FRACTION * reach / half,
+                                  screen.w, screen.h), screen);
+      break;
+    }
     default:
       s_back_snapshot = NULL;
       place_layer(s_canvas, full, screen);
@@ -607,23 +623,37 @@ static void start_transition(Transition transition, uint32_t duration, Animation
   }
 }
 
-static Transition choose_transition(const ScreenState *state, UiSlide slide, GPoint *from) {
+static GPoint slide_origin(UiSlide slide) {
+  switch (slide) {
+    case UI_SLIDE_UP: return GPoint(0, 1);
+    case UI_SLIDE_DOWN: return GPoint(0, -1);
+    case UI_SLIDE_LEFT: return GPoint(1, 0);
+    case UI_SLIDE_RIGHT: return GPoint(-1, 0);
+    default: return GPointZero;
+  }
+}
+
+static Transition choose_transition(const ScreenState *state, UiSlide slide, UiSlide bump,
+                                    GPoint *from) {
   if (!state->animate || !s_shown || !s_canvas || !s_back) return TRANSITION_NONE;
   const ScreenState *shown = &s_snapshots[s_current].state;
   // Theme and precision changes redraw at once.
   if (shown->inverted != state->inverted || shown->precise != state->precise) {
     return TRANSITION_NONE;
   }
+  // A press that moves on slides, even when it also opens the banner.
+  if (slide != UI_SLIDE_NONE) {
+    *from = slide_origin(slide);
+    return TRANSITION_SLIDE;
+  }
   if (shown->banner != state->banner) {
     return state->banner ? TRANSITION_CRT_OPEN : TRANSITION_CRT_CLOSE;
   }
-  switch (slide) {
-    case UI_SLIDE_UP: *from = GPoint(0, 1); return TRANSITION_SLIDE;
-    case UI_SLIDE_DOWN: *from = GPoint(0, -1); return TRANSITION_SLIDE;
-    case UI_SLIDE_LEFT: *from = GPoint(1, 0); return TRANSITION_SLIDE;
-    case UI_SLIDE_RIGHT: *from = GPoint(-1, 0); return TRANSITION_SLIDE;
-    default: return TRANSITION_NONE;
+  if (bump != UI_SLIDE_NONE) {
+    *from = slide_origin(bump);
+    return TRANSITION_BUMP;
   }
+  return TRANSITION_NONE;
 }
 #endif
 
@@ -722,7 +752,7 @@ void ui_deinit(void) {
   s_screen = NULL;
   s_front_snapshot = s_back_snapshot = NULL;
   s_shown = false;
-  s_pending_slide = UI_SLIDE_NONE;
+  s_pending_slide = s_pending_bump = UI_SLIDE_NONE;
 }
 
 void ui_set_click_config_provider(ClickConfigProvider click_provider) {
@@ -731,15 +761,19 @@ void ui_set_click_config_provider(ClickConfigProvider click_provider) {
 
 void ui_update(const ScreenState *state) {
   if (!state) return;
-  UiSlide slide = s_pending_slide;
-  s_pending_slide = UI_SLIDE_NONE;
+  UiSlide slide = s_pending_slide, bump = s_pending_bump;
+  s_pending_slide = s_pending_bump = UI_SLIDE_NONE;
   Transition transition = TRANSITION_NONE;
   GPoint from = GPointZero;
 #ifdef UI_ANIMATIONS
-  transition = choose_transition(state, slide, &from);
+  transition = choose_transition(state, slide, bump, &from);
 #else
-  (void)slide;
+  (void)slide; (void)bump;
 #endif
+  // A bump uncovers the window behind the canvas.
+  if (s_window) {
+    window_set_background_color(s_window, state->inverted ? GColorBlack : GColorWhite);
+  }
   if (transition != TRANSITION_NONE) {
     // An interrupted transition continues from the screen it was bringing in.
     Animation *animation = s_animation;
@@ -755,6 +789,8 @@ void ui_update(const ScreenState *state) {
     s_slide_from = from;
     if (transition == TRANSITION_SLIDE) {
       start_transition(transition, SLIDE_MS, AnimationCurveEaseInOut);
+    } else if (transition == TRANSITION_BUMP) {
+      start_transition(transition, BUMP_MS, AnimationCurveEaseInOut);
     } else if (transition == TRANSITION_CRT_OPEN) {
       start_transition(transition, CRT_OPEN_MS, AnimationCurveEaseOut);
     } else {
@@ -776,6 +812,10 @@ void ui_update(const ScreenState *state) {
 
 void ui_slide_next_update(UiSlide slide) {
   s_pending_slide = slide;
+}
+
+void ui_bump_next_update(UiSlide direction) {
+  s_pending_bump = direction;
 }
 
 void ui_capture_next_frame(uint32_t request) {

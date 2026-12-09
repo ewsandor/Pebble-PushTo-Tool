@@ -51,7 +51,11 @@ void ui_deinit(void);
 void ui_set_click_config_provider(ClickConfigProvider click_provider);
 // The state is copied, so the caller may change it after the call.
 void ui_update(const ScreenState *state);
-// The next ui_update() pushes the shown screen off in this direction. Switching
-// between the main and banner screens uses its own transition instead.
+// The next ui_update() pushes the shown screen off in this direction, also when
+// it opens the banner. Opening or closing the banner without a slide uses its
+// own transition.
 void ui_slide_next_update(UiSlide slide);
+// The next ui_update() nudges the screen in this direction and back, to show
+// that there was nothing further to move to.
+void ui_bump_next_update(UiSlide direction);
 void ui_capture_next_frame(uint32_t request);

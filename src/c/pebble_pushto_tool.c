@@ -695,9 +695,12 @@ static bool cycle_object(int direction) {
     start_banner(l10n(status == SEARCH_FAILED ? STR_EVALUATION_FAILED : STR_NO_MATCHES), false);
     return false;
   }
+  // With one visible object, the search wraps around to the current one.
+  bool moved = s_search.index != s_object_index;
   activate_object(&s_search);
   save_selection_later();
-  ui_slide_next_update(direction > 0 ? UI_SLIDE_UP : UI_SLIDE_DOWN);
+  if (moved) ui_slide_next_update(direction > 0 ? UI_SLIDE_UP : UI_SLIDE_DOWN);
+  else ui_bump_next_update(direction > 0 ? UI_SLIDE_UP : UI_SLIDE_DOWN);
   if (s_banner_controls) s_search.notices.ignored_elevation = false;
   show_filter_banner(s_search.notices);
   return false;
