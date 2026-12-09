@@ -1509,13 +1509,13 @@ functions unchanged. They serve the refraction pressure and every magnitude calc
 the minor-planet H-G phase function. The replacements use exponent-bit manipulation, an
 `atanh` series for `log` and a ln 2 range reduction plus a Taylor polynomial for `exp`. Host
 sweeps (`test/astro/test_math.c`) against libm observed: `log`/`log10` max scaled error 4.4e-16
-over 1e-300..1e300 and 1.1e-16 absolute on [0.5, 2]; `exp` max relative error 2.2e-16 over
+over 1e-300..1e300 and 1.1e-16 absolute on [0.5, 2]; `exp` max relative error 4.4e-16 over
 [-708, 709.7]; refraction pressure 2.3e-13 hPa over -500..12000 m; `5*log10(r*Δ)` 3.6e-15 mag;
 H-G phase term 2.7e-15 mag. Release `.text` (SDK 4.44) before to after: flint 54,592 B to
-52,864 B (-1,728 B), basalt 54,488 B to 52,760 B, diorite 54,488 B to 52,760 B, chalk 54,112 B to
-52,384 B (each -1,728 B); emery 58,376 B to 58,368 B and gabbro 58,224 B to 58,216 B (-8 B, the
-wrapper call changes only). The removed libm code was about 2.5 KB; the replacements are about
-0.8 KB. Compiling out the minor-planet code is tracked separately.
+52,728 B (-1,864 B), basalt 54,488 B to 52,624 B, diorite 54,488 B to 52,624 B, chalk 54,112 B to
+52,248 B (each -1,864 B); emery 58,376 B to 58,368 B and gabbro 58,224 B to 58,216 B (-8 B, the
+wrapper call changes only). The removed libm code was about 2.6 KB; the replacements are about
+0.6 KB. Compiling out the minor-planet code is tracked separately (#83).
 
 ### 12.3 Power
 
