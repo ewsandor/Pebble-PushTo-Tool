@@ -148,8 +148,24 @@ class WarmupTests(unittest.TestCase):
         code, calls, _, report, _ = self.run_warmup(
             [(1, "refused\n"), (0, ""), (0, "App install succeeded\n")])
         self.assertEqual(code, 0)
-        self.assertEqual([c[0] for c in calls], ["emu-set-location", "emu-set-location", "install"])
+        self.assertEqual([c[0] for c in calls],
+                         ["emu-set-location", "kill", "emu-set-location", "install"])
         self.assertEqual(len(report["attempts"]), 2)
+
+    def test_hung_boot_step_restarts_the_emulator(self):
+        code, calls, output, report, _ = self.run_warmup(
+            [(None, "\nTimed out after 120 s\n"), (0, ""), (0, "App install succeeded\n")])
+        self.assertEqual(code, 0)
+        self.assertEqual([c[0] for c in calls],
+                         ["emu-set-location", "kill", "emu-set-location", "install"])
+        self.assertIn("command timed out; restarting the emulator", output)
+
+    def test_hung_install_restarts_the_emulator(self):
+        code, calls, _, _, _ = self.run_warmup(
+            [(0, ""), (None, "Timed out after 120 s\n"), (0, ""), (0, "App install succeeded\n")])
+        self.assertEqual(code, 0)
+        self.assertEqual([c[0] for c in calls],
+                         ["emu-set-location", "install", "kill", "emu-set-location", "install"])
 
     def test_reset_reasons_are_printed(self):
         reasons = ["Safely rebooted due to Event Queue Full"]

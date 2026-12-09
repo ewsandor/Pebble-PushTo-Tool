@@ -152,8 +152,12 @@ def main(argv=None):
             print(f"    reset reason: {reason}", flush=True)
         if attempt == args.attempts:
             break
-        if alive is False:
-            print(f"{label}: QEMU exited; restarting the emulator", flush=True)
+        # A dead QEMU, a hung command or a failed boot step leaves nothing worth
+        # retrying against: restart the emulator.
+        if alive is False or returncode is None or need_boot:
+            why = ("QEMU exited" if alive is False else
+                   "command timed out" if returncode is None else "boot step failed")
+            print(f"{label}: {why}; restarting the emulator", flush=True)
             pebble("kill")
             if capture:
                 capture.stop()

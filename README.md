@@ -348,7 +348,8 @@ The reset hits an install made within about 20–30 s of a firmware boot,
 including the runner's own install after a quick warm-up, so every install
 waits until the firmware has been up 60 s, watching the console; a reboot
 restarts that wait. An install during which the firmware rebooted does not
-count as success. Between attempts it restarts a dead QEMU (`pebble kill`).
+count as success. Between attempts it restarts the emulator (`pebble kill`, then boots it again)
+when QEMU died, a command hung for 120 s, or the boot step failed.
 After a firmware reboot it polls the watch until it answers (up to 90 s) and
 lets it settle for 5 s; otherwise it waits 5 s. The report lists each attempt's duration,
 return code, QEMU liveness, firmware boots and reset reasons. Diorite can also
