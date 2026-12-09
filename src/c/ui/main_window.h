@@ -48,9 +48,9 @@ typedef enum {
 bool ui_init(ClickConfigProvider click_provider);
 void ui_deinit(void);
 void ui_set_click_config_provider(ClickConfigProvider click_provider);
-// The state must remain valid until the next update or ui_deinit().
+// The state is copied, so the caller may change it after the call.
 void ui_update(const ScreenState *state);
-// Slide the content drawn by the next ui_update() into place. Switching between the
-// main and banner screens uses its own transition instead.
+// The next ui_update() pushes the shown screen off in this direction. Switching
+// between the main and banner screens uses its own transition instead.
 void ui_slide_next_update(UiSlide slide);
 void ui_capture_next_frame(uint32_t request);
