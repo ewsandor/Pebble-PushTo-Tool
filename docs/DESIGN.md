@@ -1501,6 +1501,22 @@ firmware-specific. The 64 KB targets have a tight heap budget; further growth re
 | `app_resources.pbpack` (all registered app resources, including icons; Pebble SDK 4.44) | 123,995 B |
 | Pebble resource limit | 256 KB |
 
+Libm-free `exp`/`log`/`log10` on the 64 KB targets: under `ASTRO_LOW_MEMORY`, `astro_exp`,
+`astro_log` and `astro_log10` (`astro.c`) replace newlib's `exp`, `log`, `log10`, so
+`__ieee754_exp/log/log10`, `__math_uflow` and `__math_oflow` are no longer linked on flint, basalt,
+chalk and diorite (verified with `arm-none-eabi-nm`). Emery and Gabbro wrap the real libm
+functions unchanged. They serve the refraction pressure and every magnitude calculation, including
+the minor-planet H-G phase function. The replacements use exponent-bit manipulation, an
+`atanh` series for `log` and a ln 2 range reduction plus a Taylor polynomial for `exp`. Host
+sweeps (`test/astro/test_math.c`) against libm observed: `log`/`log10` max scaled error 4.4e-16
+over 1e-300..1e300 and 1.1e-16 absolute on [0.5, 2]; `exp` max relative error 2.2e-16 over
+[-708, 709.7]; refraction pressure 2.3e-13 hPa over -500..12000 m; `5*log10(r*Δ)` 3.6e-15 mag;
+H-G phase term 2.7e-15 mag. Release `.text` (SDK 4.44) before to after: flint 54,592 B to
+52,864 B (-1,728 B), basalt 54,488 B to 52,760 B, diorite 54,488 B to 52,760 B, chalk 54,112 B to
+52,384 B (each -1,728 B); emery 58,376 B to 58,368 B and gabbro 58,224 B to 58,216 B (-8 B, the
+wrapper call changes only). The removed libm code was about 2.5 KB; the replacements are about
+0.8 KB. Compiling out the minor-planet code is tracked separately.
+
 ### 12.3 Power
 
 * The app invalidates a custom canvas when its screen state changes; actual drawing cost has not

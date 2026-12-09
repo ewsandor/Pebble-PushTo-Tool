@@ -249,10 +249,97 @@ bool astro_horizontal(double jd_utc, const AstroObserver *observer,
   if (refraction && horizontal->elevation_deg > -1.0) {
     // Saemundsson/Meeus chapter 16, pressure from the standard atmosphere.
     double h = horizontal->elevation_deg;
-    double pressure = 1013.25 * exp(5.25588 * log(1.0 - 2.25577e-5 * observer->elevation_m));
+    double pressure = 1013.25 * astro_exp(5.25588 * astro_log(1.0 - 2.25577e-5 * observer->elevation_m));
     double correction = 1.02 / astro_tan((h + 10.3 / (h + 5.11)) * ASTRO_DEG);
     horizontal->elevation_deg += correction / 60.0 * (pressure / 1010.0) *
                                  (283.0 / (273.0 + temperature_c));
   }
   return true;
 }
+
+#if defined(ASTRO_LOW_MEMORY)
+// The 64 KB platforms do not link newlib's exp/log/log10 (about 2.6 KB of
+// .text). These self-contained replacements are accurate to about 1e-13
+// relative, far inside the display budget.
+static double bits_to_double(uint64_t bits) {
+  union {
+    double d;
+    uint64_t u;
+  } v = {.u = bits};
+  return v.d;
+}
+
+static uint64_t double_to_bits(double value) {
+  union {
+    double d;
+    uint64_t u;
+  } v = {.d = value};
+  return v.u;
+}
+
+double astro_log(double x) {
+  if (x != x || x < 0) {
+    return bits_to_double(0x7ff8000000000000ULL);  // NaN
+  }
+  if (x == 0) {
+    return -INFINITY;
+  }
+  if (x > 1.7976931348623157e308) {
+    return INFINITY;
+  }
+  int exponent = 0;
+  if (x < 2.2250738585072014e-308) {  // subnormal: scale by 2^54
+    x *= 18014398509481984.0;
+    exponent = -54;
+  }
+  uint64_t bits = double_to_bits(x);
+  exponent += (int)(bits >> 52) - 1023;
+  double m = bits_to_double((bits & 0x000fffffffffffffULL) | 0x3ff0000000000000ULL);
+  if (m > 1.4142135623730951) {
+    m *= 0.5;
+    exponent++;
+  }
+  double s = (m - 1.0) / (m + 1.0);
+  double s2 = s * s;
+  double series = 0;
+  for (int k = 19; k >= 1; k -= 2) {
+    series = series * s2 + 1.0 / k;
+  }
+  return exponent * 0.6931471805599453 + 2.0 * s * series;
+}
+
+double astro_exp(double x) {
+  if (x != x) {
+    return x;
+  }
+  if (x > 709.7) {
+    return INFINITY;
+  }
+  if (x < -745.0) {
+    return 0;
+  }
+  double kd = x * 1.4426950408889634;
+  int k = (int)(kd < 0 ? kd - 0.5 : kd + 0.5);
+  double r = (x - k * 0.693147180369123816490) - k * 1.90821492927058770002e-10;
+  double e = 0;
+  for (int n = 14; n >= 1; n--) {
+    e = (e * r + 1.0) / n;
+  }
+  e = 1.0 + r * e;
+  if (k < -1022) {
+    return 0;  // would be subnormal
+  }
+  int extra = k > 1023 ? 1 : 0;
+  k -= extra;
+  double scale = bits_to_double((uint64_t)(k + 1023) << 52);
+  return extra ? e * scale * 2.0 : e * scale;
+}
+
+double astro_log10(double x) {
+  return astro_log(x) * 0.43429448190325176;
+}
+#else
+double astro_exp(double x) { return exp(x); }
+double astro_log(double x) { return log(x); }
+double astro_log10(double x) { return log10(x); }
+#endif

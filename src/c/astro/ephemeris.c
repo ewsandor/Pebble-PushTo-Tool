@@ -369,7 +369,7 @@ static double planet_magnitude(unsigned planet, double r, double delta, double p
     case 7: correction = -6.87; break;
     default: return NAN;
   }
-  return correction + 5 * log10(r * delta);
+  return correction + 5 * astro_log10(r * delta);
 }
 
 static double saturn_ring_correction(Spherical apparent, double jd_tt) {
@@ -388,11 +388,11 @@ static double minor_magnitude(unsigned body, double r, double delta, double phas
   static const double h[] = {3.25, 5.19, 3.34, 4.12};
   static const double g[] = {0.32, 0.32, 0.12, 0.11};
   double tan_half = astro_tan(phase / 2);
-  double logarithm = tan_half > 0 ? log(tan_half) : -INFINITY;
-  double phi1 = exp(-3.33 * exp(0.63 * logarithm));
-  double phi2 = exp(-1.87 * exp(1.22 * logarithm));
-  return h[body] + 5 * log10(r * delta) -
-         2.5 * log10((1 - g[body]) * phi1 + g[body] * phi2);
+  double logarithm = tan_half > 0 ? astro_log(tan_half) : -INFINITY;
+  double phi1 = astro_exp(-3.33 * astro_exp(0.63 * logarithm));
+  double phi2 = astro_exp(-1.87 * astro_exp(1.22 * logarithm));
+  return h[body] + 5 * astro_log10(r * delta) -
+         2.5 * astro_log10((1 - g[body]) * phi1 + g[body] * phi2);
 }
 
 bool astro_ephemeris_position(const AstroEphemeris *ephemeris, AstroBodyKind kind,
@@ -414,7 +414,7 @@ bool astro_ephemeris_position(const AstroEphemeris *ephemeris, AstroBodyKind kin
     ecliptic_fk5(&sun, jd_tt);
     astro_apply_ecliptic_aberration(jd_tt, &sun.longitude, &sun.latitude, sun.radius, true);
     result->equatorial = apparent_ecliptic(sun, jd_tt);
-    result->magnitude = -26.74 + 5 * log10(earth.radius);
+    result->magnitude = -26.74 + 5 * astro_log10(earth.radius);
     return true;
   }
   if (kind == ASTRO_MOON) {
@@ -435,7 +435,7 @@ bool astro_ephemeris_position(const AstroEphemeris *ephemeris, AstroBodyKind kin
     double phase = phase_angle(r, moon.radius, earth.radius) / ASTRO_DEG;
     double phase_squared = phase * phase;
     result->magnitude = -12.73 + 0.026 * phase + 4e-9 * phase_squared * phase_squared +
-                        5 * log10(r * distance_km / 384400.0);
+                        5 * astro_log10(r * distance_km / 384400.0);
     return true;
   }
   Vector geocentric;
@@ -493,7 +493,7 @@ bool astro_ephemeris_position(const AstroEphemeris *ephemeris, AstroBodyKind kin
                                           phase_angle(heliocentric_radius, astrometric.radius,
                                                       earth.radius));
     } else {
-      result->magnitude = -1.0 + 5 * log10(heliocentric_radius * astrometric.radius);
+      result->magnitude = -1.0 + 5 * astro_log10(heliocentric_radius * astrometric.radius);
     }
   }
   result->magnitude_known = isfinite(result->magnitude);
