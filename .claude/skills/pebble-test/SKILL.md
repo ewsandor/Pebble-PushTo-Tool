@@ -1,0 +1,93 @@
+---
+name: pebble-test
+description: Run PushTo Tool's automated checks — host unit tests for the astronomy code, tools and phone JS, and the emulator acceptance suites (sanity PR gate, comprehensive release tier, focused cases). Use after a change, before opening a PR, or to triage a CI failure.
+---
+
+# Testing PushTo Tool
+
+Full details are in the README section "Emulator acceptance suites". Build
+setup is in the `pebble-build` skill.
+
+## 1. Host checks (fast, no emulator)
+
+```bash
+make -C test/astro                              # C astronomy tests
+python3 -m unittest discover -s test/tools -v   # catalog/ephemeris/release tooling
+node test/pkjs/companion.test.js                # phone-side JS
+make -C test/astro references                   # needed by the emulator runner tests
+python3 -m unittest discover -s test/emulator -v
+```
+
+## 2. Emulator acceptance suites
+
+Don't do interactive work on an emulator while the runner uses it: the runner
+changes time, location, settings and selection.
+
+If a run fails immediately with `App/emulator error` and `[Errno 111] Connection
+refused` in `<output>/<tier>/<mode>/<platform>/app.log`, the emulator never
+accepted a connection. In IPv4-only containers, run the runner with the shim on
+`PYTHONPATH`, as described under "Emulator startup problems" in the
+`pebble-debug` skill. A cold emulator can also outlast the runner's wait, so
+warm each platform's emulator up first, retrying until the install succeeds:
+
+```bash
+for i in 1 2 3; do pebble install --emulator emery --vnc 2>&1 | grep -q succeeded && break; done
+pebble emu-set-location --emulator emery --vnc 40 -105   # where api.ipify.org is unreachable
+```
+
+The runner also fails with `App/emulator error` when the log contains any
+"error", including the phone simulator's `Phone geolocation failed: unknown error`.
+Find the matching line with the runner's own pattern:
+
+```bash
+python3 -c "import sys; sys.path.insert(0,'test/emulator'); import run; \
+log=open('build/emulator-tests/sanity/release/emery/app.log').read(); \
+[print(repr(log[max(0,m.start()-120):m.end()+40])) for m in run.FATAL.finditer(log)]"
+```
+
+```bash
+export PATH="$HOME/.local/bin:$PATH"
+python3 test/emulator/run.py --tier comprehensive --list-cases           # discover cases
+python3 test/emulator/run.py --tier sanity --mode release --platform emery  # one platform
+python3 test/emulator/run.py --tier sanity --mode debug --platform chalk --group navigation
+python3 test/emulator/run.py --tier sanity           # full PR gate: both modes, all platforms
+python3 test/emulator/run.py --tier comprehensive    # release tier
+```
+
+- Groups: `pointing`, `clock`, `navigation`, `weather`, `display`, `filters`.
+  `--case` takes a name or a quoted glob (`--case 'horizons-00?'`).
+- `--pbw build/pebble-pushto-tool.pbw` with a single `--mode` reuses a build.
+- Each platform takes several minutes; the full gate is long. Run it in the
+  background and do other work while it runs.
+- Reports go to `build/emulator-tests` (or `--output`). Only failures keep logs
+  and screenshots. The clock-change quarantine is reported as skipped, not passed.
+- On Linux with user namespaces, `python3 test/emulator/parallel.py --tier sanity --jobs 2`
+  runs isolated workers in parallel. It needs `unshare`, `bwrap` and `ip`.
+- A fresh diorite emulator sometimes resets during install with SDK 4.44. Rerun
+  that platform before treating it as a real failure.
+- Release/chalk can stop answering after an app restart at a new UTC time
+  followed by catalog switches (`send-app-message failed`, and the failure
+  screenshot shows the watch reset to "Install an app to continue"). This also
+  happens on `main`; see `test/emulator/clock-change-issue.md`. Before blaming a
+  change, run the same suite on a base PBW (built from the base commit) on a
+  freshly started emulator (`pebble kill` first). A crashed emulator can make the
+  next run fail with `Emulator log connection exited unexpectedly`.
+
+## 3. What to run for a change
+
+| Change | Minimum |
+|---|---|
+| `src/c/astro`, ephemeris, catalogs | host checks, then `--group pointing` on one round and one rectangular platform |
+| UI (`src/c/ui`, banner, navigation) | `--group navigation --group display` on emery, chalk and diorite, plus a visual check (`pebble-debug` skill) |
+| `src/pkjs`, settings | `node test/pkjs/companion.test.js`, `--group weather --group filters` |
+| Anything before a PR | full `--tier sanity` (or note in the PR which parts were not run) |
+
+Focused runs don't replace the full gate. Say which tiers and platforms you
+ran when reporting results.
+
+## Writing new checks
+
+The app reports rendered state when it receives a `TEST_CAPTURE` app message:
+`TEST_SCREEN`, `TEST_DETAIL`, `TEST_ROW` and `TEST_BANNER` log lines from
+`canvas_update` in `src/c/ui/main_window.c`. The runner (`test/emulator/run.py`)
+parses them. Add new assertions there rather than comparing screenshots pixel by pixel.
