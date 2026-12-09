@@ -371,6 +371,7 @@ static void update_display(void) {
   s_screen.inverted = s_settings.inverted;
   s_screen.precise = precise_display();
   s_screen.flashlight = s_flashlight_on;
+  s_screen.animate = s_settings.animations;
   if (s_settings.show_time && clock_valid(now)) {
     format_time(s_screen.clock, sizeof(s_screen.clock), now);
   }

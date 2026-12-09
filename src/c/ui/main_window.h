@@ -15,6 +15,7 @@ typedef struct {
   bool precise;
   bool no_coordinates;
   bool flashlight;
+  bool animate;
   StatusIcon icon;
   char clock[20];
   char temperature[16];

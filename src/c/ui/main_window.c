@@ -22,7 +22,9 @@
 #define UI_ANIMATIONS
 // Held buttons repeat 200 ms after a step finishes, so a slide never queues up.
 #define SLIDE_MS 200
-#define CRT_MS 250
+#define CRT_OPEN_MS 250
+// Returning to the main screen is quicker, like the OS dismissing a window.
+#define CRT_CLOSE_MS 150
 
 #if defined(PBL_PLATFORM_EMERY)
 #define CAPTION_INK_TOP GOTHIC_18_INK_TOP
@@ -606,7 +608,7 @@ static void start_transition(Transition transition, uint32_t duration, Animation
 }
 
 static Transition choose_transition(const ScreenState *state, UiSlide slide, GPoint *from) {
-  if (!s_shown || !s_canvas || !s_back) return TRANSITION_NONE;
+  if (!state->animate || !s_shown || !s_canvas || !s_back) return TRANSITION_NONE;
   const ScreenState *shown = &s_snapshots[s_current].state;
   // Theme and precision changes redraw at once.
   if (shown->inverted != state->inverted || shown->precise != state->precise) {
@@ -751,12 +753,21 @@ void ui_update(const ScreenState *state) {
 #ifdef UI_ANIMATIONS
   if (transition != TRANSITION_NONE) {
     s_slide_from = from;
-    start_transition(transition, transition == TRANSITION_SLIDE ? SLIDE_MS : CRT_MS,
-                     transition == TRANSITION_SLIDE ? AnimationCurveEaseInOut :
-                     transition == TRANSITION_CRT_OPEN ? AnimationCurveEaseOut :
-                     AnimationCurveEaseIn);
+    if (transition == TRANSITION_SLIDE) {
+      start_transition(transition, SLIDE_MS, AnimationCurveEaseInOut);
+    } else if (transition == TRANSITION_CRT_OPEN) {
+      start_transition(transition, CRT_OPEN_MS, AnimationCurveEaseOut);
+    } else {
+      start_transition(transition, CRT_CLOSE_MS, AnimationCurveEaseOut);
+    }
   }
 #endif
+  // Turning animations off also ends a transition that is still running.
+  if (!state->animate && s_animation) {
+    Animation *animation = s_animation;
+    s_animation = NULL;
+    animation_unschedule(animation);
+  }
   if (!s_animation) s_transition = TRANSITION_NONE;
   update_icons(&s_snapshots[s_current].state,
                s_transition != TRANSITION_NONE ? &s_snapshots[s_current ^ 1].state : NULL);

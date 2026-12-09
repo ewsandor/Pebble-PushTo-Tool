@@ -62,7 +62,8 @@
       "CFG_TINT",
       "CFG_FLASHLIGHT_ENABLED",
       "CFG_FLASHLIGHT_MIN",
-      "TEST_CAPTURE"
+      "TEST_CAPTURE",
+      "CFG_ANIMATIONS"
     ],
     "resources": {
       "media": [

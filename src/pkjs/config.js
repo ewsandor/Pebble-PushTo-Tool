@@ -48,6 +48,10 @@ module.exports = function(page) {
            'Briefly shows the object name or ID when you switch objects.'),
     toggle('CFG_INVERT', 'Invert colors')
   );
+  // Every target platform has room for screen transitions.
+  displayItems.push(toggle('CFG_ANIMATIONS', 'Animations',
+                           'Slides between objects and catalogs, and opens the banner with ' +
+                           'a short transition.'));
   var config = [{type: 'heading', defaultValue: appName}];
   if (page.notice) config.push({type: 'text', defaultValue: page.notice});
   return config.concat([

@@ -72,6 +72,7 @@ async function main() {
   assert.equal(sent[1].CFG_USE_WEATHER, 1);
   assert.equal(sent[1].CFG_REFRACTION, 1);
   assert.equal(sent[1].CFG_FLASHLIGHT_ENABLED, 1);
+  assert.equal(sent[1].CFG_ANIMATIONS, 1);
   listeners.appmessage({payload: {REQ_LOCATION: 2}});
   assert.equal(gps[0].options.maximumAge, 0);
   gps[0].success({coords: {latitude: 51.5, longitude: -0.1, altitude: null, accuracy: 5}});
@@ -127,6 +128,10 @@ async function main() {
   for (const platform of ['emery', 'gabbro']) {
     assert.match(JSON.stringify(buildConfig({platform, catalogCredits: []})),
                  /CFG_PRECISION/);
+  }
+  for (const platform of ['basalt', 'chalk', 'diorite', 'emery', 'flint', 'gabbro']) {
+    assert.match(JSON.stringify(buildConfig({platform, catalogCredits: []})),
+                 /CFG_ANIMATIONS/);
   }
 
   let count = sent.length;

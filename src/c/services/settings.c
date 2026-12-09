@@ -2,6 +2,7 @@
 
 #include "../logging.h"
 
+#include <stddef.h>
 #include <string.h>
 
 #define SETTINGS_KEY 1
@@ -31,6 +32,7 @@ static Settings defaults(void) {
     .flashlight_enabled = false,
 #endif
     .flashlight_minutes = 5,
+    .animations = true,
   };
   return settings;
 }
@@ -44,7 +46,7 @@ static bool valid(const Settings *settings) {
     settings->min_elevation <= 60 && settings->max_magnitude_enabled <= 1 &&
     settings->max_magnitude >= -2 && settings->max_magnitude <= 15 &&
     settings->refraction <= 1 && settings->red_tint <= 1 &&
-    settings->flashlight_enabled <= 1 &&
+    settings->flashlight_enabled <= 1 && settings->animations <= 1 &&
     (settings->flashlight_minutes == 1 || settings->flashlight_minutes == 2 ||
      settings->flashlight_minutes == 5 || settings->flashlight_minutes == 10);
 }
@@ -54,9 +56,11 @@ void settings_load(Settings *settings) {
   if (!persist_exists(SETTINGS_KEY)) {
     return;
   }
-  Settings saved;
+  Settings saved = defaults();
   int read = persist_read_data(SETTINGS_KEY, &saved, sizeof(saved));
-  if (read != (int)sizeof(saved) || !valid(&saved)) {
+  // Settings saved before animations existed keep the default for it.
+  if ((read != (int)sizeof(saved) && read != (int)offsetof(Settings, animations)) ||
+      !valid(&saved)) {
     ASTRO_LOG(APP_LOG_LEVEL_WARNING, "Invalid saved settings; using defaults");
     return;
   }
@@ -94,6 +98,7 @@ bool settings_apply(Settings *settings, DictionaryIterator *iterator) {
   APPLY(CFG_TINT, red_tint, 0, 1);
   APPLY(CFG_FLASHLIGHT_ENABLED, flashlight_enabled, 0, 1);
   APPLY(CFG_FLASHLIGHT_MIN, flashlight_minutes, 1, 10);
+  APPLY(CFG_ANIMATIONS, animations, 0, 1);
 #undef APPLY
   if (!present) {
     return false;
