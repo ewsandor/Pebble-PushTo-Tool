@@ -520,17 +520,27 @@ sequenceDiagram
     C->>C: schedule next refresh timer
 ```
 
-Refresh interval (issue #16):
+Refresh interval (issues #16, #103):
 
-* The guidance readout only has to stay within half a display step of the true value: 0.05° at
-  0.1° precision, 0.005° at 0.01°. Stars, planets and DSOs move at most about 0.25°/min (0.004°/s)
-  in alt/az, but azimuth speeds up as 1/cos(El) near the zenith.
+* The digits always have the resolution of the coordinate precision setting, `res` = 0.1° or 0.01°.
+  The readout should stay within half a digit (`res / 2`) of the true value. Stars, planets and DSOs
+  move at most about 0.25°/min (0.004°/s) in alt/az, but azimuth speeds up as 1/cos(El) near the
+  zenith.
 * Each recompute also evaluates the horizontal position at `now + 1 s` (positions are computed, not
-  measured, so there is no noise to filter) and takes the larger of the azimuth (wrapped) and
-  altitude change as the rate. The next `app_timer` fires after
-  `clamp(budget / rate, 1 s, 60 s)`, rounded down to whole seconds.
-* Typical results: about 12 s at 0.1° and 1 s at 0.01°; 1 s near the zenith. With no location the
-  interval is 60 s.
+  measured, so there is no noise to filter) and keeps the azimuth change (wrapped) and the altitude
+  change as two separate rates `r`.
+* For each axis, with the static error `s` (the §7.9 budget without the time-delay term of the
+  refresh), `astro_refresh_ms()` allows a drift `d = max(res/2 − s, s/2)` and returns
+  `T = 2·d / r`, clamped to 1–60 s and rounded down to whole seconds (60 s when `r` is zero). The
+  drift error is `r·T/2`, the mean over an interval, as in the issue's table. When the static error
+  leaves room, the interval spends it, so the total `s + r·T/2` is `res / 2`; when `s` is above `res / 3`
+  the drift is `s / 2` and the total is `1.5·s`. The next `app_timer` fires after the shorter of the two
+  axes' intervals.
+* `astro_total_error(s, r, T)` is that total, and the caption label of §9.5 is shown when it exceeds
+  `res / 2` or `s` exceeds `res / 3` (`astro_error_label()`, with hysteresis on `s`, because the
+  total sits at `res / 2` whenever the refresh fills the budget).
+* Typical results: about 12 s at 0.1° and 2–3 s at 0.01° for a star at mid elevation, 1 s near the
+  zenith. With no location or no valid position the interval is 60 s.
 * The OS `MINUTE_UNIT` tick refreshes the clock, weather expiry and rise/set checks, recomputes the
   position and reschedules the timer, so nothing wakes every second. Selecting an object or
   changing settings also recomputes and reschedules immediately.
@@ -929,23 +939,57 @@ and the uncorrected value is shown. It can be turned off under Advanced (AST-8).
   an observing session this is usually the set), within 48 h, in local time (§9.6). It is recomputed when the object changes, when the observer changes,
   every 10 minutes, and right after an event passes.
 
-### 7.9 Accuracy budget vs. display resolution (AST-5)
+### 7.9 Accuracy budget vs. display resolution (AST-5, #103)
 
-| Error source | Magnitude | Notes |
+`src/c/astro/accuracy.c` turns the error sources below into an estimated error per axis. The app
+uses it to choose the refresh interval (§6.2) and to show the error next to the caption (§9.5). The terms are added
+linearly, so the result is an **upper-bound budget** for the displayed Az and El, not a statistical
+confidence interval: independent errors rarely all reach their bound together. It excludes mount,
+setting-circle and leveling errors, which often dominate in practice.
+
+Per axis, in degrees of sky angle:
+
+```
+sky   = algorithm(path) + k·age² (minor planets) + location
+El    = sky + 1.9 s · rate_el + refraction
+Az    = sky / max(cos El, cos 89°) + 1.9 s · rate_az
+```
+
+| Term | Value | Notes |
 |---|---|---|
-| Watch clock vs. true UTC | ≤ 1 s typical → ≤ 0.004° | Synced by the Pebble mobile app |
-| DUT1 neglected | ≤ 0.9 s → ≤ 0.004° | |
-| Star apparent place | < 2″ | |
-| Planets (truncated VSOP87) | < 5″ | |
-| Moon (Ch. 47) | ~10″ | Parallax corrected |
-| Minor planets (two-body, 60-day element table) | ~1″–10″ within the table's range | §7.5 |
-| Refraction model vs. real atmosphere | ~0.005° at 10° elevation, a few hundredths of a degree near the horizon | Pressure from elevation; temperature from weather when enabled. Weather-driven pressure changes and horizon anomalies remain. |
-| GPS position (±10 m) | negligible (< 0.0001°) | |
-| **Measured reference set** | **max Az 0.00152°, max El 0.00110° across 66 cases** | JPL Horizons test vectors; not a guarantee for every date/site or real atmospheric conditions |
+| Algorithm, per path | Constants below | 1.5 × the largest error measured against JPL Horizons (full build) |
+| Minor-planet element age | `k·age²`, k = 6.8·10⁻⁷ °/day² | Age is `\|t − element epoch\|` in days, from the 60-day table (§7.5). Fitted on the shipped table (worst case 5.4·10⁻⁷ with ×1.25 margin); the error grows as age², so a body at the middle of a 60-day span adds up to 0.0006° |
+| Location | `acc/R_earth + acc/distance` (rad) | `acc` is the fix accuracy in metres (the phone sends 0 for a manual location, which counts as 30 m; clamped to 100 km): tilt of the local vertical plus topocentric parallax. The parallax term is zero for fixed objects |
+| Refraction (El only) | 10% of the Saemundsson value + 0.003° | Only with the refraction correction on |
+| Time (per axis) | 1.9 s × the axis rate | Watch clock 1 s plus neglected DUT1 0.9 s |
+| Azimuth scaling | ÷ cos(El), floored at cos 89° | Keeps the zenith finite |
 
-The reference-set results are finer than the default display resolution. The optional 0.01° display
-is a formatting choice and does not imply that every model, observer location or atmosphere is
-accurate to that precision. In practice, mount, setting-circle and leveling errors often dominate.
+Algorithm constants (degrees):
+
+| Path | Full build | Low-memory build |
+|---|---:|---:|
+| Fixed objects | 0.00084 | 0.01225 |
+| Sun | 0.00083 | 0.01169 |
+| Planets | 0.00091 | 0.01165 |
+| Moon | 0.00243 | 0.00778 |
+| Pluto | 0.0003 | 0.01073 |
+| Minor planets | 0.00102 | 0.01222 |
+
+The low-memory build (flint, basalt, chalk, diorite) omits nutation and aberration. Its constant is
+1.1 × the sampled low-versus-full maximum (`test_accuracy.py`) plus the full-build constant, so it
+bounds the error against the truth. The Horizons and ERFA tests assert the constants in both builds.
+
+Reference figures: the measured set is **max Az 0.00199°, max El 0.00140° across 66 cases**
+(JPL Horizons test vectors, `test_horizons`); it is not a guarantee for every date or site, or for
+real atmospheric conditions. The sources behind the constants are a star apparent place under 2″,
+truncated VSOP87 planets under 5″, the Moon (Ch. 47) about 10″ with parallax corrected, and minor
+planets 1″–10″ within the table's range (§7.5).
+
+The displayed digits always have the resolution the user chose (§9.6); the budget does not change
+them. It decides how often the position is recomputed (§6.2) and when the error is shown next to
+AZ or EL (§9.5): `total = static + rate·T/2` above half the last digit means that the last digit
+can be off by more than one unit. The label is an upper-bound budget, not a confidence interval,
+and the last digit may change within it.
 
 ### 7.10 Magnitudes
 
@@ -1233,7 +1277,7 @@ migration costs six `persist_exists` calls. `test/astro/test_selection.c` covers
 |---|---|---|
 | Status line | Time, temperature, icons (Gothic 18 Bold; icons 18 px) | Time, temperature, one icon, centered (Gothic 18 Bold) |
 | Label | ID and name (Gothic 18 Bold) | ID and name, centered on one line with ellipsis (Gothic 24 Bold) |
-| Az/El captions | Top left of each row (Gothic 14 Bold) | Centered above each value (Gothic 14 Bold) |
+| Az/El captions | Top left of each row (Gothic 14 Bold), followed by the error label | Centered above each value (Gothic 14 Bold), centered together with the label |
 | Az/El values | Right-aligned (LECO 38 Bold) | Centered (LECO 60 at 0.1°, LECO 42 at 0.01°) |
 | Footer | Next event; `mag` (Gothic 18) | Next event and `Magnitude`, centered (Gothic 18) |
 
@@ -1263,13 +1307,28 @@ at 0.01°. On other platforms the app picks the first font in the ladder whose r
 | flint / basalt / diorite | LECO 38 Bold → LECO 32 Bold → LECO 28 Light |
 | chalk | LECO 38 Bold → LECO 32 Bold |
 
-The ladder is evaluated once, when the layout is built or the precision changes, and never on each
-tick. That keeps the digit size stable while values change.
+The ladder is evaluated once, when the layout is built or the coordinate precision changes, and
+never on each tick or when the error label appears. The widest string depends only on the
+precision (`359.99°` or `359.9°`), so the digit size stays stable while values change.
+
+**Error label.** When the estimated total error of an axis (§7.9, §6.2) exceeds half of the last
+digit, its caption carries the error in parentheses after the label, in the caption font:
+`AZ (±0.025)`, `EL (±0.25)`, `AZ (>10)`. The error is rounded up to the series 0.0025, 0.005,
+0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10° (`(>10)` above), so it stays an upper bound and
+changes only at series boundaries (`astro_error_text`). It is shown when the total exceeds half the last digit
+or the static error exceeds a third of it, and stays until the static error falls below 0.8 of that
+third (§6.2); the hysteresis state of each axis resets on an object, location or settings
+change and whenever the position is invalid. The label is an upper-bound budget, not a statistical
+confidence, and the last digit may change within it. It is empty when the error is within half the
+last digit, which is the normal case at 0.1° for stars and planets above the horizon.
+Rectangular layouts give the caption the full row width (the caption sits above the value, so it
+does not touch the right-aligned digits); round layouts center the caption and label together.
 
 ### 9.6 Number formatting
 
-* Angles are rounded to integer tenths or hundredths of a degree according to the selected display
-  precision, then formatted manually (no `%f`).
+* Angles are rounded to integer tenths or hundredths of a degree according to the coordinate
+  precision setting (display resolution), then formatted manually (no `%f`). The digits are
+  independent of the estimated error; the error is shown separately as the caption label (§9.5).
 * Azimuth `0.0°…359.9°` (360.0 wraps to 0.0), not zero-padded. Elevation `-90.0°…90.0°`, with a
   sign **only when negative** (`41.7°`, `-3.2°`). Both rows share the same right alignment, so the
   decimal points line up.
@@ -1413,7 +1472,7 @@ remain in `localStorage`; watch-relevant settings are also persisted by the C ap
 | | Show next rise/set | toggle | on |
 | | Show magnitude | toggle | on |
 | | Use local weather (temperature in the status bar, also used for refraction) | toggle. Requires the weather plugin and an available Location permission; denied permission, unavailable or expired data falls back to 10 °C for refraction, and the settings page warns when Location is denied. | on |
-| | Coordinate precision | select: 0.1° / 0.01° | 0.1° |
+| | Coordinate precision (the number of decimals shown; when the estimated error is larger than the last digit, it is shown next to AZ or EL, e.g. `AZ (±0.025)`; hidden on the 64 KB platforms, which use 0.1°) | select: 0.1° / 0.01° | 0.1° |
 | | Show name banner when switching | toggle | on |
 | | Colors | select: Black on white / White on black | Black on white |
 | **Backlight** | Tint (emery only; hidden on other models) | select: Red / System | Red |
@@ -1538,6 +1597,15 @@ from 62,564 B to 60,776 B, and free heap at load increased from 2,972 B to 4,760
 measurements are build- and SDK-specific. The effect of the fixed TT−UTC offset change in the
 current branch has not yet been measured for this configuration.
 
+Display precision from an estimated error (#103) adds `accuracy.c` (the error estimate, refresh
+rule and label decision), the per-axis error state and the label text. Measured against `main`
+89c2e0d (release, LTO, SDK 4.44): flint `.text` 49,856 B → 51,880 B (+2,024 B), `.data` +48 B,
+`.bss` +92 B, so text+data+bss grows from 54,228 B to 56,392 B (+2,164 B); the free heap falls by
+the same amount (the other platforms grow by 2,092–2,220 B). Stack (`-fstack-usage`, flint): the
+deepest ephemeris chains are unchanged, because the error calculation (`calculate_error`, an
+80 B frame) is a separate `noinline` function that runs after the position calculation, and
+`canvas_update` grows from 256 B to 272 B.
+
 GCC 14.2.1 `-fstack-usage` reports were byte-for-byte identical between the release non-LTO
 control and LTO builds on all platforms. In particular, `search_moving_event` uses 320 B,
 `sample_height` 96 B, `astro_next_event` 160 B, and `astro_ephemeris_position` 608 B; the moving
@@ -1630,13 +1698,13 @@ basalt) where `spherical_vector` calls `astro_cos`. No syscall runs below it, an
 it replaces were not counted by the analysis.
 
 **Catalog IDs and flags (issue #100).** Selection memory keyed by catalog ID, the pack format 1
-migration, the `BYPASS_FILTERS` checks and the `TEST_CATALOG_FLAGS` hook add **280 B** to the
-release RAM footprint on every platform (SDK 4.44; flint 54,228 B to 54,508 B, free heap at load
-11,308 B to 11,028 B; emery 59,756 B to 60,036 B). About 180 B of it is the migration in `init()`
-and `selection.c`, about 56 B the filter bypass, 36 B the test hook. Static stack analysis
-(release LTO, basalt) is unchanged: `find_object` keeps its 120 B frame because the flag is
-read where it is tested instead of being kept in a local, so the deepest chain stays at 1,016 B
-and the chain to the ephemeris read at 856 B.
+migration, the `BYPASS_FILTERS` checks and the `TEST_CATALOG_FLAGS` hook add **about 290 B** to
+the release RAM footprint (SDK 4.44, measured on top of #103; flint 56,392 B to 56,688 B, free
+heap at load 9,144 B to 8,848 B; emery 62,072 B to 62,360 B). About 180 B of it is the migration
+in `init()` and `selection.c`, about 56 B the filter bypass, 36 B the test hook. Static stack
+analysis (release LTO, basalt and emery) is unchanged: `find_object` keeps its 120 B frame
+because the flag is read where it is tested instead of being kept in a local, so the deepest
+chains stay at 1,016 B (basalt) and 1,040 B (emery), and the chain to the ephemeris read at 856 B.
 
 ### 12.3 Power
 

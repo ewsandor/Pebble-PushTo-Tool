@@ -1,0 +1,307 @@
+#include "../../src/c/astro/accuracy.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+static int failures;
+
+static void check(int ok, const char *what) {
+  if (!ok) {
+    printf("FAIL: %s\n", what);
+    failures++;
+  }
+}
+
+static void near(double got, double want, double tolerance, const char *what) {
+  if (!(fabs(got - want) <= tolerance)) {
+    printf("FAIL: %s: got %.9f, want %.9f\n", what, got, want);
+    failures++;
+  }
+}
+
+static AstroErrorInput input(AstroPath path) {
+  AstroErrorInput in = {0};
+  in.path = path;
+  return in;
+}
+
+static AstroError estimate(const AstroErrorInput *in) {
+  AstroError out;
+  astro_error_estimate(in, &out);
+  return out;
+}
+
+// Reference Saemundsson refraction in degrees at 10 C / 1010 hPa, written independently.
+static double refraction_deg(double h) {
+  return 1.02 / tan((h + 10.3 / (h + 5.11)) * ASTRO_PI / 180.0) / 60.0;
+}
+
+static void test_algorithm(void) {
+  for (int path = ASTRO_PATH_FIXED; path <= ASTRO_PATH_MINOR; ++path) {
+    AstroErrorInput in = input((AstroPath)path);
+    AstroError out = estimate(&in);
+    double algorithm = astro_error_algorithm_deg((AstroPath)path);
+    check(algorithm > 0 && algorithm < 0.02, "algorithm constant is in range");
+    near(out.el_deg, algorithm, 1e-12, "zero inputs give the algorithm term in elevation");
+    near(out.az_deg, algorithm, 1e-12, "zero inputs give the algorithm term in azimuth");
+  }
+#if defined(ASTRO_LOW_MEMORY)
+  check(astro_error_algorithm_deg(ASTRO_PATH_PLANET) > 0.005,
+        "low build includes the missing nutation and aberration");
+#else
+  check(astro_error_algorithm_deg(ASTRO_PATH_PLANET) < 0.002, "full build is sub-0.002 degrees");
+#endif
+}
+
+static void test_element_age(void) {
+  AstroErrorInput in = input(ASTRO_PATH_MINOR);
+  double base = astro_error_algorithm_deg(ASTRO_PATH_MINOR);
+  in.element_age_days = 30;
+  near(estimate(&in).el_deg, base + 6.8e-7 * 900, 1e-12, "30-day element age");
+  in.element_age_days = 120;
+  near(estimate(&in).el_deg, base + 6.8e-7 * 14400, 1e-12, "120-day element age");
+  in.element_age_days = 65535;  // Saturated age: large but finite.
+  check(isfinite(estimate(&in).el_deg), "saturated age is finite");
+  in.element_age_days = -5;
+  near(estimate(&in).el_deg, base, 1e-12, "negative age is ignored");
+  AstroErrorInput planet = input(ASTRO_PATH_PLANET);
+  planet.element_age_days = 100;
+  near(estimate(&planet).el_deg, astro_error_algorithm_deg(ASTRO_PATH_PLANET), 1e-12,
+       "element age applies only to minor planets");
+}
+
+static void test_location(void) {
+  AstroErrorInput in = input(ASTRO_PATH_FIXED);
+  double base = astro_error_algorithm_deg(ASTRO_PATH_FIXED);
+  in.location_accuracy_m = 100;
+  double tilt_deg = 100.0 / 6371000.0 * 180.0 / ASTRO_PI;
+  near(estimate(&in).el_deg - base, tilt_deg, 1e-12, "local vertical tilt");
+  in.distance_au = 0.00257;  // About the Moon's distance.
+  double parallax_deg = 100.0 / (0.00257 * 149597870700.0) * 180.0 / ASTRO_PI;
+  near(estimate(&in).el_deg - base, tilt_deg + parallax_deg, 1e-12, "parallax at the Moon");
+  in.location_accuracy_m = 2147483647.0;
+  AstroError huge = estimate(&in);
+  in.location_accuracy_m = 100000.0;
+  AstroError limit = estimate(&in);
+  near(huge.el_deg, limit.el_deg, 1e-12, "huge location accuracy is clamped (elevation)");
+  near(huge.az_deg, limit.az_deg, 1e-12, "huge location accuracy is clamped (azimuth)");
+  check(limit.el_deg - base < 1.0, "clamped location error is below a degree");
+  in.location_accuracy_m = -50;
+  near(estimate(&in).el_deg, base, 1e-12, "negative location accuracy is zero");
+  in.location_accuracy_m = NAN;
+  near(estimate(&in).el_deg, limit.el_deg, 1e-12, "unknown location accuracy is the maximum");
+}
+
+static void test_refraction(void) {
+  AstroErrorInput in = input(ASTRO_PATH_FIXED);
+  double base = astro_error_algorithm_deg(ASTRO_PATH_FIXED);
+  in.elevation_deg = 10;
+  AstroError off = estimate(&in);
+  in.refraction = true;
+  AstroError on = estimate(&in);
+  near(on.el_deg - off.el_deg, 0.1 * refraction_deg(10) + 0.003, 1e-9, "refraction at 10 degrees");
+  near(on.az_deg, off.az_deg, 1e-12, "refraction does not touch azimuth");
+  in.elevation_deg = 0.5;
+  near(estimate(&in).el_deg - base, 0.1 * refraction_deg(0.5) + 0.003, 1e-9,
+       "refraction at 0.5 degrees");
+  in.elevation_deg = -1;
+  double at_minus_one = estimate(&in).el_deg;
+  near(at_minus_one - base, 0.1 * refraction_deg(-1) + 0.003, 1e-9, "refraction at -1 degree");
+  in.elevation_deg = -20;
+  near(estimate(&in).el_deg, at_minus_one, 1e-12, "below -1 degree the value at -1 is used");
+  in.elevation_deg = 90;
+  near(estimate(&in).el_deg - base, 0.1 * refraction_deg(90) + 0.003, 1e-9, "refraction at zenith");
+}
+
+static void test_time(void) {
+  AstroErrorInput in = input(ASTRO_PATH_FIXED);
+  double base = astro_error_algorithm_deg(ASTRO_PATH_FIXED);
+  in.rate_az_deg_s = 0.004;
+  AstroError out = estimate(&in);
+  near(out.az_deg - base, 1.9 * 0.004, 1e-12, "clock error times the azimuth rate");
+  near(out.el_deg, base, 1e-12, "azimuth rate does not touch elevation");
+  in.rate_az_deg_s = 0;
+  in.rate_el_deg_s = 0.003;
+  out = estimate(&in);
+  near(out.el_deg - base, 1.9 * 0.003, 1e-12, "clock error times the elevation rate");
+  near(out.az_deg, base, 1e-12, "elevation rate does not touch azimuth");
+}
+
+static void test_azimuth_scaling(void) {
+  AstroErrorInput in = input(ASTRO_PATH_FIXED);
+  in.location_accuracy_m = 1000;
+  in.rate_az_deg_s = 0.002;  // The time term is per axis and is not scaled.
+  double sky = astro_error_algorithm_deg(ASTRO_PATH_FIXED) + 1000.0 / 6371000.0 * 180.0 / ASTRO_PI;
+  in.elevation_deg = 60;
+  near(estimate(&in).az_deg, sky / 0.5 + 1.9 * 0.002, 1e-9, "azimuth is divided by cos(60)");
+  near(estimate(&in).el_deg, sky, 1e-12, "elevation is not scaled");
+  double capped = sky / cos(89.0 * ASTRO_PI / 180.0) + 1.9 * 0.002;
+  in.elevation_deg = 89;
+  near(estimate(&in).az_deg, capped, 1e-9, "scaling reaches the cap at 89 degrees");
+  in.elevation_deg = 89.9;
+  near(estimate(&in).az_deg, capped, 1e-9, "scaling is capped above 89 degrees");
+  in.elevation_deg = 90;
+  near(estimate(&in).az_deg, capped, 1e-9, "scaling is capped at the zenith");
+  in.elevation_deg = -90;
+  near(estimate(&in).az_deg, capped, 1e-9, "scaling is capped at the nadir");
+}
+
+static void test_refresh(void) {
+  // d = max(res / 2 - static, static / 2); T = 2 d / rate, clamped to 1..60 s, whole seconds.
+  check(astro_refresh_ms(0.1, 0, 0) == 60000, "zero rate refreshes every 60 s");
+  check(astro_refresh_ms(0.1, 0, -1) == 60000, "negative rate refreshes every 60 s");
+  check(astro_refresh_ms(0.1, 0, NAN) == 60000, "unknown rate refreshes every 60 s");
+  check(astro_refresh_ms(0.1, 0, 0.004) == 25000, "no static error: 0.1 / 0.004 = 25 s");
+  check(astro_refresh_ms(0.1, 0.02, 0.004) == 15000, "static 0.02 leaves 0.03: 2 * 0.03 / 0.004 = 15 s");
+  check(astro_refresh_ms(0.1, 0.05, 0.004) == 12000, "static at half the resolution: d = static / 2 = 0.025, 12 s");
+  check(astro_refresh_ms(0.1, 0.06, 0.004) == 15000, "static above half the resolution: d = 0.03, 15 s");
+  check(astro_refresh_ms(0.1, -1, 0.004) == 25000, "negative static error is zero");
+  check(astro_refresh_ms(0.01, 0, 0.0045) == 2000, "0.01 / 0.0045 = 2.2 s rounds down to 2 s");
+  check(astro_refresh_ms(0.1, 0, 0.1) == 1000, "exactly the 1 s floor");
+  check(astro_refresh_ms(0.01, 0.0, 0.1) == 1000, "0.1 s is raised to the 1 s floor");
+  check(astro_refresh_ms(0.1, 0, INFINITY) == 1000, "infinite rate gives the floor");
+  check(astro_refresh_ms(0.002, 0, 0.002) == 1000, "exactly 1 s");
+  check(astro_refresh_ms(0.003, 0, 0.002) == 1000, "1.5 s rounds down to 1 s");
+  check(astro_refresh_ms(1.0, 0, 0.004) == 60000, "250 s is capped at 60 s");
+  check(astro_refresh_ms(0.5, 0, 0.0045) == 60000, "111 s is capped at 60 s");
+  check(astro_refresh_ms(0.25, 0, 0.0045) == 55000, "55.6 s rounds down to 55 s");
+}
+
+static void test_total_and_label(void) {
+  near(astro_total_error(0.01, 0.004, 5000), 0.02, 1e-12, "total = static + rate * T / 2");
+  near(astro_total_error(0.01, 0, 60000), 0.01, 1e-12, "zero rate adds no drift");
+  near(astro_total_error(-1, 0.004, 0), 0, 1e-12, "negative static error is zero");
+  // With room left (static < res / 2) the refresh uses exactly the room: total = res / 2.
+  uint32_t ms = astro_refresh_ms(0.1, 0.02, 0.004);
+  near(astro_total_error(0.02, 0.004, ms), 0.05, 1e-12, "the refresh uses the room left");
+  check(!astro_error_label(0.02, astro_total_error(0.02, 0.004, ms), 0.1, false),
+        "total at half the resolution is not labelled");
+  // Static error already above half the resolution: labelled with 1.5 * static.
+  ms = astro_refresh_ms(0.1, 0.06, 0.004);
+  near(astro_total_error(0.06, 0.004, ms), 0.09, 1e-12, "total is 1.5 * static");
+  check(astro_error_label(0.06, astro_total_error(0.06, 0.004, ms), 0.1, false), "0.09 > 0.05: labelled");
+  // A 1 s floor leaves the drift over budget: labelled.
+  ms = astro_refresh_ms(0.01, 0.0, 0.05);
+  check(astro_error_label(0.0, astro_total_error(0.0, 0.05, ms), 0.01, false), "floor-limited: labelled");
+  check(!astro_error_label(0.02, 0.05, 0.1, false), "exactly half the resolution is not labelled");
+  check(astro_error_label(0.02, 0.0501, 0.1, false), "total just above half is labelled");
+  check(astro_error_label(0.034, 0.049, 0.1, false), "static above res/3 is labelled");
+  // Hysteresis on the static error (res/3 = 0.0333; release below 0.0267).
+  check(astro_error_label(0.030, 0.049, 0.1, true), "shown label holds at 0.9 of res/3");
+  check(!astro_error_label(0.030, 0.049, 0.1, false), "not shown stays off at 0.9 of res/3");
+  check(!astro_error_label(0.026, 0.049, 0.1, true), "shown label clears below 0.8 of res/3");
+  // Regression: a label shown once must clear when the refresh fills the budget (total ~ res/2).
+  ms = astro_refresh_ms(0.1, 0.01, 0.004);
+  check(!astro_error_label(0.01, astro_total_error(0.01, 0.004, ms), 0.1, true),
+        "a shown label clears once the static error is small");
+  check(astro_error_label(NAN, 0.0, 0.1, false), "unknown error is labelled");
+  check(astro_error_label(0.0, NAN, 0.1, true), "unknown total stays labelled");
+  check(!astro_error_label(0.0, 0.0, 0.01, true), "zero error clears the label");
+}
+
+typedef struct {
+  uint32_t ms;
+  double total;
+  bool label;
+} Axis;
+
+static Axis axis(double static_err, double rate, double res) {
+  Axis a;
+  a.ms = astro_refresh_ms(res, static_err, rate);
+  a.total = astro_total_error(static_err, rate, a.ms);
+  a.label = astro_error_label(static_err, a.total, res, false);
+  return a;
+}
+
+// Default settings: fixed objects and planets at 20-60 degrees (70 in the full build), 0.0045
+// deg/s, 10 m, refraction on, res 0.1: no label on either axis.
+static void test_default_outcomes(void) {
+#if defined(ASTRO_LOW_MEMORY)
+  static const int elevations[] = {20, 30, 45, 60};
+#else
+  static const int elevations[] = {20, 30, 45, 60, 70};
+#endif
+  for (int path = 0; path < 2; ++path) {
+    for (size_t i = 0; i < sizeof(elevations) / sizeof(elevations[0]); ++i) {
+      AstroErrorInput in = input(path ? ASTRO_PATH_PLANET : ASTRO_PATH_FIXED);
+      in.distance_au = path ? 5 : 0;
+      in.location_accuracy_m = 10;
+      in.elevation_deg = elevations[i];
+      in.refraction = true;
+      in.rate_az_deg_s = in.rate_el_deg_s = 0.0045;
+      AstroError out = estimate(&in);
+      Axis az = axis(out.az_deg, 0.0045, 0.1);
+      Axis el = axis(out.el_deg, 0.0045, 0.1);
+      if (az.label || el.label) {
+        printf("  path %d el %d: az %.5f total %.5f, el %.5f total %.5f\n", path, elevations[i],
+               out.az_deg, az.total, out.el_deg, el.total);
+      }
+      check(!az.label && !el.label, "default settings show no label");
+    }
+  }
+}
+
+// A star at 45 degrees at res 0.01.
+static void test_star_at_precise(void) {
+  AstroErrorInput in = input(ASTRO_PATH_FIXED);
+  in.location_accuracy_m = 30;
+  in.elevation_deg = 45;
+  in.refraction = true;
+  in.rate_az_deg_s = in.rate_el_deg_s = 0.0035;
+  AstroError out = estimate(&in);
+  Axis az = axis(out.az_deg, 0.0035, 0.01);
+  Axis el = axis(out.el_deg, 0.0035, 0.01);
+  printf("  star 45 deg res 0.01: az static %.5f T %u total %.5f %s, el static %.5f T %u total %.5f %s\n",
+         out.az_deg, (unsigned)az.ms, az.total, astro_error_text(az.total), out.el_deg,
+         (unsigned)el.ms, el.total, astro_error_text(el.total));
+#if !defined(ASTRO_LOW_MEMORY)
+  check(az.label && el.label, "star at 45 deg and res 0.01 is labelled");
+  check(strcmp(astro_error_text(el.total), "0.025") == 0, "elevation label is 0.025");
+  check(strcmp(astro_error_text(az.total), "0.025") == 0, "azimuth label is 0.025");
+  check(el.ms >= 1000 && el.ms <= 5000 && az.ms >= 1000 && az.ms <= 5000,
+        "refresh interval is between 1 and 5 s");
+#else
+  check(az.label && el.label, "low-memory star at res 0.01 is labelled");
+#endif
+}
+
+static void test_error_text(void) {
+  struct { double err; const char *text; } cases[] = {
+    {0, "0.0025"}, {0.0025, "0.0025"}, {0.0026, "0.005"}, {0.0446, "0.05"}, {0.051, "0.1"},
+    {0.13, "0.25"}, {0.5, "0.5"}, {0.62, "1"}, {2.4, "2.5"}, {10, "10"}, {10.5, ">10"},
+    {NAN, ">10"},
+  };
+  for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+    const char *got = astro_error_text(cases[i].err);
+    if (strcmp(got, cases[i].text) != 0) {
+      printf("FAIL: error text %.4f: got %s, want %s\n", cases[i].err, got, cases[i].text);
+      failures++;
+    }
+  }
+}
+
+int main(void) {
+#if defined(ASTRO_LOW_MEMORY)
+  puts("accuracy budget: low");
+#else
+  puts("accuracy budget: full");
+#endif
+  test_algorithm();
+  test_element_age();
+  test_location();
+  test_refraction();
+  test_time();
+  test_azimuth_scaling();
+  test_refresh();
+  test_total_and_label();
+  test_default_outcomes();
+  test_star_at_precise();
+  test_error_text();
+  if (failures) {
+    printf("%d accuracy budget checks failed\n", failures);
+    return 1;
+  }
+  puts("accuracy budget tests passed");
+  return 0;
+}

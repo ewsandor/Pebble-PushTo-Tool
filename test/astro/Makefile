@@ -16,7 +16,8 @@ all: test
 
 references: $(OUT)/test_core $(OUT)/test_horizons $(OUT)/pointing_reference $(EPHEMERIS)
 
-test: $(OUT)/test_core $(OUT)/test_ephemeris $(OUT)/test_horizons \
+test: $(OUT)/test_core $(OUT)/test_ephemeris $(OUT)/test_horizons $(OUT)/test_horizons_low \
+      $(OUT)/test_accuracy_budget_full $(OUT)/test_accuracy_budget_low \
       $(OUT)/test_accuracy_full $(OUT)/test_accuracy_low \
       $(OUT)/test_math_full $(OUT)/test_math_low \
       $(OUT)/test_moon_truncation $(OUT)/test_log_release $(OUT)/test_log_debug \
@@ -24,6 +25,9 @@ test: $(OUT)/test_core $(OUT)/test_ephemeris $(OUT)/test_horizons \
 	$(OUT)/test_core
 	$(OUT)/test_ephemeris $(EPHEMERIS) $(FULL_EPHEMERIS)
 	$(OUT)/test_horizons $(EPHEMERIS)
+	$(OUT)/test_horizons_low $(EPHEMERIS)
+	$(OUT)/test_accuracy_budget_full
+	$(OUT)/test_accuracy_budget_low
 	python3 test_accuracy.py $(OUT)/test_accuracy_full $(OUT)/test_accuracy_low $(EPHEMERIS)
 	$(OUT)/test_math_full
 	$(OUT)/test_math_low
@@ -41,8 +45,17 @@ $(OUT)/test_core: test_core.c $(SOURCE)/astro.c $(SOURCE)/events.c $(SOURCE)/ast
 $(OUT)/test_ephemeris: test_ephemeris.c $(SOURCE)/astro.c $(SOURCE)/events.c $(SOURCE)/ephemeris.c $(SOURCE)/astro.h $(SOURCE)/events.h $(SOURCE)/ephemeris.h | $(OUT)
 	$(CC) $(CFLAGS) $(filter %.c,$^) $(LDLIBS) -o $@
 
-$(OUT)/test_horizons: test_horizons.c $(SOURCE)/astro.c $(SOURCE)/ephemeris.c $(SOURCE)/astro.h $(SOURCE)/ephemeris.h | $(OUT)
+$(OUT)/test_horizons: test_horizons.c $(SOURCE)/astro.c $(SOURCE)/ephemeris.c $(SOURCE)/accuracy.c $(SOURCE)/astro.h $(SOURCE)/ephemeris.h $(SOURCE)/accuracy.h | $(OUT)
 	$(CC) $(CFLAGS) $(filter %.c,$^) $(LDLIBS) -o $@
+
+$(OUT)/test_horizons_low: test_horizons.c $(SOURCE)/astro.c $(SOURCE)/ephemeris.c $(SOURCE)/accuracy.c $(SOURCE)/astro.h $(SOURCE)/ephemeris.h $(SOURCE)/accuracy.h | $(OUT)
+	$(CC) $(CFLAGS) -DASTRO_LOW_MEMORY $(filter %.c,$^) $(LDLIBS) -o $@
+
+$(OUT)/test_accuracy_budget_full: test_accuracy_budget.c $(SOURCE)/astro.c $(SOURCE)/accuracy.c $(SOURCE)/astro.h $(SOURCE)/accuracy.h | $(OUT)
+	$(CC) $(CFLAGS) $(filter %.c,$^) $(LDLIBS) -o $@
+
+$(OUT)/test_accuracy_budget_low: test_accuracy_budget.c $(SOURCE)/astro.c $(SOURCE)/accuracy.c $(SOURCE)/astro.h $(SOURCE)/accuracy.h | $(OUT)
+	$(CC) $(CFLAGS) -DASTRO_LOW_MEMORY $(filter %.c,$^) $(LDLIBS) -o $@
 
 $(OUT)/test_accuracy_full: test_accuracy.c $(SOURCE)/astro.c $(SOURCE)/events.c $(SOURCE)/ephemeris.c $(SOURCE)/astro.h $(SOURCE)/events.h $(SOURCE)/ephemeris.h | $(OUT)
 	$(CC) $(CFLAGS) $(filter %.c,$^) $(LDLIBS) -o $@

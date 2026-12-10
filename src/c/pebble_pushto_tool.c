@@ -1,5 +1,6 @@
 #include <pebble.h>
 
+#include "astro/accuracy.h"
 #include "astro/astro.h"
 #include "astro/ephemeris.h"
 #include "astro/events.h"
@@ -17,6 +18,7 @@
 #include <string.h>
 
 #define DEG "\xc2\xb0"
+#define PLUS_MINUS "\xc2\xb1"
 #define FILTER_NOTICE_ACK_KEY 11
 #define SOLAR_CACHE_SIZE 14
 #define BANNER_MS 1500
@@ -27,6 +29,7 @@
 #define WORKING_RENDER_MS 20
 #define REFRESH_MIN_MS 1000
 #define REFRESH_MAX_MS 60000
+#define MANUAL_LOCATION_ACCURACY_M 30
 // Rise/set sampling starts after the longest screen transition (CRT open, 250 ms) would end.
 #define EVENT_START_MS 300
 #define EVENT_START_NO_ANIMATION_MS 20
@@ -103,7 +106,13 @@ static time_t s_event_calculated;
 static AppTimer *s_event_timer;
 static AppTimer *s_prefetch_timer;
 static AppTimer *s_refresh_timer;
-static double s_rate_deg_s;
+// Per-axis static error, total error (static plus mean drift over the refresh interval) and rate of
+// the shown position, in degrees and degrees/s; whether the error is shown next to the caption.
+static double s_error_az_deg, s_error_el_deg, s_rate_az_deg_s, s_rate_el_deg_s;
+static double s_total_az_deg, s_total_el_deg;
+static bool s_label_az, s_label_el;
+static bool s_error_valid;
+static uint32_t s_error_refresh_ms = 60000;
 static uint32_t s_refresh_interval_ms = 60000;
 static EventJob s_event_job;
 static AppTimer *s_banner_timer;
@@ -200,6 +209,16 @@ static void format_angle(char *buffer, size_t size, double angle, bool azimuth) 
            rounded / scale, precise ? 2 : 1, rounded % scale);
 }
 
+/* The estimated error, such as "(±0.025)", when it exceeds half the last digit: an upper-bound
+ * budget that includes the drift between refreshes, within which the last digit may change. */
+static void set_marker(char *buffer, size_t size, bool label, double total_deg) {
+  buffer[0] = '\0';
+  if (label) {
+    const char *text = astro_error_text(total_deg);
+    snprintf(buffer, size, text[0] == '>' ? "(%s)" : "(" PLUS_MINUS "%s)", text);
+  }
+}
+
 static void format_banner_coordinates(char *buffer, size_t size,
                                       const AstroHorizontal *horizontal) {
   long azimuth = lround(horizontal->azimuth_deg) % 360;
@@ -259,11 +278,13 @@ static bool apparent_for(const Catalog *catalog, const CatalogObject *object,
 }
 
 static void calculate_horizontal(time_t now);
+static void calculate_error(void);
 
 static void calculate_position_now(bool force) {
   time_t now = time(NULL);
   s_horizontal_valid = false;
-  s_rate_deg_s = 0;
+  s_rate_az_deg_s = 0;
+  s_rate_el_deg_s = 0;
   if (!s_object_valid || !clock_valid(now)) return;
   unsigned interval = position_validity(&s_object);
   if (force || !s_current.valid || now < s_current.calculated ||
@@ -301,15 +322,68 @@ static NOINLINE void calculate_horizontal(time_t now) {
           &s_current.position.equatorial, s_settings.refraction, temperature_c(now), &later)) {
         double daz = fabs(later.azimuth_deg - s_horizontal.azimuth_deg);
         if (daz > 180) daz = 360 - daz;
-        double dalt = fabs(later.elevation_deg - s_horizontal.elevation_deg);
-        s_rate_deg_s = daz > dalt ? daz : dalt;
+        s_rate_az_deg_s = daz;
+        s_rate_el_deg_s = fabs(later.elevation_deg - s_horizontal.elevation_deg);
       }
     }
   }
 }
 
+// Forgets the shown labels, so the next position decides them without hysteresis.
+static void reset_label_history(void) {
+  s_label_az = false;
+  s_label_el = false;
+  s_error_valid = false;
+}
+
+/* Separate from the horizontal calculation so the error input stays off the ephemeris stack path. */
+static NOINLINE void calculate_error(void) {
+  AstroErrorInput input = {
+    .distance_au = s_current.position.equatorial.distance_au,
+    .elevation_deg = s_horizontal.elevation_deg,
+    .refraction = s_settings.refraction,
+    .rate_az_deg_s = s_rate_az_deg_s,
+    .rate_el_deg_s = s_rate_el_deg_s,
+  };
+  if (s_catalog.provider == CATALOG_FIXED) {
+    input.path = ASTRO_PATH_FIXED;
+  } else {
+    switch (s_object.body_kind) {
+      case ASTRO_SUN: input.path = ASTRO_PATH_SUN; break;
+      case ASTRO_MOON: input.path = ASTRO_PATH_MOON; break;
+      case ASTRO_PLANET: input.path = ASTRO_PATH_PLANET; break;
+      case ASTRO_PLUTO: input.path = ASTRO_PATH_PLUTO; break;
+      default:
+        input.path = ASTRO_PATH_MINOR;
+        input.element_age_days = s_current.position.element_age_days;
+        break;
+    }
+  }
+  // The phone sends 0 for a manual location.
+  uint32_t accuracy_m = location_accuracy_m();
+  input.location_accuracy_m = accuracy_m ? accuracy_m : MANUAL_LOCATION_ACCURACY_M;
+  AstroError error;
+  astro_error_estimate(&input, &error);
+  s_error_az_deg = error.az_deg;
+  s_error_el_deg = error.el_deg;
+  double res_deg = precise_display() ? 0.01 : 0.1;
+  uint32_t az_ms = astro_refresh_ms(res_deg, error.az_deg, s_rate_az_deg_s);
+  uint32_t el_ms = astro_refresh_ms(res_deg, error.el_deg, s_rate_el_deg_s);
+  s_total_az_deg = astro_total_error(error.az_deg, s_rate_az_deg_s, az_ms);
+  s_total_el_deg = astro_total_error(error.el_deg, s_rate_el_deg_s, el_ms);
+  s_label_az = astro_error_label(error.az_deg, s_total_az_deg, res_deg, s_label_az);
+  s_label_el = astro_error_label(error.el_deg, s_total_el_deg, res_deg, s_label_el);
+  s_error_refresh_ms = az_ms < el_ms ? az_ms : el_ms;
+  s_error_valid = true;
+}
+
 static void calculate_position(bool force) {
   calculate_position_now(force);
+  if (s_horizontal_valid) {
+    calculate_error();
+  } else {
+    reset_label_history();
+  }
   schedule_refresh();
 }
 
@@ -476,12 +550,18 @@ static void update_display(void) {
   if (s_horizontal_valid) {
     if (s_horizontal.azimuth_defined) {
       format_angle(s_screen.azimuth, sizeof(s_screen.azimuth), s_horizontal.azimuth_deg, true);
+      if (s_error_valid) {
+        set_marker(s_screen.az_marker, sizeof(s_screen.az_marker), s_label_az, s_total_az_deg);
+      }
     } else {
       snprintf(s_screen.azimuth, sizeof(s_screen.azimuth), "---.%s" DEG,
                precise_display() ? "--" : "-");
       s_screen.icon = STATUS_ICON_WARNING;
     }
     format_angle(s_screen.elevation, sizeof(s_screen.elevation), s_horizontal.elevation_deg, false);
+    if (s_error_valid) {
+      set_marker(s_screen.el_marker, sizeof(s_screen.el_marker), s_label_el, s_total_el_deg);
+    }
   } else {
     snprintf(s_screen.azimuth, sizeof(s_screen.azimuth), "---.%s" DEG,
              precise_display() ? "--" : "-");
@@ -763,6 +843,7 @@ static void activate_object(const ObjectSearch *selection) {
   s_current = (PositionCache){.valid = selection->position_known,
     .calculated = selection->calculated, .position = selection->position};
   s_had_position_error = selection->position_known && selection->position.outside_minor_epochs;
+  reset_label_history();
   calculate_position(false);
   schedule_event();
   schedule_prefetch();
@@ -1067,6 +1148,7 @@ static void click_provider(void *context) {
 
 static void location_changed(bool new_fix) {
   if (new_fix) {
+    reset_label_history();
     calculate_position(false);
     schedule_event();
   }
@@ -1086,16 +1168,11 @@ static void refresh_callback(void *context) {
   update_display();
 }
 
-/* Keep the displayed value within half a display step of the true position. */
+/* Keep the shown value within half a digit of the true position: the interval is the shorter of the
+ * two axes' (see astro_refresh_ms); 60 s without a valid position. */
 static void schedule_refresh(void) {
   cancel_timer(&s_refresh_timer);
-  double budget_deg = precise_display() ? 0.005 : 0.05;
-  uint32_t interval_ms = REFRESH_MAX_MS;
-  if (s_rate_deg_s > 0) {
-    double ms = budget_deg / s_rate_deg_s * 1000;
-    interval_ms = ms < REFRESH_MIN_MS ? REFRESH_MIN_MS :
-                  ms > REFRESH_MAX_MS ? REFRESH_MAX_MS : (uint32_t)(ms / 1000) * 1000;
-  }
+  uint32_t interval_ms = s_horizontal_valid && s_error_valid ? s_error_refresh_ms : REFRESH_MAX_MS;
   s_refresh_interval_ms = interval_ms;
   s_refresh_timer = app_timer_register(interval_ms, refresh_callback, NULL);
   if (!s_refresh_timer) ASTRO_LOG(APP_LOG_LEVEL_ERROR, "Could not schedule refresh");
@@ -1154,6 +1231,7 @@ static void inbox_received(DictionaryIterator *iterator, void *context) {
     s_catalog.flags = (uint8_t)test_flags->value->uint32;
   }
   if (settings_changed) {
+    reset_label_history();
     apply_backlight();
     schedule_event();
   }

@@ -177,6 +177,7 @@ static __attribute__((noinline)) bool fixed_apparent(const CatalogObject *object
   position->magnitude = object->magnitude;
   position->magnitude_known = object->magnitude_known;
   position->outside_minor_epochs = false;
+  position->element_age_days = 0;
   return true;
 }
 

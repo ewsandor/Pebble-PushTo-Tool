@@ -1,3 +1,4 @@
+#include "../../src/c/astro/accuracy.h"
 #include "../../src/c/astro/ephemeris.h"
 
 #include <assert.h>
@@ -110,6 +111,12 @@ int main(int argc, char **argv) {
   AstroEphemeris ephemeris;
   assert(astro_ephemeris_init(&ephemeris, read_file, file));
   double max_az = 0, max_el = 0;
+  bool failed = false;
+  // Largest sky-angle error per path: max(el error, az error * cos(el)). The accuracy budget's
+  // algorithm constants (accuracy.c) must cover it.
+  static const AstroPath paths[] = {ASTRO_PATH_SUN, ASTRO_PATH_MOON, ASTRO_PATH_PLANET,
+                                    ASTRO_PATH_PLUTO, ASTRO_PATH_MINOR};
+  double max_sky[ASTRO_PATH_MINOR + 1] = {0};
   for (size_t i = 0; i < sizeof(REFERENCES) / sizeof(REFERENCES[0]); ++i) {
     const Reference *reference = &REFERENCES[i];
     AstroObserver observer = {reference->latitude, reference->longitude, reference->elevation};
@@ -122,17 +129,46 @@ int main(int argc, char **argv) {
     assert(horizontal.azimuth_defined);
     double az_error = fabs(remainder(horizontal.azimuth_deg - reference->azimuth, 360));
     double el_error = fabs(horizontal.elevation_deg - reference->altitude);
+#if !defined(ASTRO_LOW_MEMORY)
     double tolerance = reference->kind == ASTRO_MINOR ? 0.1 : 0.01;
     if (az_error > tolerance || el_error > tolerance) {
       fprintf(stderr, "Horizons case %zu: az error %.6f, el error %.6f (limit %.3f)\n",
               i, az_error, el_error, tolerance);
       return 1;
     }
+#endif
+    AstroPath path = reference->kind == ASTRO_SUN ? ASTRO_PATH_SUN :
+                     reference->kind == ASTRO_MOON ? ASTRO_PATH_MOON :
+                     reference->kind == ASTRO_PLANET ? ASTRO_PATH_PLANET :
+                     reference->kind == ASTRO_PLUTO ? ASTRO_PATH_PLUTO : ASTRO_PATH_MINOR;
+    double sky = fmax(el_error, az_error * cos(reference->altitude * ASTRO_DEG));
+    max_sky[path] = fmax(max_sky[path], sky);
     max_az = fmax(max_az, az_error);
     max_el = fmax(max_el, el_error);
   }
+  {
+    // Pluto has no observer vector here; use the geocentric Horizons place from test_ephemeris.c
+    // (apparent RA/Dec, 2026-01-01 00:00 UTC), which bounds the same algorithm error.
+    AstroBodyPosition pluto;
+    assert(astro_ephemeris_position(&ephemeris, ASTRO_PLUTO, 0, astro_julian_tt(2461041.5),
+                                    &pluto));
+    double dra = remainder(pluto.equatorial.ra / ASTRO_DEG - 305.93605, 360) *
+                 cos(-23.21992 * ASTRO_DEG);
+    double ddec = pluto.equatorial.dec / ASTRO_DEG + 23.21992;
+    max_sky[ASTRO_PATH_PLUTO] = hypot(dra, ddec);
+  }
   printf("Horizons pointing tests passed: %zu cases; max az %.5f, el %.5f degrees\n",
          sizeof(REFERENCES) / sizeof(REFERENCES[0]), max_az, max_el);
+  for (size_t i = 0; i < sizeof(paths) / sizeof(paths[0]); ++i) {
+    double limit = astro_error_algorithm_deg(paths[i]);
+    printf("  path %d: max sky error %.6f, budget constant %.6f degrees\n",
+           (int)paths[i], max_sky[paths[i]], limit);
+    if (max_sky[paths[i]] > limit) {
+      fprintf(stderr, "Horizons error exceeds the accuracy budget constant for path %d\n",
+              (int)paths[i]);
+      failed = true;
+    }
+  }
   fclose(file);
-  return 0;
+  return failed ? 1 : 0;
 }

@@ -12,8 +12,10 @@ See [limitations](#limitations-and-open-issues) before using it.
 ## Features
 
 - Live azimuth and elevation, displayed in degrees to 0.1° by default.
-  Azimuth is measured clockwise from true north. Display refresh and optional
-  0.01° precision are configurable.
+  Azimuth is measured clockwise from true north. The coordinate precision (0.1°
+  or 0.01°) is configurable. When the estimated error is larger than the last
+  digit, it is shown next to AZ or EL, for example `AZ (±0.025)`, and the
+  refresh interval follows from it.
 - On-watch catalogs for the Sun, Moon, planets and selected minor planets; the
   100 brightest stars; 110 Messier objects; the 110 RASC Finest NGC objects;
   and the centers of the 88 IAU constellations. M102 is represented by NGC 5866.
