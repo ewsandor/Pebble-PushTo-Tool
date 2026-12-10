@@ -1,6 +1,7 @@
 #include "astro.h"
 
 #include <math.h>
+#include <stddef.h>
 
 #define TWO_PI (2.0 * ASTRO_PI)
 #define ARCSEC (ASTRO_DEG / 3600.0)
@@ -27,8 +28,79 @@ double astro_acos(double value) {
   return atan2(sqrt((1.0 - value) * (1.0 + value)), value);
 }
 
+// sin/cos without newlib's arbitrary-size argument reduction
+// (__ieee754_rem_pio2 and __kernel_rem_pio2, about 4.5 KB of code and tables
+// that 64 KB watches load into the app's RAM).
+//
+// 0. Non-finite input gives NaN, as libm does; zero returns sin(+-0) = +-0 and
+//    cos = 1 directly.
+// 1. Cody-Waite reduction: k = nearest integer to x / (pi/2), then
+//    r = (x - k * PIO2_HI) - k * PIO2_LO, with r in about [-pi/4, pi/4].
+//    PIO2_HI holds the first 33 bits of pi/2, so k * PIO2_HI is exact for
+//    |k| < 2^20; PIO2_LO = pi/2 - PIO2_HI rounded to double. The reduction
+//    error is below 1e-20 for |k| < 2^20 (|x| < ~1.6e6 rad).
+// 2. Taylor series on r: sin through r^15, cos through r^16. At |r| = pi/4
+//    the truncation errors are 4.6e-17 and 2.0e-18.
+// 3. The quadrant k mod 4 selects and signs sin(r) and cos(r).
+// Results are within a few ulp of correctly rounded values; host tests check
+// <= 1e-13 against libm for |x| <= 2pi and <= 1e-10 for |x| <= 1e5.
+// Larger arguments, which the app never produces, are first wrapped into
+// [0, 2pi) and so lose about |x| * 1e-16 of absolute accuracy.
+#define PIO2_HI 1.57079632673412561417e+00  // 0x3FF921FB54400000
+#define PIO2_LO 6.07710050650619224932e-11  // 0x3DD0B4611A626331
+#define TWO_OVER_PI 6.36619772367581382433e-01
+#define SINCOS_REDUCTION_LIMIT 8.0e5  // |k| < 2^19, well inside the exact range
+
+void astro_sincos(double angle, double *sine, double *cosine) {
+  if (!isfinite(angle)) {
+    double nan = angle - angle;
+    if (sine) *sine = nan;
+    if (cosine) *cosine = nan;
+    return;
+  }
+  if (angle == 0) {
+    if (sine) *sine = angle;
+    if (cosine) *cosine = 1.0;
+    return;
+  }
+  if (fabs(angle) > SINCOS_REDUCTION_LIMIT) angle = astro_wrap(angle);
+  double scaled = angle * TWO_OVER_PI;
+  long k = (long)(scaled + (scaled < 0 ? -0.5 : 0.5));
+  double r = (angle - (double)k * PIO2_HI) - (double)k * PIO2_LO;
+  double z = r * r;
+  double s = r + r * z * (-1.0 / 6.0 + z * (1.0 / 120.0 + z * (-1.0 / 5040.0 +
+    z * (1.0 / 362880.0 + z * (-1.0 / 39916800.0 + z * (1.0 / 6227020800.0 +
+    z * (-1.0 / 1307674368000.0)))))));
+  double c = 1.0 + z * (-1.0 / 2.0 + z * (1.0 / 24.0 + z * (-1.0 / 720.0 +
+    z * (1.0 / 40320.0 + z * (-1.0 / 3628800.0 + z * (1.0 / 479001600.0 +
+    z * (-1.0 / 87178291200.0 + z * (1.0 / 20922789888000.0))))))));
+  double out_sin, out_cos;
+  switch ((unsigned long)k & 3u) {
+    case 0: out_sin = s; out_cos = c; break;
+    case 1: out_sin = c; out_cos = -s; break;
+    case 2: out_sin = -s; out_cos = -c; break;
+    default: out_sin = -c; out_cos = s; break;
+  }
+  if (sine) *sine = out_sin;
+  if (cosine) *cosine = out_cos;
+}
+
+double astro_sin(double angle) {
+  double result;
+  astro_sincos(angle, &result, NULL);
+  return result;
+}
+
+double astro_cos(double angle) {
+  double result;
+  astro_sincos(angle, NULL, &result);
+  return result;
+}
+
 double astro_tan(double angle) {
-  return sin(angle) / cos(angle);
+  double s, c;
+  astro_sincos(angle, &s, &c);
+  return s / c;
 }
 
 #define wrap astro_wrap
@@ -73,10 +145,10 @@ void astro_nutation(double jd_tt, double *longitude, double *obliquity,
                   t * t * t / 450000.0) * ASTRO_DEG;
   double sun = (280.4665 + 36000.7698 * t) * ASTRO_DEG;
   double moon = (218.3165 + 481267.8813 * t) * ASTRO_DEG;
-  *longitude = (-17.20 * sin(omega) - 1.32 * sin(2 * sun) -
-                0.23 * sin(2 * moon) + 0.21 * sin(2 * omega)) * ARCSEC;
-  *obliquity = (9.20 * cos(omega) + 0.57 * cos(2 * sun) +
-                0.10 * cos(2 * moon) - 0.09 * cos(2 * omega)) * ARCSEC;
+  *longitude = (-17.20 * astro_sin(omega) - 1.32 * astro_sin(2 * sun) -
+                0.23 * astro_sin(2 * moon) + 0.21 * astro_sin(2 * omega)) * ARCSEC;
+  *obliquity = (9.20 * astro_cos(omega) + 0.57 * astro_cos(2 * sun) +
+                0.10 * astro_cos(2 * moon) - 0.09 * astro_cos(2 * omega)) * ARCSEC;
   *mean_obliquity = astro_mean_obliquity(jd_tt);
 }
 #endif
@@ -84,7 +156,7 @@ void astro_nutation(double jd_tt, double *longitude, double *obliquity,
 double astro_local_sidereal(double jd_utc, double longitude_deg) {
   double dpsi, deps, epsilon;
   astro_nutation(astro_julian_tt(jd_utc), &dpsi, &deps, &epsilon);
-  return wrap(astro_gmst(jd_utc) + dpsi * cos(epsilon + deps) +
+  return wrap(astro_gmst(jd_utc) + dpsi * astro_cos(epsilon + deps) +
               longitude_deg * ASTRO_DEG);
 }
 
@@ -98,11 +170,11 @@ void astro_precess(double from_jd_tt, double to_jd_tt, AstroEquatorial *position
               (1.09468 + 0.000066 * base) * t * t + 0.018203 * t * t * t) * ARCSEC;
   double theta = ((2004.3109 - 0.85330 * base - 0.000217 * base * base) * t -
                   (0.42665 + 0.000217 * base) * t * t - 0.041833 * t * t * t) * ARCSEC;
-  double a = cos(position->dec) * sin(position->ra + zeta);
-  double b = cos(theta) * cos(position->dec) * cos(position->ra + zeta) -
-             sin(theta) * sin(position->dec);
-  double c = sin(theta) * cos(position->dec) * cos(position->ra + zeta) +
-             cos(theta) * sin(position->dec);
+  double a = astro_cos(position->dec) * astro_sin(position->ra + zeta);
+  double b = astro_cos(theta) * astro_cos(position->dec) * astro_cos(position->ra + zeta) -
+             astro_sin(theta) * astro_sin(position->dec);
+  double c = astro_sin(theta) * astro_cos(position->dec) * astro_cos(position->ra + zeta) +
+             astro_cos(theta) * astro_sin(position->dec);
   position->ra = wrap(atan2(a, b) + z);
   position->dec = astro_asin(clamp_unit(c));
 }
@@ -115,16 +187,16 @@ void astro_precess_j2000(double jd_tt, AstroEquatorial *position) {
 static void apply_nutation(double jd_tt, AstroEquatorial *position) {
   double dpsi, deps, epsilon;
   astro_nutation(jd_tt, &dpsi, &deps, &epsilon);
-  double x = cos(position->dec) * cos(position->ra);
-  double y = cos(position->dec) * sin(position->ra);
-  double z = sin(position->dec);
-  double ecliptic_y = cos(epsilon) * y + sin(epsilon) * z;
-  double ecliptic_z = -sin(epsilon) * y + cos(epsilon) * z;
-  double rotated_x = cos(dpsi) * x - sin(dpsi) * ecliptic_y;
-  double rotated_y = sin(dpsi) * x + cos(dpsi) * ecliptic_y;
+  double x = astro_cos(position->dec) * astro_cos(position->ra);
+  double y = astro_cos(position->dec) * astro_sin(position->ra);
+  double z = astro_sin(position->dec);
+  double ecliptic_y = astro_cos(epsilon) * y + astro_sin(epsilon) * z;
+  double ecliptic_z = -astro_sin(epsilon) * y + astro_cos(epsilon) * z;
+  double rotated_x = astro_cos(dpsi) * x - astro_sin(dpsi) * ecliptic_y;
+  double rotated_y = astro_sin(dpsi) * x + astro_cos(dpsi) * ecliptic_y;
   double true_epsilon = epsilon + deps;
-  from_vector(rotated_x, cos(true_epsilon) * rotated_y - sin(true_epsilon) * ecliptic_z,
-              sin(true_epsilon) * rotated_y + cos(true_epsilon) * ecliptic_z, position);
+  from_vector(rotated_x, astro_cos(true_epsilon) * rotated_y - astro_sin(true_epsilon) * ecliptic_z,
+              astro_sin(true_epsilon) * rotated_y + astro_cos(true_epsilon) * ecliptic_z, position);
 }
 
 static void apply_annual_aberration(double jd_tt, AstroEquatorial *position) {
@@ -133,22 +205,23 @@ static void apply_annual_aberration(double jd_tt, AstroEquatorial *position) {
   double mean_longitude = (280.46646 + 36000.76983 * t + 0.0003032 * t * t) * ASTRO_DEG;
   double mean_anomaly = (357.52911 + 35999.05029 * t - 0.0001537 * t * t) * ASTRO_DEG;
   double sun = mean_longitude +
-    ((1.914602 - 0.004817 * t - 0.000014 * t * t) * sin(mean_anomaly) +
-     (0.019993 - 0.000101 * t) * sin(2 * mean_anomaly) +
-     0.000289 * sin(3 * mean_anomaly)) * ASTRO_DEG;
+    ((1.914602 - 0.004817 * t - 0.000014 * t * t) * astro_sin(mean_anomaly) +
+     (0.019993 - 0.000101 * t) * astro_sin(2 * mean_anomaly) +
+     0.000289 * astro_sin(3 * mean_anomaly)) * ASTRO_DEG;
   double e = 0.016708634 - 0.000042037 * t - 0.0000001267 * t * t;
   double peri = (102.93735 + 1.71946 * t + 0.00046 * t * t) * ASTRO_DEG;
   double dpsi, deps, epsilon;
   astro_nutation(jd_tt, &dpsi, &deps, &epsilon);
-  double sa = sin(position->ra), ca = cos(position->ra);
-  double sd = sin(position->dec), cd = cos(position->dec);
-  double q1 = ca * cos(epsilon);
-  double q2 = sin(epsilon) * cd - cos(epsilon) * sa * sd;
+  double sa, ca, sd, cd;
+  astro_sincos(position->ra, &sa, &ca);
+  astro_sincos(position->dec, &sd, &cd);
+  double q1 = ca * astro_cos(epsilon);
+  double q2 = astro_sin(epsilon) * cd - astro_cos(epsilon) * sa * sd;
   double q3 = ca * sd;
   double dra_cos_dec = 20.49552 * ARCSEC *
-    (e * (q1 * cos(peri) + sa * sin(peri)) - q1 * cos(sun) - sa * sin(sun));
+    (e * (q1 * astro_cos(peri) + sa * astro_sin(peri)) - q1 * astro_cos(sun) - sa * astro_sin(sun));
   double ddec = 20.49552 * ARCSEC *
-    (e * (cos(peri) * q2 + sin(peri) * q3) - cos(sun) * q2 - sin(sun) * q3);
+    (e * (astro_cos(peri) * q2 + astro_sin(peri) * q3) - astro_cos(sun) * q2 - astro_sin(sun) * q3);
   from_vector(cd * ca - dra_cos_dec * sa - ddec * sd * ca,
               cd * sa + dra_cos_dec * ca - ddec * sd * sa,
               sd + ddec * cd, position);
@@ -169,16 +242,16 @@ void astro_apply_ecliptic_aberration(double jd_tt, double *longitude, double *la
   double t = (jd_tt - 2451545.0) / 36525.0;
   double m = (357.52911 + 35999.05029 * t - 0.0001537 * t * t) * ASTRO_DEG;
   double sun_longitude = (280.46646 + 36000.76983 * t + 0.0003032 * t * t +
-                          (1.914602 - 0.004817 * t - 0.000014 * t * t) * sin(m) +
-                          (0.019993 - 0.000101 * t) * sin(2 * m) +
-                          0.000289 * sin(3 * m)) * ASTRO_DEG;
+                          (1.914602 - 0.004817 * t - 0.000014 * t * t) * astro_sin(m) +
+                          (0.019993 - 0.000101 * t) * astro_sin(2 * m) +
+                          0.000289 * astro_sin(3 * m)) * ASTRO_DEG;
   double e = 0.016708634 - 0.000042037 * t - 0.0000001267 * t * t;
   double peri = (102.93735 + 1.71946 * t + 0.00046 * t * t) * ASTRO_DEG;
   double lambda = *longitude, beta = *latitude;
   *longitude += 20.49552 * ARCSEC *
-    (e * cos(peri - lambda) - cos(sun_longitude - lambda)) / cos(beta);
-  *latitude -= 20.49552 * ARCSEC * sin(beta) *
-    (sin(sun_longitude - lambda) - e * sin(peri - lambda));
+    (e * astro_cos(peri - lambda) - astro_cos(sun_longitude - lambda)) / astro_cos(beta);
+  *latitude -= 20.49552 * ARCSEC * astro_sin(beta) *
+    (astro_sin(sun_longitude - lambda) - e * astro_sin(peri - lambda));
 }
 #endif
 
@@ -194,7 +267,9 @@ bool astro_fixed_apparent(double jd_tt, double ra_deg, double dec_deg,
   double years = (jd_tt - 2451545.0) / 365.25;
   double da = pm_ra_mas * years * ARCSEC / 1000.0;
   double dd = pm_dec_mas * years * ARCSEC / 1000.0;
-  double sa = sin(ra), ca = cos(ra), sd = sin(dec), cd = cos(dec);
+  double sa, ca, sd, cd;
+  astro_sincos(ra, &sa, &ca);
+  astro_sincos(dec, &sd, &cd);
   from_vector(cd * ca - da * sa - dd * sd * ca,
               cd * sa + da * ca - dd * sd * sa,
               sd + dd * cd, position);
@@ -224,25 +299,25 @@ bool astro_horizontal(double jd_utc, const AstroObserver *observer,
   double dec = position->dec;
   if (position->distance_au > 0) {
     // Meeus chapters 11 and 40, ellipsoidal topocentric correction.
-    double u = atan2(0.99664719 * sin(phi), cos(phi));
+    double u = atan2(0.99664719 * astro_sin(phi), astro_cos(phi));
     double height_ratio = observer->elevation_m / 6378140.0;
-    double rho_sin = 0.99664719 * sin(u) + height_ratio * sin(phi);
-    double rho_cos = cos(u) + height_ratio * cos(phi);
+    double rho_sin = 0.99664719 * astro_sin(u) + height_ratio * astro_sin(phi);
+    double rho_cos = astro_cos(u) + height_ratio * astro_cos(phi);
     double sin_parallax = (6378.14 / AU_KM) / position->distance_au;
     if (sin_parallax >= 1.0) {
       return false;
     }
-    double delta_ra = atan2(-rho_cos * sin_parallax * sin(hour_angle),
-                            cos(dec) - rho_cos * sin_parallax * cos(hour_angle));
-    dec = atan2((sin(dec) - rho_sin * sin_parallax) * cos(delta_ra),
-                cos(dec) - rho_cos * sin_parallax * cos(hour_angle));
+    double delta_ra = atan2(-rho_cos * sin_parallax * astro_sin(hour_angle),
+                            astro_cos(dec) - rho_cos * sin_parallax * astro_cos(hour_angle));
+    dec = atan2((astro_sin(dec) - rho_sin * sin_parallax) * astro_cos(delta_ra),
+                astro_cos(dec) - rho_cos * sin_parallax * astro_cos(hour_angle));
     hour_angle -= delta_ra;
   }
-  double altitude = astro_asin(clamp_unit(sin(phi) * sin(dec) +
-                                         cos(phi) * cos(dec) * cos(hour_angle)));
-  double azimuth = wrap(atan2(-sin(hour_angle) * cos(dec),
-                              sin(dec) * cos(phi) -
-                              cos(dec) * sin(phi) * cos(hour_angle)));
+  double altitude = astro_asin(clamp_unit(astro_sin(phi) * astro_sin(dec) +
+                                         astro_cos(phi) * astro_cos(dec) * astro_cos(hour_angle)));
+  double azimuth = wrap(atan2(-astro_sin(hour_angle) * astro_cos(dec),
+                              astro_sin(dec) * astro_cos(phi) -
+                              astro_cos(dec) * astro_sin(phi) * astro_cos(hour_angle)));
   horizontal->azimuth_defined = fabs(altitude / ASTRO_DEG) <= 89.99;
   horizontal->azimuth_deg = azimuth / ASTRO_DEG;
   horizontal->elevation_deg = altitude / ASTRO_DEG;

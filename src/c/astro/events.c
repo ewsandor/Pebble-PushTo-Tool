@@ -61,8 +61,8 @@ static bool hour_angle(const AstroObserver *observer, const AstroEquatorial *pos
                        bool sun, bool moon, double *h0, AstroEventKind *state) {
   double latitude = observer->latitude_deg * ASTRO_DEG;
   double altitude = standard_altitude(sun, moon, position->distance_au);
-  double numerator = sin(altitude) - sin(latitude) * sin(position->dec);
-  double denominator = cos(latitude) * cos(position->dec);
+  double numerator = astro_sin(altitude) - astro_sin(latitude) * astro_sin(position->dec);
+  double denominator = astro_cos(latitude) * astro_cos(position->dec);
   if (fabs(denominator) < 1e-14) {
     *state = numerator > 0 ? ASTRO_EVENT_NEVER_RISES : ASTRO_EVENT_CIRCUMPOLAR;
     return false;
@@ -126,9 +126,9 @@ static bool sample_height(const AstroObserver *observer, AstroPositionAt positio
   double latitude = observer->latitude_deg * ASTRO_DEG;
   double hour = astro_local_sidereal(jd, observer->longitude_deg) - position.ra;
   sample->time = jd;
-  sample->height = sin(latitude) * sin(position.dec) +
-    cos(latitude) * cos(position.dec) * cos(hour) -
-    sin(standard_altitude(sun, moon, position.distance_au));
+  sample->height = astro_sin(latitude) * astro_sin(position.dec) +
+    astro_cos(latitude) * astro_cos(position.dec) * astro_cos(hour) -
+    astro_sin(standard_altitude(sun, moon, position.distance_au));
   return isfinite(sample->height);
 }
 
@@ -254,7 +254,7 @@ bool astro_next_event(double jd_utc, const AstroObserver *observer,
   }
   // Near a polar boundary, motion can create a brief crossing before the
   // fixed-declination guesses; search the full 48-hour interval instead.
-  if (moving && fabs(cos(h0)) > 0.8) {
+  if (moving && fabs(astro_cos(h0)) > 0.8) {
     return search_moving_event(jd_utc, observer, position_at, context, sun, moon, event);
   }
   double h = astro_local_sidereal(jd_utc, observer->longitude_deg) - position.ra;
