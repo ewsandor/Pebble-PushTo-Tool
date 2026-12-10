@@ -6,7 +6,27 @@ on:
     tags: ["v*"]
   pull_request:
   merge_group:
+  # Manual runs are a test tool: pick suites, platforms and groups. They never
+  # release or publish, and a partial run reports "sanity (partial)", not the
+  # required "sanity" check. Selection logic: tools/ci_matrix.py.
   workflow_dispatch:
+    inputs:
+      sanity:
+        description: Run the sanity tier
+        type: boolean
+        default: true
+      sanity_modes:
+        description: "Sanity modes: release, debug (empty: both)"
+        type: string
+        default: ""
+      comprehensive_groups:
+        description: "Comprehensive groups: pointing, clock, navigation, weather, display, filters, or all (empty: none)"
+        type: string
+        default: ""
+      platforms:
+        description: "Platforms for both tiers, e.g. emery,flint (empty: all)"
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -15,7 +35,8 @@ env:
   APPSTORE_API_BASE: https://appstore-api.repebble.com
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # Manual runs get their own group so several can run side by side.
+  group: ${{ github.workflow }}-${{ github.ref }}${{ github.event_name == 'workflow_dispatch' && format('-{0}', github.run_id) || '' }}
   cancel-in-progress: false
 
 jobs:
@@ -24,8 +45,25 @@ jobs:
     outputs:
       version: ${{ steps.meta.outputs.version }}
       platforms: ${{ steps.meta.outputs.platforms }}
+      run_sanity: ${{ steps.suites.outputs.run_sanity }}
+      sanity_platforms: ${{ steps.suites.outputs.sanity_platforms }}
+      sanity_modes: ${{ steps.suites.outputs.sanity_modes }}
+      run_comprehensive: ${{ steps.suites.outputs.run_comprehensive }}
+      comprehensive_platforms: ${{ steps.suites.outputs.comprehensive_platforms }}
+      comprehensive_groups: ${{ steps.suites.outputs.comprehensive_groups }}
     steps:
       - uses: actions/checkout@v5
+
+      - name: Select test suites
+        id: suites
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          SANITY: ${{ inputs.sanity }}
+          SANITY_MODES: ${{ inputs.sanity_modes }}
+          COMPREHENSIVE_GROUPS: ${{ inputs.comprehensive_groups }}
+          PLATFORMS: ${{ inputs.platforms }}
+        run: python3 tools/ci_matrix.py | tee -a "$GITHUB_OUTPUT"
 
       - uses: ./.github/actions/setup-pebble
 
@@ -135,14 +173,15 @@ jobs:
           python3 -m unittest discover -s test/emulator -v
 
   sanity-emulator:
+    if: needs.build.outputs.run_sanity == 'true'
     needs: [build, host-tests]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        platform: ${{ fromJSON(needs.build.outputs.platforms) }}
-        mode: [release, debug]
+        platform: ${{ fromJSON(needs.build.outputs.sanity_platforms) }}
+        mode: ${{ fromJSON(needs.build.outputs.sanity_modes) }}
     steps:
       - uses: actions/checkout@v5
       - uses: ./.github/actions/setup-pebble
@@ -183,7 +222,10 @@ jobs:
           if-no-files-found: error
 
   # Stable required status for branch protection, including merge queues.
+  # Only a full run may report as "sanity"; a partial manual run must not
+  # satisfy the required check on a pull request's commit.
   sanity:
+    name: ${{ (github.event_name != 'workflow_dispatch' || (inputs.sanity && inputs.sanity_modes == '' && inputs.platforms == '')) && 'sanity' || 'sanity (partial)' }}
     if: always()
     needs: [build, host-tests, sanity-emulator]
     runs-on: ubuntu-24.04
@@ -192,14 +234,14 @@ jobs:
         env:
           BUILD: ${{ needs.build.result }}
           HOST: ${{ needs.host-tests.result }}
-          EMULATOR: ${{ needs.sanity-emulator.result }}
+          EMULATOR: ${{ needs.build.outputs.run_sanity == 'false' && 'not requested' || needs.sanity-emulator.result }}
         run: |
           python3 - <<'PY'
           import json
           import os
           from pathlib import Path
           checks = {name.lower(): os.environ[name] for name in ("BUILD", "HOST", "EMULATOR")}
-          passed = all(result == "success" for result in checks.values())
+          passed = all(result in ("success", "not requested") for result in checks.values())
           Path("sanity-report.json").write_text(json.dumps({
               "tier": "sanity", "success": passed, "checks": checks}, indent=2) + "\n")
           if not passed:
@@ -231,8 +273,14 @@ jobs:
           files: dist/*.pbw
           generate_release_notes: true
 
+  # Release tags run every group after the release exists. A manual run tests
+  # the groups it names on this run's own release PBW; release stays skipped.
   comprehensive:
-    if: github.event_name == 'push' && github.ref_type == 'tag'
+    if: >-
+      !cancelled() && needs.build.result == 'success' && needs.host-tests.result == 'success' &&
+      needs.build.outputs.run_comprehensive == 'true' &&
+      ((github.event_name == 'push' && github.ref_type == 'tag' && needs.release.result == 'success') ||
+      (github.event_name == 'workflow_dispatch' && needs.release.result == 'skipped'))
     name: Comprehensive (${{ matrix.platform }}, ${{ matrix.group }})
     needs: [build, host-tests, release]
     runs-on: ubuntu-24.04
@@ -240,8 +288,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        platform: ${{ fromJSON(needs.build.outputs.platforms) }}
-        group: [pointing, clock, navigation, weather, display, filters]
+        platform: ${{ fromJSON(needs.build.outputs.comprehensive_platforms) }}
+        group: ${{ fromJSON(needs.build.outputs.comprehensive_groups) }}
     steps:
       - uses: actions/checkout@v5
       - uses: ./.github/actions/setup-pebble

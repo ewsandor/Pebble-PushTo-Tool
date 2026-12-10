@@ -67,8 +67,13 @@ pebble emu-button --emulator emery --vnc click select
 python3 test/emulator/run.py --tier sanity     # PR gate (release + debug, all platforms)
 ```
 
-- Before a PR, run the host checks and the sanity tier. The README's "Emulator
-  acceptance suites" section has the commands, focused runs and the release tier.
+- Locally: host checks and the focused emulator groups for the change (the
+  `pebble-test` skill's table), on one or two platforms. CI runs the full sanity tier
+  (release + debug, all platforms) on every PR and on manual dispatch; let it, rather
+  than repeating it locally. A manual dispatch is also a test tool: it can run chosen
+  comprehensive groups, platforms or sanity modes on any pushed branch, and repeated
+  reliability runs (the `pebble-test` skill has the inputs). The README's "Emulator
+  acceptance suites" section has the commands.
 - Compare each screenshot with what was asked, and fix differences before you stop.
 - Keep `pebble logs` or `--logs` open only while you need the output. On a real
   watch, an open log stream keeps Bluetooth on and drains the batteries.
