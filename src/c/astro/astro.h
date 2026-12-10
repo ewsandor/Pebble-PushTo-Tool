@@ -72,3 +72,8 @@ bool astro_fixed_apparent(double jd_tt, double ra_deg, double dec_deg,
 bool astro_horizontal(double jd_utc, const AstroObserver *observer,
                       const AstroEquatorial *position, bool refraction,
                       double temperature_c, AstroHorizontal *horizontal);
+
+// exp/log/log10: libm wrappers, or libm-free versions on the 64 KB platforms.
+double astro_exp(double x);
+double astro_log(double x);
+double astro_log10(double x);
