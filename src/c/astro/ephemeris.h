@@ -35,6 +35,9 @@ typedef struct {
   double magnitude;
   bool magnitude_known;
   bool outside_minor_epochs;
+  // Minor planets: |jd_tt - epoch of the element set used| in whole days, rounded up and
+  // saturating at 65535; 0 for other bodies. Placed after the bools so it fits in the padding.
+  uint16_t element_age_days;
 } AstroBodyPosition;
 
 bool astro_ephemeris_init(AstroEphemeris *ephemeris, AstroResourceRead read,

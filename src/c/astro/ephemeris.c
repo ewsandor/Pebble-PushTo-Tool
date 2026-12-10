@@ -524,11 +524,15 @@ static EPHEMERIS_NOINLINE bool pluto_geocentric(const AstroEphemeris *ephemeris,
 static EPHEMERIS_NOINLINE bool minor_geocentric(const AstroEphemeris *ephemeris, unsigned index,
                                                 double jd_tt, const Vector *earth_vector,
                                                 Vector *body, Vector *geocentric,
-                                                bool *outside_epochs) {
+                                                bool *outside_epochs, uint16_t *age_days) {
   double elements[7] = {0};
   if (!minor_elements(ephemeris, index, jd_tt, elements, outside_epochs)) {
     return false;
   }
+  // Whole days, rounded up, without libm ceil (about 256 bytes on the 64 KB platforms).
+  double age = fabs(jd_tt - elements[0]);
+  uint16_t whole = age >= 65535.0 ? 65535u : (uint16_t)age;
+  *age_days = whole < 65535u && age > whole ? whole + 1 : whole;
   double light_time = 0;
   for (unsigned iteration = 0; iteration < 3; ++iteration) {
     if (!minor_heliocentric(elements, jd_tt - light_time, body)) {
@@ -550,7 +554,7 @@ static EPHEMERIS_NOINLINE bool small_body_position(const AstroEphemeris *ephemer
   bool ok = kind == ASTRO_PLUTO ?
     pluto_geocentric(ephemeris, jd_tt, &earth_vector, &body, &geocentric) :
     minor_geocentric(ephemeris, index, jd_tt, &earth_vector, &body, &geocentric,
-                     &result->outside_minor_epochs);
+                     &result->outside_minor_epochs, &result->element_age_days);
   if (!ok) return false;
   small_body_finish(kind, index, length(body), geocentric, earth, jd_tt, result);
   return true;
@@ -569,6 +573,7 @@ bool astro_ephemeris_position(const AstroEphemeris *ephemeris, AstroBodyKind kin
     return false;
   }
   result->outside_minor_epochs = false;
+  result->element_age_days = 0;
   result->magnitude_known = true;
   if (kind == ASTRO_SUN) {
     sun_position(earth, jd_tt, result);

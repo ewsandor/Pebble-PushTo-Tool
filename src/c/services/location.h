@@ -34,5 +34,7 @@ void location_outbox_failed(void);
 void location_process_message(DictionaryIterator *iterator);
 bool location_observer(AstroObserver *observer);
 LocationStatus location_status(time_t now);
+// Horizontal accuracy of the current fix in metres; 0 for a manual location or no fix.
+uint32_t location_accuracy_m(void);
 bool location_denied(void);
 bool location_altitude_known(void);

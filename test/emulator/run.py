@@ -206,6 +206,19 @@ def parse_angles(values, precise):
     return angles
 
 
+def screen_pattern(n):
+    """TEST_SCREEN: banner, inverted, precise, label|az|el |az_marker|el_marker."""
+    return (rf"TEST_SCREEN {n} (\d) (\d) (\d) ([^|\n]*)\|([^|\n]*)\|([^\r\n |]*) "
+            rf"\|([^|\n]*)\|([^\r\n]*)")
+
+
+def check_marker(marker):
+    """The marker is empty, '(±<error>)' with the error from the 1-2.5-5 series, or '(>10)'."""
+    if not re.fullmatch(r"|\(\u00b1(?:0\.0025|0\.005|0\.01|0\.025|0\.05|0\.1|0\.25|0\.5|1|2\.5|5|10)\)"
+                        r"|\(>10\)", marker):
+        raise AssertionError(f"Wrong error marker: {marker!r}")
+
+
 def supports_precise_display(platform):
     return platform not in LOW_MEMORY_PLATFORMS
 
@@ -454,7 +467,7 @@ control()
         return self.read_capture(self.sequence)
 
     def read_capture(self, n):
-        screen = self.wait(rf"TEST_SCREEN {n} (\d) (\d) (\d) ([^|\n]*)\|([^|\n]*)\|([^\r\n]*)")
+        screen = self.wait(screen_pattern(n))
         target = self.wait(rf"TEST_TARGET {n} (\d+) (\d+) (\d+)")
         detail = self.wait(rf"TEST_DETAIL {n} (\d) (\d) (\d) ([^|\n]*)\|([^|\n]*)\|"
                            rf"([^|\n]*)\|([^|\n]*)\|([^\r\n]*)")
@@ -621,7 +634,9 @@ print("TEST_INTERACTIONS_COMPLETE")
             raise AssertionError("Emulator did not apply reference UTC time")
         image = self.output / f"{case.name}.png"
         self.screenshot(image)
-        banner, inverted, precise, label, az, el = screen
+        banner, inverted, precise, label, az, el, az_marker, el_marker = screen
+        check_marker(az_marker)
+        check_marker(el_marker)
         expected_label = objects[case.catalog][case.object]["id"] or objects[case.catalog][case.object]["name"]
         if (catalog, obj, banner, inverted, precise, label) != (
                 case.catalog, case.object, "0", str(int(case.inverted)),
@@ -639,7 +654,7 @@ print("TEST_INTERACTIONS_COMPLETE")
         if fatal_error(self.logs()):
             raise AssertionError("App error detected after screenshot")
         return {"case": case.name, "displayed": displayed, "expected": expected,
-                "formatted": [az, el], "label": label, "rows": rows,
+                "formatted": [az, el], "markers": [az_marker, el_marker], "label": label, "rows": rows,
                 "tolerance": case.tolerance, "timestamp": observed_time}
 
     def check_interaction(self, name, reference, objects):

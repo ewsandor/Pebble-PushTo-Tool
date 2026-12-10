@@ -39,7 +39,8 @@ module.exports = function(page) {
   if (lowMemoryPlatforms.indexOf(page.platform) === -1) {
     displayItems.push({
       type: 'select', messageKey: 'CFG_PRECISION', label: 'Coordinate precision',
-      description: 'Changes displayed rounding only; it does not improve calculation accuracy.',
+      description: 'The number of decimals shown. When the estimated error is larger than the last ' +
+        'digit, it is shown next to AZ or EL, for example AZ (±0.025).',
       options: options([[0, '0.1 degrees'], [1, '0.01 degrees']])
     });
   }

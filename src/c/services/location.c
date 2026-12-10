@@ -251,6 +251,10 @@ LocationStatus location_status(time_t now) {
   return s_error ? LOCATION_WARNING : LOCATION_VALID;
 }
 
+uint32_t location_accuracy_m(void) {
+  return s_has_fix ? s_fix.accuracy_m : 0;
+}
+
 bool location_denied(void) {
   return s_error == 2;
 }
