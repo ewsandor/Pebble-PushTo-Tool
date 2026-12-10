@@ -608,11 +608,16 @@ print("TEST_INTERACTIONS_COMPLETE")
         values = fixture_message(case, timestamp + round(time.monotonic() - applied_at))
         screen, target, rows = self.capture(values)
         deadline = time.monotonic() + 10
-        while screen[0] == "1" and time.monotonic() < deadline:
+
+        def clock_pending():
+            return abs(target[2] - (timestamp + time.monotonic() - applied_at)) > 5
+
+        # A set time can reach the app late while it is busy computing (a neighbour
+        # prefetch takes over 1 s on a slow debug emulator), so allow it a few seconds.
+        while (screen[0] == "1" or clock_pending()) and time.monotonic() < deadline:
             screen, target, rows = self.capture()
         catalog, obj, observed_time = target
-        elapsed = time.monotonic() - applied_at
-        if abs(observed_time - (timestamp + elapsed)) > 5:
+        if clock_pending():
             raise AssertionError("Emulator did not apply reference UTC time")
         image = self.output / f"{case.name}.png"
         self.screenshot(image)

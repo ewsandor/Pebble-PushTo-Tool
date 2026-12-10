@@ -1,6 +1,7 @@
 import argparse
 from contextlib import redirect_stdout
 import io
+import itertools
 import json
 from pathlib import Path
 import sys
@@ -431,25 +432,29 @@ class RunnerTests(unittest.TestCase):
         case = run.Case("fixture", 0, 0, 2461042.0, 0, 0, 0, False, (179.2, 15.6))
         timestamp = round((case.jd - 2440587.5) * 86400)
         objects = [[{"id": "Sun", "name": "Sun"}]]
-        for skew in (0, 6):
-            with self.subTest(skew=skew):
+        screen = ("0", "0", "0", "Sun", "179.2\u00b0", "15.6\u00b0")
+        # (skews of successive captures, passes): a late clock change is waited for,
+        # until the 10 s deadline (the clock jumps past it after the first recapture).
+        for skews, passes in (((0,), True), ((6, 0), True), ((6, 6), False)):
+            with self.subTest(skews=skews):
                 emulator = run.Emulator.__new__(run.Emulator)
                 emulator.output = Path("unused")
                 emulator.platform = "basalt"
-                screen = ("0", "0", "0", "Sun", "179.2\u00b0", "15.6\u00b0")
+                captures = [(screen, (0, 0, timestamp + 10 + skew), {}) for skew in skews]
+                clock = itertools.chain((20,) * 4, itertools.repeat(20 if passes else 100))
                 with patch.object(emulator, "screenshot"), patch.object(emulator, "navigate"), \
                      patch.object(emulator, "set_reference_time", return_value=10), \
-                     patch.object(emulator, "capture", return_value=(
-                         screen, (0, 0, timestamp + 10 + skew), {})), \
+                     patch.object(emulator, "capture", side_effect=captures) as capture, \
                      patch.object(emulator, "logs", return_value=""), \
-                     patch.object(run.time, "monotonic", return_value=20), \
+                     patch.object(run.time, "monotonic", side_effect=clock), \
                      patch.object(run, "host_positions", return_value=[case.expected] * 2), \
                      patch.object(run, "validate_image"):
-                    if skew:
+                    if not passes:
                         with self.assertRaisesRegex(AssertionError, "reference UTC"):
                             emulator.check(case, objects, live_clock=False)
                     else:
                         emulator.check(case, objects, live_clock=False)
+                    self.assertEqual(capture.call_count, len(skews))
 
     def test_startup_failure_records_diagnostics_and_prints_tails(self):
         for resets, alive, captured, verdict in (
