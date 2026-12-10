@@ -1,0 +1,57 @@
+#include "selection.h"
+
+// Pack format 1 keys: the active catalog's position and, per position, 100 + position.
+#define LEGACY_ACTIVE_KEY 10
+#define LEGACY_SELECTION_KEY 100
+#define ACTIVE_ID_KEY 12
+// Catalog IDs are 16-bit, so this range overlaps no other key.
+#define SELECTION_KEY 0x10000
+
+/* Catalog IDs in the order of catalogs/catalogs.json in pack format 1 (v0.6.1 and earlier).
+ * Fixed forever: they are the slugs' IDs (tools/build_catalogs.py catalog_id()), checked by
+ * test/tools/test_build_catalogs.py. */
+static const uint16_t s_legacy_ids[] = {
+  0x7db1,  // sol_system
+  0x6431,  // brightest_stars
+  0x26c5,  // messier
+  0x2a1b,  // rasc_finest_ngc
+  0x3391,  // constellations
+};
+
+// A key that cannot be written now stays in place, and the move is tried again at next launch.
+static void move_key(uint32_t from, uint32_t to, int32_t value) {
+  if (persist_exists(from) && (persist_exists(to) || persist_write_int(to, value) >= 0)) {
+    persist_delete(from);
+  }
+}
+
+void selection_migrate(void) {
+  for (uint32_t i = 0; i < ARRAY_LENGTH(s_legacy_ids); ++i) {
+    move_key(LEGACY_SELECTION_KEY + i, SELECTION_KEY + s_legacy_ids[i],
+             persist_read_int(LEGACY_SELECTION_KEY + i));
+  }
+  // An unknown position becomes ID 0, which selection_active() ignores.
+  uint32_t position = (uint32_t)persist_read_int(LEGACY_ACTIVE_KEY);
+  move_key(LEGACY_ACTIVE_KEY, ACTIVE_ID_KEY,
+           position < ARRAY_LENGTH(s_legacy_ids) ? s_legacy_ids[position] : 0);
+}
+
+bool selection_active(uint16_t *catalog_id) {
+  if (!persist_exists(ACTIVE_ID_KEY)) return false;
+  int32_t id = persist_read_int(ACTIVE_ID_KEY);
+  if (id <= 0 || id > UINT16_MAX) return false;
+  *catalog_id = (uint16_t)id;
+  return true;
+}
+
+bool selection_object(uint16_t catalog_id, int32_t *object_index) {
+  uint32_t key = SELECTION_KEY + catalog_id;
+  if (!persist_exists(key)) return false;
+  *object_index = persist_read_int(key);
+  return true;
+}
+
+bool selection_save(uint16_t catalog_id, uint16_t object_index) {
+  return persist_write_int(ACTIVE_ID_KEY, catalog_id) >= 0 &&
+         persist_write_int(SELECTION_KEY + catalog_id, object_index) >= 0;
+}

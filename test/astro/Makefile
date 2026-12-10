@@ -21,7 +21,7 @@ test: $(OUT)/test_core $(OUT)/test_ephemeris $(OUT)/test_horizons $(OUT)/test_ho
       $(OUT)/test_accuracy_full $(OUT)/test_accuracy_low \
       $(OUT)/test_math_full $(OUT)/test_math_low \
       $(OUT)/test_moon_truncation $(OUT)/test_log_release $(OUT)/test_log_debug \
-      $(EPHEMERIS) $(FULL_EPHEMERIS)
+      $(OUT)/test_selection $(EPHEMERIS) $(FULL_EPHEMERIS)
 	$(OUT)/test_core
 	$(OUT)/test_ephemeris $(EPHEMERIS) $(FULL_EPHEMERIS)
 	$(OUT)/test_horizons $(EPHEMERIS)
@@ -34,6 +34,7 @@ test: $(OUT)/test_core $(OUT)/test_ephemeris $(OUT)/test_horizons $(OUT)/test_ho
 	$(OUT)/test_moon_truncation $(EPHEMERIS) $(FULL_EPHEMERIS)
 	$(OUT)/test_log_release
 	$(OUT)/test_log_debug
+	$(OUT)/test_selection
 
 $(OUT):
 	mkdir -p $@
@@ -85,3 +86,6 @@ $(EPHEMERIS): $(ROOT)/tools/build_ephemeris.py $(EPHEMERIS_INPUTS)
 
 $(FULL_EPHEMERIS): $(ROOT)/tools/build_ephemeris.py $(EPHEMERIS_INPUTS) | $(OUT)
 	python3 $< --output $@ --full-moon-series
+
+$(OUT)/test_selection: test_selection.c $(ROOT)/src/c/services/selection.c $(ROOT)/src/c/services/selection.h stub/pebble.h | $(OUT)
+	$(CC) $(CFLAGS) -Istub $(filter %.c,$^) -o $@

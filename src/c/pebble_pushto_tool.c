@@ -8,6 +8,7 @@
 #include "logging.h"
 #include "services/l10n.h"
 #include "services/location.h"
+#include "services/selection.h"
 #include "services/settings.h"
 #include "ui/main_window.h"
 
@@ -18,9 +19,7 @@
 
 #define DEG "\xc2\xb0"
 #define PLUS_MINUS "\xc2\xb1"
-#define ACTIVE_CATALOG_KEY 10
 #define FILTER_NOTICE_ACK_KEY 11
-#define CATALOG_SELECTION_KEY 100
 #define SOLAR_CACHE_SIZE 14
 #define BANNER_MS 1500
 #define NOTICE_MS 1000
@@ -677,9 +676,7 @@ static void show_filter_notice(void) {
 static void save_selection(void *context) {
   (void)context;
   s_save_timer = NULL;
-  int first = persist_write_int(ACTIVE_CATALOG_KEY, s_catalog_index);
-  int second = persist_write_int(CATALOG_SELECTION_KEY + s_catalog_index, s_object_index);
-  if (first < 0 || second < 0) {
+  if (!selection_save(s_catalog.id, s_object_index)) {
     ASTRO_LOG(APP_LOG_LEVEL_ERROR, "Could not save catalog selection");
   }
 }
@@ -712,7 +709,10 @@ static SearchStatus find_object(const Catalog *catalog, uint16_t start, int dire
   time_t now = time(NULL);
   AstroObserver observer;
   bool has_location = location_observer(&observer) && clock_valid(now);
-  result->notices.ignored_elevation = s_settings.min_elevation_enabled && !has_location;
+  // Objects in a bypass catalog were chosen on purpose: show them whatever the filters say.
+  // The flag is read where it is tested: a local copy would enlarge this deep frame.
+  result->notices.ignored_elevation = !(catalog->flags & CATALOG_FLAG_BYPASS_FILTERS) &&
+                                      s_settings.min_elevation_enabled && !has_location;
   result->notices.skipped_elevation = false;
   bool failed = false;
   uint16_t searched = 0;
@@ -747,9 +747,11 @@ static SearchStatus find_object(const Catalog *catalog, uint16_t start, int dire
       failed = true;
       continue;
     }
-    if (s_settings.max_magnitude_enabled && result->position.magnitude_known &&
+    if (!(catalog->flags & CATALOG_FLAG_BYPASS_FILTERS) && s_settings.max_magnitude_enabled &&
+        result->position.magnitude_known &&
         result->position.magnitude > s_settings.max_magnitude) continue;
-    if (s_settings.min_elevation_enabled && has_location) {
+    if (!(catalog->flags & CATALOG_FLAG_BYPASS_FILTERS) && s_settings.min_elevation_enabled &&
+        has_location) {
       double elevation_deg;
       if (!object_elevation(now, &observer, &result->position.equatorial, &elevation_deg)) {
         ASTRO_LOG(APP_LOG_LEVEL_WARNING, "Could not evaluate elevation for %s", result->object.id);
@@ -854,8 +856,8 @@ static SearchStatus select_catalog(uint8_t catalog_index, bool filter_new,
     ASTRO_LOG(APP_LOG_LEVEL_ERROR, "Could not open catalog %u", catalog_index);
     return SEARCH_CATALOG_UNAVAILABLE;
   }
-  bool saved = persist_exists(CATALOG_SELECTION_KEY + catalog_index);
-  int32_t index = saved ? persist_read_int(CATALOG_SELECTION_KEY + catalog_index) : 0;
+  int32_t index = 0;
+  bool saved = selection_object(next.id, &index);
   if (index < 0 || index >= next.count) {
     ASTRO_LOG(APP_LOG_LEVEL_WARNING, "Ignoring invalid saved catalog entry %ld", (long)index);
     index = 0;
@@ -1058,7 +1060,8 @@ static NOINLINE bool step_may_be_slow(int direction) {
     return false;
   }
   time_t now = time(NULL);
-  bool filtered = s_settings.min_elevation_enabled || s_settings.max_magnitude_enabled;
+  bool filtered = !(s_catalog.flags & CATALOG_FLAG_BYPASS_FILTERS) &&
+                  (s_settings.min_elevation_enabled || s_settings.max_magnitude_enabled);
   for (uint16_t step = 1; step <= (filtered ? s_catalog.count : 1); ++step) {
     uint16_t index = (s_object_index + direction * step + s_catalog.count * 2) % s_catalog.count;
     CatalogObject object;
@@ -1222,6 +1225,11 @@ static void inbox_received(DictionaryIterator *iterator, void *context) {
   location_process_message(iterator);
   bool settings_changed = settings_apply(&s_settings, iterator);
   process_weather(iterator);
+  // Acceptance tests set the active catalog's flags; opening a catalog reads them again.
+  Tuple *test_flags = dict_find(iterator, MESSAGE_KEY_TEST_CATALOG_FLAGS);
+  if (test_flags && test_flags->length == sizeof(test_flags->value->uint32)) {
+    s_catalog.flags = (uint8_t)test_flags->value->uint32;
+  }
   if (settings_changed) {
     reset_label_history();
     apply_backlight();
@@ -1266,9 +1274,11 @@ static NOINLINE void init(void) {
                                             ephemeris_resource);
   if (!s_catalogs_ready) ASTRO_LOG(APP_LOG_LEVEL_ERROR, "Could not initialize catalog resources");
   if (!s_ephemeris_ready) ASTRO_LOG(APP_LOG_LEVEL_ERROR, "Could not initialize ephemeris resources");
-  int32_t saved_catalog = persist_exists(ACTIVE_CATALOG_KEY) ?
-                          persist_read_int(ACTIVE_CATALOG_KEY) : 0;
-  if (saved_catalog < 0 || saved_catalog >= catalog_count()) saved_catalog = 0;
+  selection_migrate();
+  uint16_t saved_id;
+  uint8_t saved_catalog = 0;
+  // A catalog that is no longer in the pack falls back to the first one.
+  if (selection_active(&saved_id)) catalog_find(saved_id, &saved_catalog);
   if (s_catalogs_ready && select_catalog(saved_catalog, false, NULL) != SEARCH_MATCH) {
     s_catalogs_ready = false;
   }

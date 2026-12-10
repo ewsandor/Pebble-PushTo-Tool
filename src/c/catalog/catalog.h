@@ -9,6 +9,12 @@ typedef enum {
   CATALOG_SOLAR_SYSTEM = 1,
 } CatalogProvider;
 
+// Per-catalog flags from the pack directory (DESIGN §8.3).
+// The elevation and magnitude filters do not apply while cycling this catalog.
+#define CATALOG_FLAG_BYPASS_FILTERS 0x01
+// Objects can move quickly across the sky (satellites); reserved for refresh and precision.
+#define CATALOG_FLAG_FAST_MOVER 0x02
+
 typedef struct {
   uint32_t offset;
   uint32_t length;
@@ -16,6 +22,8 @@ typedef struct {
   uint32_t strings_offset;
   uint16_t count;
   uint16_t record_size;
+  uint16_t id;
+  uint8_t flags;
   CatalogProvider provider;
   char title[40];
   char short_title[24];
@@ -38,6 +46,8 @@ typedef struct {
 bool catalog_init(void);
 uint8_t catalog_count(void);
 bool catalog_open(uint8_t index, Catalog *catalog);
+// Pack position of the catalog with a permanent ID; false if the pack has none.
+bool catalog_find(uint16_t id, uint8_t *index);
 bool catalog_object(const Catalog *catalog, uint16_t index, CatalogObject *object);
 bool catalog_apparent(const Catalog *catalog, const CatalogObject *object,
                       const AstroEphemeris *ephemeris, double jd_tt,

@@ -37,7 +37,7 @@ BASE_SETTINGS = {"CFG_LABEL_MODE": 0, "CFG_SHOW_TIME": 0, "CFG_SHOW_EVENT": 0,
                  "CFG_SHOW_MAG": 0, "CFG_USE_WEATHER": 0, "WX_CLEAR": 1,
                  "CFG_PRECISION": 0, "CFG_BANNER": 0, "CFG_INVERT": 0,
                  "CFG_MIN_ELEV_ENABLED": 0, "CFG_MAX_MAG_ENABLED": 0,
-                 "CFG_TINT": 0}
+                 "CFG_TINT": 0, "TEST_CATALOG_FLAGS": 0}
 INTERACTIONS = {
     "ui-banner": ("navigation", "sanity"),
     "ui-repeat": ("navigation", "sanity"),
@@ -49,6 +49,7 @@ INTERACTIONS = {
     "ui-location-error": ("navigation", "comprehensive"),
     "ui-filter-elevation": ("filters", "comprehensive"),
     "ui-filter-no-match": ("filters", "comprehensive"),
+    "ui-filter-bypass": ("filters", "comprehensive"),
     "ui-main-back": ("navigation", "comprehensive"),
 }
 GROUPS = ("pointing", "clock", "navigation", "weather", "display", "filters")
@@ -797,6 +798,30 @@ print("TEST_INTERACTIONS_COMPLETE")
             if (catalog, obj) != previous or screen[0] != "1" or \
                     banner != "No objects match filters":
                 raise AssertionError("No-match filter did not preserve selection and show a notice")
+        elif name == "ui-filter-bypass":
+            # Canopus (Brightest Stars #1, magnitude -0.72, Dec -53) is below the horizon at the
+            # north pole and fainter than the limit, so both filters would skip it.
+            self.navigate(1, 0, objects)
+            self.capture({"LOC_LAT_E6": 90000000, "LOC_LON_E6": 0,
+                          "LOC_ALT_M": 0, "LOC_ALT_VALID": 1, "LOC_ACC_M": 0,
+                          "LOC_SOURCE": 1, "LOC_TIME": now,
+                          "CFG_MIN_ELEV_ENABLED": 1, "CFG_MIN_ELEV": 60,
+                          "CFG_MAX_MAG_ENABLED": 1, "CFG_MAX_MAG": -1,
+                          "TEST_CATALOG_FLAGS": 1})
+            screen, (catalog, obj, _), _, _, banner = self.quick_interactions([
+                ("click", "down", 0.1), ("wait", 0.8), ("capture",),
+            ])[0]
+            if (catalog, obj) != (1, 1) or screen[0] != "0":
+                raise AssertionError(f"Filters were applied in a bypass catalog: "
+                                     f"{(catalog, obj)}, banner {banner!r}")
+            self.capture({"TEST_CATALOG_FLAGS": 0})
+            # Only Sirius is bright enough, and it is below the horizon: nothing matches.
+            # Capture at once, like ui-filter-no-match: the notice is brief.
+            _, (catalog, obj, _), _, _, banner = self.quick_interactions([
+                ("click", "up", 0.1), ("capture",),
+            ])[0]
+            if (catalog, obj) != (1, 1) or banner != "No objects match filters":
+                raise AssertionError("Filters did not apply again with the catalog flags cleared")
         elif name == "ui-main-back":
             self.quick_interactions([("click", "back", 0.1), ("wait", 1.0), ("assert-stopped",)])
             self.set_app_running(True)
