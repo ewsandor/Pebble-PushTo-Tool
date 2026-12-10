@@ -338,6 +338,13 @@ static bool defer_while_animating(AppTimer **timer, AppTimerCallback callback) {
 static void event_callback(void *context) {
   (void)context;
   s_event_timer = NULL;
+  if (s_banner_active) {
+    // A banner opened mid-job; restart when it closes (see schedule_event).
+    s_event_deferred = true;
+    ASTRO_LOG(APP_LOG_LEVEL_DEBUG, "Rise/set held by banner (sample %u)",
+              (unsigned)s_event_job.sample);
+    return;
+  }
   if (defer_while_animating(&s_event_timer, event_callback)) {
     if (!s_event_job.deferred_logged) {
       s_event_job.deferred_logged = true;
@@ -387,8 +394,9 @@ static void event_callback(void *context) {
 static void schedule_event(void) {
   cancel_timer(&s_event_timer);
   s_event_valid = false;
-  // Rise/set samples block between held steps, so wait until navigation stops.
-  s_event_deferred = s_repeat_direction != 0;
+  // Rise/set samples block between held steps, so wait until navigation stops. Only
+  // the main screen shows rise/set, so wait for any banner to close too (#94).
+  s_event_deferred = s_repeat_direction != 0 || s_banner_active;
   if (s_event_deferred) return;
   time_t now = time(NULL);
   if (!s_settings.show_event || !s_object_valid || !clock_valid(now)) return;
@@ -526,6 +534,11 @@ static void update_display(void) {
   ui_update(&s_screen);
 }
 
+/* Start rise/set held back while a banner covered the main screen. */
+static void resume_event_after_banner(void) {
+  if (s_event_deferred && !s_banner_active) schedule_event();
+}
+
 static void banner_finished(void *context) {
   (void)context;
   s_banner_timer = NULL;
@@ -541,6 +554,7 @@ static void banner_finished(void *context) {
   } else {
     update_display();
   }
+  resume_event_after_banner();
 }
 
 static void start_banner(const char *message, bool selection_after) {
@@ -556,6 +570,7 @@ static void start_banner(const char *message, bool selection_after) {
     s_selection_after_banner = false;
   }
   update_display();
+  resume_event_after_banner();
 }
 
 static void show_selection_banner(void) {
@@ -566,6 +581,7 @@ static void show_selection_banner(void) {
     s_banner_active = false;
     s_selection_after_banner = false;
     update_display();
+    resume_event_after_banner();
   }
 }
 
@@ -1019,6 +1035,7 @@ static void banner_back(ClickRecognizerRef recognizer, void *context) {
   s_banner_active = false;
   s_selection_after_banner = false;
   update_display();
+  resume_event_after_banner();
 }
 
 static void main_back(ClickRecognizerRef recognizer, void *context) {
