@@ -312,7 +312,7 @@ node test/pkjs/companion.test.js
   `raw.githubusercontent.com`.
 - Claude Code cloud environments: set the environment's setup script to run the
   repository script. It starts in the directory that holds the checkouts, so use
-  `for d in */; do [ -x "$d/tools/setup_env.sh" ] && "$d/tools/setup_env.sh"; done; true`.
+  `for d in */; do if [ -x "$d/tools/setup_env.sh" ]; then "$d/tools/setup_env.sh" || echo "setup failed in $d"; fi; done; true`.
 - Personal agent preferences belong in each person's own environment or user
   configuration, not in this repository.
 
