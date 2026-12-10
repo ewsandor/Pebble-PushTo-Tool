@@ -153,21 +153,25 @@ static void test_steps_and_refresh(void) {
   near(astro_step_deg(3), 0.5, 0, "step 3");
   near(astro_step_deg(4), 1.0, 0, "step 4");
   near(astro_step_deg(200), 1.0, 0, "step out of range is the coarsest");
-  check(astro_refresh_ms(0.1, 0) == 60000, "zero rate refreshes every 60 s");
-  check(astro_refresh_ms(0.1, -1) == 60000, "negative rate refreshes every 60 s");
-  check(astro_refresh_ms(0.1, NAN) == 60000, "unknown rate refreshes every 60 s");
-  check(astro_refresh_ms(0.1, 0.004) == 12000, "12.5 s rounds down to 12 s");
-  check(astro_refresh_ms(0.1, 0.1) == 1000, "0.5 s is raised to the 1 s floor");
-  check(astro_refresh_ms(0.1, INFINITY) == 1000, "infinite rate gives the floor");
-  check(astro_refresh_ms(0.002, 0.001) == 1000, "exactly 1 s");
-  check(astro_refresh_ms(0.003, 0.001) == 1000, "1.5 s rounds down to 1 s");
-  check(astro_refresh_ms(1.0, 0.004) == 60000, "125 s is capped at 60 s");
-  check(astro_refresh_ms(1.0, 1.0 / 120) == 60000, "exactly 60 s");
-  check(astro_refresh_ms(0.5, 0.0045) == 55000, "55.5 s rounds down to 55 s");
+  check(astro_refresh_ms(0.1, 0, 0) == 60000, "zero rate refreshes every 60 s");
+  check(astro_refresh_ms(0.1, 0, -1) == 60000, "negative rate refreshes every 60 s");
+  check(astro_refresh_ms(0.1, 0, NAN) == 60000, "unknown rate refreshes every 60 s");
+  check(astro_refresh_ms(0.1, 0, 0.004) == 25000, "no static error: 0.1 / 0.004 = 25 s");
+  check(astro_refresh_ms(0.1, 0.02, 0.004) == 15000, "static error 0.02 leaves 0.06: 15 s");
+  check(astro_refresh_ms(0.1, 0, 0.1) == 1000, "exactly the 1 s floor");
+  check(astro_refresh_ms(0.1, 0.01, 0.1) == 1000, "0.8 s is raised to the 1 s floor");
+  check(astro_refresh_ms(0.1, 0.05, 0.004) == 1000, "static error uses the whole step: 1 s");
+  check(astro_refresh_ms(0.1, 0.06, 0.004) == 1000, "static error above half a step: 1 s");
+  check(astro_refresh_ms(0.1, 0, INFINITY) == 1000, "infinite rate gives the floor");
+  check(astro_refresh_ms(0.002, 0, 0.002) == 1000, "exactly 1 s");
+  check(astro_refresh_ms(0.003, 0, 0.002) == 1000, "1.5 s rounds down to 1 s");
+  check(astro_refresh_ms(1.0, 0, 0.004) == 60000, "250 s is capped at 60 s");
+  check(astro_refresh_ms(0.25, 0, 0.0045) == 55000, "55.6 s rounds down to 55 s");
+  check(astro_refresh_ms(0.25, -1, 0.0045) == 55000, "negative static error is zero");
 }
 
 static void test_display_step(void) {
-  // Star at 0.1 max stays at 0.1: 2 * (0.002 + 0.024) = 0.052 <= 0.1.
+  // Star at 0.1 max stays at 0.1: 2 * 0.002 + 0.004 = 0.008 <= 0.1.
   check(astro_display_step(0.002, 0.004, 2, 255) == 2, "star at max 0.1 stays at index 2");
   // An honest star budget (time term 1.9 s * 0.004 plus algorithm and location) gives 0.05.
   AstroErrorInput in = input(ASTRO_PATH_FIXED);
@@ -175,24 +179,27 @@ static void test_display_step(void) {
   in.elevation_deg = 45;
   in.rate_az_deg_s = in.rate_el_deg_s = 0.004;
   AstroError honest = estimate(&in);
-  uint8_t honest_index = astro_display_step(fmax(honest.az_deg, honest.el_deg), 0.004, 0, 255);
 #if defined(ASTRO_LOW_MEMORY)
-  // The low-memory star constant (0.0156) alone exceeds the 0.01 step's limit.
-  check(honest_index >= 2, "low build: star at max 0.01 cannot reach 0.05");
+  // The low-memory star constant (0.01225) is above the 0.05 step's reach in azimuth at 45
+  // degrees (2 * 0.0251 + 0.004 > 0.05): azimuth gives 0.1, elevation still gives 0.05.
+  check(astro_display_step(honest.az_deg, 0.004, 0, 255) == 2 &&
+        astro_display_step(honest.el_deg, 0.004, 0, 255) == 1,
+        "low build: honest star at max 0.01 gives 0.1 in azimuth and 0.05 in elevation");
 #else
-  check(honest_index == 1, "star at max 0.01 with an honest budget gives index 1");
+  check(astro_display_step(honest.az_deg, 0.004, 0, 255) == 1 &&
+        astro_display_step(honest.el_deg, 0.004, 0, 255) == 1,
+        "star at max 0.01 with an honest budget gives index 1");
 #endif
   // Near the horizon with refraction, an elevation error of about 0.06 degrees gives 0.5.
   check(astro_display_step(0.06, 0.004, 2, 255) == 3, "0.06 degree error gives index 3");
   check(astro_display_step(0.06, 0.004, 0, 255) == 3, "0.06 degree error gives index 3 at max 0");
-  // At 0.5 degrees elevation with refraction the estimator itself lands near that.
   in.elevation_deg = 0.5;
   in.refraction = true;
   AstroError horizon = estimate(&in);
   check(horizon.el_deg > 0.03 && horizon.el_deg < 0.1, "horizon elevation error is a few hundredths");
-  // A high rate makes the 1 s refresh floor matter: refresh error 0.1 * 1 / 2 = 0.05.
-  check(astro_display_step(0.0, 0.1, 2, 255) == 2, "boundary: error 0.1 exactly meets 0.1");
-  check(astro_display_step(0.001, 0.1, 2, 255) == 3, "1 s refresh floor pushes 0.1 to 0.5");
+  // A fast target: the 1 s floor still drifts 0.1 degrees.
+  check(astro_display_step(0.0, 0.1, 2, 255) == 2, "boundary: 0.1 needed meets 0.1");
+  check(astro_display_step(0.01, 0.1, 2, 255) == 3, "static 0.01 makes 0.1 infeasible: 0.5");
   check(astro_display_step(0.0, 0.1, 0, 255) == 2, "fast target at max 0.01 reaches 0.1");
   // Nothing qualifies: fall back to the coarsest step.
   check(astro_display_step(1.0, 0.004, 0, 255) == 4, "huge error falls back to index 4");
@@ -211,44 +218,27 @@ static void test_display_step(void) {
 }
 
 // Default settings: fixed objects and planets at 20-70 degrees, 0.0045 deg/s, 10 m, max 0.1.
-static int default_outcomes(AstroPath path, double distance_au, int quiet) {
-  int coarser = 0;
-  for (int elevation = 20; elevation <= 70; elevation += 10) {
-    AstroErrorInput in = input(path);
-    in.distance_au = distance_au;
-    in.location_accuracy_m = 10;
-    in.elevation_deg = elevation;
-    in.refraction = true;
-    in.rate_az_deg_s = in.rate_el_deg_s = 0.0045;
-    AstroError out = estimate(&in);
-    double worst = fmax(out.az_deg, out.el_deg);
-    uint8_t index = astro_display_step(worst, 0.0045, 2, 255);
-    if (!quiet) {
-      printf("  path %d el %d: az %.5f el %.5f -> index %u\n", (int)path, elevation, out.az_deg,
-             out.el_deg, index);
-    }
-    coarser += index != 2;
-  }
-  return coarser;
-}
-
+// Each axis picks its own step; both must stay at index 2.
 static void test_default_outcomes(void) {
-  int coarser = default_outcomes(ASTRO_PATH_FIXED, 0, 1) + default_outcomes(ASTRO_PATH_PLANET, 5, 1);
-#if defined(ASTRO_LOW_MEMORY)
-  // Reported rather than asserted: with the measured low-memory constants these default cases
-  // are not all at index 2 (see the phase 1 report); print them so the numbers stay visible.
-  if (coarser) {
-    printf("NOTE: %d default cases leave index 2 in the low build\n", coarser);
-    default_outcomes(ASTRO_PATH_FIXED, 0, 0);
-    default_outcomes(ASTRO_PATH_PLANET, 5, 0);
+  static const int elevations[] = {20, 30, 45, 60, 70};
+  for (int path = 0; path < 2; ++path) {
+    for (size_t i = 0; i < sizeof(elevations) / sizeof(elevations[0]); ++i) {
+      AstroErrorInput in = input(path ? ASTRO_PATH_PLANET : ASTRO_PATH_FIXED);
+      in.distance_au = path ? 5 : 0;
+      in.location_accuracy_m = 10;
+      in.elevation_deg = elevations[i];
+      in.refraction = true;
+      in.rate_az_deg_s = in.rate_el_deg_s = 0.0045;
+      AstroError out = estimate(&in);
+      uint8_t az = astro_display_step(out.az_deg, 0.0045, 2, 255);
+      uint8_t el = astro_display_step(out.el_deg, 0.0045, 2, 255);
+      if (az != 2 || el != 2) {
+        printf("  path %d el %d: az %.5f -> %u, el %.5f -> %u\n", path, elevations[i], out.az_deg,
+               az, out.el_deg, el);
+      }
+      check(az == 2 && el == 2, "default settings keep index 2 (no visible change)");
+    }
   }
-#else
-  check(coarser == 0, "default settings keep index 2 (no visible change)");
-  if (coarser) {
-    default_outcomes(ASTRO_PATH_FIXED, 0, 0);
-    default_outcomes(ASTRO_PATH_PLANET, 5, 0);
-  }
-#endif
 }
 
 int main(void) {
