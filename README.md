@@ -431,8 +431,7 @@ another VNC emulator when switching platforms. Use the isolated parallel
 launcher above for concurrent local runs. GitHub Actions runs the sanity
 platform/mode matrix and the comprehensive platform/category matrix in parallel
 on separate runners. For IPv4-only
-containers, install the IPv4 shim described under "Emulator startup problems" in
-[the debugging notes](.claude/skills/pebble-debug/SKILL.md).
+containers, see [IPv4-only containers](#ipv4-only-containers).
 
 **Sanity** covers Sun, Moon, planets, a minor planet, a star and a DSO, both
 hemispheres, button navigation, normal/precise coordinate fonts and both themes.
@@ -507,6 +506,43 @@ runner from starting. Look for
 `sanity-<mode>-<platform>` and `comprehensive-release-<platform>` artifacts.
 The aggregate `sanity-report` and `comprehensive-report` artifacts also report
 failed/skipped prerequisites, even when the emulator matrix could not start.
+
+#### IPv4-only containers
+
+Some sandboxes and cloud agent containers have no IPv6. There, `pebble install`
+and the test runner fail with `[Errno 111] Connection refused`: the emulator's
+phone simulator (pypkjs) asks gevent for a wildcard listener, gevent picks
+IPv6, and the listener fails silently. GitHub-hosted runners are not affected.
+To fix it, add this shim to pebble-tool's own Python environment. It works for
+uv, pipx or pip installs, and needs no `PYTHONPATH` or repository change:
+
+```sh
+PY=$(head -1 "$(command -v pebble)" | sed 's/^#!//')   # pebble-tool's Python
+SP=$("$PY" -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')
+cat > "$SP/pebble_ipv4_shim.py" <<'EOF'
+import socket
+try:
+    import gevent.baseserver as _bs
+except ImportError:
+    _bs = None
+if _bs is not None:
+    _orig = _bs._parse_address
+    def _parse_address(address):
+        family, parsed = _orig(address)
+        if family == socket.AF_INET6 and not parsed[0]:
+            return socket.AF_INET, ("0.0.0.0", parsed[1])
+        return family, parsed
+    _bs._parse_address = _parse_address
+EOF
+echo "import pebble_ipv4_shim" > "$SP/pebble_ipv4_shim.pth"
+pebble kill   # pypkjs reads the shim only at startup
+```
+
+Reinstalling pebble-tool removes the shim. A `sitecustomize.py` doesn't work
+in place of the `.pth` file if the base Python already ships its own. Emulator
+tests also need outbound HTTPS to `api.ipify.org`, which pypkjs uses for the
+simulated phone's location. If it is blocked, the companion logs
+`Phone geolocation failed`, and the runner treats that as an error.
 
 ## Adding a catalog
 

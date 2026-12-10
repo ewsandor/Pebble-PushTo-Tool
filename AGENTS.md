@@ -1,5 +1,8 @@
 # PushTo Tool: agent instructions
 
+These instructions are for any coding agent (Claude Code, GitHub Copilot,
+Cursor, ...) in any environment: a local machine, CI or a cloud sandbox.
+
 PushTo Tool is a Pebble watchapp (C, Pebble SDK 4.44) for visual astronomy. It
 shows the live altitude and azimuth of a target so a manual alt-az telescope can
 be aimed with a setting circle. `README.md` describes the features and test
@@ -40,12 +43,29 @@ before changing behavior, and update it when you change what it describes.
   east-positive, there is no heap allocation, and each function's header cites
   its source (for example Meeus).
 
+## Toolchain
+
+pebble-tool 5.2.0, SDK 4.44, Node 24 and Python 3.10-3.13. Check for an existing
+install first (`command -v pebble`, `pebble sdk list`), and don't reinstall or
+use `sudo` unless something is actually missing. These places pin the same
+versions, so change them together:
+
+- `.github/actions/setup-pebble/action.yml`: CI.
+- `.github/workflows/copilot-setup-steps.yml`: the GitHub Copilot agent.
+- The Claude Code cloud environment's setup script: kept in the environment
+  settings, not in this repository.
+
+Manual install: `uv tool install pebble-tool==5.2.0`, then
+`pebble sdk install 4.44`, then `npm ci`.
+
 ## Verify every change
 
 A successful build is not enough: build, run it, look at it and read the logs.
-Claude Code has project skills for each step: `pebble-build` (SDK setup, build,
-size), `pebble-debug` (emulator, screenshots, logs, connection problems),
-`pebble-test` (host checks and acceptance suites) and `pebble-stack` (stack budget).
+Step-by-step procedures are in `.claude/skills/<name>/SKILL.md`. Claude Code
+loads them as skills, and any other agent can read them as plain Markdown:
+`pebble-build` (build, size), `pebble-debug` (emulator, screenshots, logs,
+connection problems), `pebble-test` (host checks, acceptance suites) and
+`pebble-stack` (stack budget).
 
 ```bash
 pebble build                                   # release; debug: pebble build -- --mode=debug
@@ -58,11 +78,10 @@ python3 test/emulator/run.py --tier sanity     # PR gate (release + debug, all p
 - Before a PR, run the host checks and the sanity tier. The README's "Emulator
   acceptance suites" section has the commands, focused runs and the release tier.
 - Compare each screenshot with what was asked, and fix differences before you stop.
-- Reuse an installed SDK (`command -v pebble`, `pebble sdk list`); don't reinstall it.
 - Keep `pebble logs` or `--logs` open only while you need the output. On a real
   watch, an open log stream keeps Bluetooth on and drains the batteries.
 - `Connection refused` from emulator commands in an IPv4-only container: see the
-  `pebble-debug` skill (`.claude/skills/pebble-debug/SKILL.md`).
+  README's "IPv4-only containers" section.
 
 ## SDK documentation
 
