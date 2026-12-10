@@ -115,7 +115,7 @@ static bool vsop(const AstroEphemeris *ephemeris, unsigned planet, double jd_tt,
         }
         for (unsigned i = 0; i < batch; ++i) {
           const uint8_t *term = terms + i * TERM_SIZE;
-          sum += f64(term) * cos(f64(term + 8) + f64(term + 16) * tau);
+          sum += f64(term) * astro_cos(f64(term + 8) + f64(term + 16) * tau);
         }
         done += batch;
       }
@@ -130,9 +130,9 @@ static bool vsop(const AstroEphemeris *ephemeris, unsigned planet, double jd_tt,
 }
 
 static Vector spherical_vector(Spherical sphere) {
-  double xy = sphere.radius * cos(sphere.latitude);
-  return (Vector){xy * cos(sphere.longitude), xy * sin(sphere.longitude),
-                  sphere.radius * sin(sphere.latitude)};
+  double xy = sphere.radius * astro_cos(sphere.latitude);
+  return (Vector){xy * astro_cos(sphere.longitude), xy * astro_sin(sphere.longitude),
+                  sphere.radius * astro_sin(sphere.latitude)};
 }
 
 static Vector subtract(Vector a, Vector b) {
@@ -149,19 +149,19 @@ static Spherical vector_spherical(Vector v) {
 
 static AstroEquatorial ecliptic_equatorial(Spherical sphere, double obliquity) {
   Vector ecliptic = spherical_vector(sphere);
-  double y = ecliptic.y * cos(obliquity) - ecliptic.z * sin(obliquity);
-  double z = ecliptic.y * sin(obliquity) + ecliptic.z * cos(obliquity);
+  double y = ecliptic.y * astro_cos(obliquity) - ecliptic.z * astro_sin(obliquity);
+  double z = ecliptic.y * astro_sin(obliquity) + ecliptic.z * astro_cos(obliquity);
   return (AstroEquatorial){wrap(atan2(y, ecliptic.x)),
                            atan2(z, sqrt(ecliptic.x * ecliptic.x + y * y)), sphere.radius};
 }
 
 static Vector equatorial_ecliptic(AstroEquatorial position, double obliquity) {
-  double cd = cos(position.dec);
-  double x = position.distance_au * cd * cos(position.ra);
-  double y = position.distance_au * cd * sin(position.ra);
-  double z = position.distance_au * sin(position.dec);
-  return (Vector){x, y * cos(obliquity) + z * sin(obliquity),
-                  -y * sin(obliquity) + z * cos(obliquity)};
+  double cd = astro_cos(position.dec);
+  double x = position.distance_au * cd * astro_cos(position.ra);
+  double y = position.distance_au * cd * astro_sin(position.ra);
+  double z = position.distance_au * astro_sin(position.dec);
+  return (Vector){x, y * astro_cos(obliquity) + z * astro_sin(obliquity),
+                  -y * astro_sin(obliquity) + z * astro_cos(obliquity)};
 }
 
 static EPHEMERIS_NOINLINE Vector earth_j2000(Spherical earth, double jd_tt) {
@@ -176,9 +176,9 @@ static void ecliptic_fk5(Spherical *position, double jd_tt) {
   // Meeus chapter 32, equation 32.3.
   double t = (jd_tt - 2451545.0) / 36525.0;
   double lp = position->longitude - (1.397 * t + 0.00031 * t * t) * ASTRO_DEG;
-  position->longitude += (-0.09033 + 0.03916 * (cos(lp) + sin(lp)) *
+  position->longitude += (-0.09033 + 0.03916 * (astro_cos(lp) + astro_sin(lp)) *
                           astro_tan(position->latitude)) * ARCSEC;
-  position->latitude += 0.03916 * (cos(lp) - sin(lp)) * ARCSEC;
+  position->latitude += 0.03916 * (astro_cos(lp) - astro_sin(lp)) * ARCSEC;
 }
 
 static AstroEquatorial apparent_ecliptic(Spherical sphere, double jd_tt) {
@@ -215,10 +215,10 @@ bool astro_moon_ecliptic(const AstroEphemeris *ephemeris, double jd_tt, double *
   double a2 = (53.09 + 479264.29 * t) * ASTRO_DEG;
   double a3 = (313.45 + 481266.484 * t) * ASTRO_DEG;
   double e = 1 - 0.002516 * t - 0.0000074 * t2;
-  double sum_l = 3958 * sin(a1) + 1962 * sin(lp - f) + 318 * sin(a2);
+  double sum_l = 3958 * astro_sin(a1) + 1962 * astro_sin(lp - f) + 318 * astro_sin(a2);
   double sum_r = 0;
-  double sum_b = -2235 * sin(lp) + 382 * sin(a3) + 175 * sin(a1 - f) +
-                 175 * sin(a1 + f) + 127 * sin(lp - mp) - 115 * sin(lp + mp);
+  double sum_b = -2235 * astro_sin(lp) + 382 * astro_sin(a3) + 175 * astro_sin(a1 - f) +
+                 175 * astro_sin(a1 + f) + 127 * astro_sin(lp - mp) - 115 * astro_sin(lp + mp);
   uint8_t terms[READ_TERMS * MOON_LONGITUDE_SIZE];
   uint32_t offset = ephemeris->meeus_offset;
   for (unsigned done = 0; done < ephemeris->moon_longitude_count;) {
@@ -232,8 +232,10 @@ bool astro_moon_ecliptic(const AstroEphemeris *ephemeris, double jd_tt, double *
       int8_t tm = (int8_t)term[1];
       double factor = moon_eccentricity_factor(tm, e);
       double angle = (int8_t)term[0] * d + tm * m + (int8_t)term[2] * mp + (int8_t)term[3] * f;
-      sum_l += factor * (int32_t)u32(term + 4) * sin(angle);
-      sum_r += factor * (int32_t)u32(term + 8) * cos(angle);
+      double sa, ca;
+      astro_sincos(angle, &sa, &ca);
+      sum_l += factor * (int32_t)u32(term + 4) * sa;
+      sum_r += factor * (int32_t)u32(term + 8) * ca;
     }
     offset += batch * MOON_LONGITUDE_SIZE;
     done += batch;
@@ -248,7 +250,7 @@ bool astro_moon_ecliptic(const AstroEphemeris *ephemeris, double jd_tt, double *
       const uint8_t *term = terms + i * MOON_LATITUDE_SIZE;
       int8_t tm = (int8_t)term[1];
       double angle = (int8_t)term[0] * d + tm * m + (int8_t)term[2] * mp + (int8_t)term[3] * f;
-      sum_b += moon_eccentricity_factor(tm, e) * (int32_t)u32(term + 4) * sin(angle);
+      sum_b += moon_eccentricity_factor(tm, e) * (int32_t)u32(term + 4) * astro_sin(angle);
     }
     offset += batch * MOON_LATITUDE_SIZE;
     done += batch;
@@ -283,7 +285,9 @@ static EPHEMERIS_NOINLINE bool pluto_heliocentric(const AstroEphemeris *ephemeri
     for (unsigned i = 0; i < batch; ++i) {
       const uint8_t *term = terms + i * PLUTO_TERM_SIZE;
       double angle = (int8_t)term[0] * j + (int8_t)term[1] * s + (int8_t)term[2] * p;
-      double sa = sin(angle), ca = cos(angle);
+      // Separate calls keep sa/ca in registers; astro_sincos's out-parameters
+      // would add 16 B to this frame, which is live under the resource read.
+      double sa = astro_sin(angle), ca = astro_cos(angle);
       longitude += f64(term + 4) * sa + f64(term + 12) * ca;
       latitude += f64(term + 20) * sa + f64(term + 28) * ca;
       radius += f64(term + 36) * sa + f64(term + 44) * ca;
@@ -332,7 +336,7 @@ static EPHEMERIS_NOINLINE bool minor_heliocentric(const double elements[7], doub
   double eccentric = mean;
   bool converged = false;
   for (unsigned i = 0; i < 15; ++i) {
-    double correction = (eccentric - e * sin(eccentric) - mean) / (1 - e * cos(eccentric));
+    double correction = (eccentric - e * astro_sin(eccentric) - mean) / (1 - e * astro_cos(eccentric));
     eccentric -= correction;
     if (fabs(correction) < 1e-12) {
       converged = true;
@@ -342,13 +346,13 @@ static EPHEMERIS_NOINLINE bool minor_heliocentric(const double elements[7], doub
   if (!converged) {
     return false;
   }
-  double true_anomaly = atan2(sqrt(1 - e * e) * sin(eccentric), cos(eccentric) - e);
-  double radius = a * (1 - e * cos(eccentric));
+  double true_anomaly = atan2(sqrt(1 - e * e) * astro_sin(eccentric), astro_cos(eccentric) - e);
+  double radius = a * (1 - e * astro_cos(eccentric));
   double argument = elements[5] * ASTRO_DEG + true_anomaly;
   double node = elements[4] * ASTRO_DEG, incl = elements[3] * ASTRO_DEG;
-  vector->x = radius * (cos(node) * cos(argument) - sin(node) * sin(argument) * cos(incl));
-  vector->y = radius * (sin(node) * cos(argument) + cos(node) * sin(argument) * cos(incl));
-  vector->z = radius * sin(argument) * sin(incl);
+  vector->x = radius * (astro_cos(node) * astro_cos(argument) - astro_sin(node) * astro_sin(argument) * astro_cos(incl));
+  vector->y = radius * (astro_sin(node) * astro_cos(argument) + astro_cos(node) * astro_sin(argument) * astro_cos(incl));
+  vector->z = radius * astro_sin(argument) * astro_sin(incl);
   return true;
 }
 
@@ -384,9 +388,9 @@ static double saturn_ring_correction(Spherical apparent, double jd_tt) {
   double t = (jd_tt - 2451545.0) / 36525.0;
   double inclination = (28.075216 - 0.012998 * t + 0.000004 * t * t) * ASTRO_DEG;
   double node = (169.508470 + 1.394681 * t + 0.000412 * t * t) * ASTRO_DEG;
-  double sin_b = fabs(sin(inclination) * cos(apparent.latitude) *
-                      sin(apparent.longitude - node) -
-                      cos(inclination) * sin(apparent.latitude));
+  double sin_b = fabs(astro_sin(inclination) * astro_cos(apparent.latitude) *
+                      astro_sin(apparent.longitude - node) -
+                      astro_cos(inclination) * astro_sin(apparent.latitude));
   return -2.60 * sin_b + 1.25 * sin_b * sin_b;
 }
 

@@ -294,7 +294,7 @@ Requirements are in §2; this section records implementation choices and rationa
 
 | ID | Implementation choice | Alternative | Rationale |
 |---|---|---|---|
-| D-1 | Double-precision `libm` (soft-float) | SDK lookups; fixed point; FPU | SDK lookup errors exceed the 0.1° display budget; complete-app memory use is measured in §12.2. |
+| D-1 | Double-precision `libm` (soft-float), except own range-reduced sin/cos/tan | SDK lookups; fixed point; FPU | SDK lookup errors exceed the 0.1° display budget; complete-app memory use is measured in §12.2. |
 | D-2 | Truncated VSOP87D for Sun and planets [Meeus Ch. 32] | JPL approximate elements | JPL elements omit Pluto and have up to 0.17° error; the measured complete ephemeris resource is about 109 KB (§7.5). |
 | D-3 | Meeus Ch. 47 abridged ELP-2000/82 for the Moon, with topocentric parallax | Lower-precision lunar model | About 10″ accuracy; parallax is essential for pointing (§7.5). |
 | D-4 | Meeus Ch. 37 for Pluto | Keplerian elements | About 1″ accuracy within 1885–2099 (§7.5). |
@@ -1541,6 +1541,32 @@ The new functions are leaf functions with 40 B frames that run only for magnitud
 not under the ephemeris resource reads, so the critical stack path does not grow.
 The removed libm code was about 2.6 KB; the replacements are about
 0.6 KB. Compiling out the minor-planet code is tracked separately (#83).
+
+**Own range-reduced sin/cos/tan (issue #27).** The app no longer links newlib's `sin`, `cos`
+or `tan`. These pull in `__ieee754_rem_pio2`, `__kernel_rem_pio2`, `__kernel_sin`, `__kernel_cos`,
+their tables and `scalbn`, an arbitrary-size argument reduction the app never needs.
+`astro_sincos`, `astro_sin`, `astro_cos` and `astro_tan` in `astro.c` use a Cody-Waite reduction
+and Taylor polynomials (maximum absolute error 1.1e-16 against libm for |x| <= 1e5; host test
+`test_sincos`). Inverse functions and `sqrt` remain libm. Measured with Pebble SDK 4.44 release
+builds, before (commit 64725f8, which includes the `exp`/`log` change above) and after:
+
+| Platform | `.text` before | `.text` after | Saving | Free heap at load before | after |
+|---|---:|---:|---:|---:|---:|
+| flint | 53,592 B | 49,160 B | 4,432 B | 7,580 B | 12,012 B |
+| basalt | 53,488 B | 49,056 B | 4,432 B | 7,688 B | 12,120 B |
+| diorite | 53,488 B | 49,056 B | 4,432 B | 7,688 B | 12,120 B |
+| chalk | 53,128 B | 48,696 B | 4,432 B | 8,040 B | 12,472 B |
+| emery | 59,232 B | 54,696 B | 4,536 B | 67,484 B | 72,020 B |
+| gabbro | 59,112 B | 54,576 B | 4,536 B | 67,564 B | 72,100 B |
+
+Rise/set times and positions are unchanged within 3e-13 degrees on the full dump comparison. The
+§12.1 trig-cost estimates are unchanged. The build workflow fails if a libm trig symbol is linked
+again. Static stack analysis (`pebble-stack` skill, release LTO, basalt and emery): the deepest
+chain to the ephemeris resource read stays at 856 B. The Pluto series calls `astro_sin` and
+`astro_cos` separately because `astro_sincos`'s out-parameters added 16 B to `pluto_heliocentric`,
+whose frame is live under that read. The deepest chain overall grows by 80 B (936 B to 1,016 B on
+basalt) where `spherical_vector` calls `astro_cos`. No syscall runs below it, and the libm frames
+it replaces were not counted by the analysis.
 
 ### 12.3 Power
 
