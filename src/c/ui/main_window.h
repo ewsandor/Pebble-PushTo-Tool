@@ -58,4 +58,7 @@ void ui_slide_next_update(UiSlide slide);
 // The next ui_update() nudges the screen in this direction and back, to show
 // that there was nothing further to move to.
 void ui_bump_next_update(UiSlide direction);
+// True while a screen transition animation is running. Callers keep heavy work
+// off these frames.
+bool ui_transition_active(void);
 void ui_capture_next_frame(uint32_t request);
