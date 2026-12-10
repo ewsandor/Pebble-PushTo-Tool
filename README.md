@@ -538,8 +538,9 @@ own Python environment automatically (run `pebble kill` afterwards if an
 emulator is already running; pypkjs reads the shim only at startup). To install
 it by hand, copy the shim code from that script.
 
-Reinstalling pebble-tool removes the shim; rerun the script to restore it. A `sitecustomize.py` doesn't work
-in place of the `.pth` file if the base Python already ships its own. Emulator
+Reinstalling pebble-tool removes the shim; rerun the script to restore it. A
+`sitecustomize.py` doesn't work in place of the `.pth` file if the base Python
+already ships its own. Emulator
 tests also need outbound HTTPS to `api.ipify.org`, which pypkjs uses for the
 simulated phone's location. If it is blocked, the companion logs
 `Phone geolocation failed`, and the runner treats that as an error.
