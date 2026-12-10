@@ -717,7 +717,13 @@ Time arguments are **JD(UT)** for Earth rotation and **JDE(TT)** for ephemerides
 ### 7.1 Pointing pipeline (two-rate)
 
 The expensive part, the apparent RA/Dec, changes slowly. The app coordinator caches the selected
-object's apparent position and uses a separate 14-entry solar-system cache. It recomputes
+object's apparent position and uses a separate 14-entry solar-system cache. After a Solar System
+selection settles, an idle prefetch computes the positions of the next and previous catalog
+entries (raw neighbours, filters not applied) into that cache, one per timer callback, so the next
+single step is normally a cache hit. It starts 300 ms after the selection (100 ms without
+animations) and waits (40 ms retries, computing nothing) during a screen transition, while the
+rise/set job is still running, during a pending or `...` step and while a button is held. It runs
+once per selection and stops quietly on any failure. The app recomputes
 horizontal coordinates at the adaptive refresh interval (§6.2):
 
 ```mermaid
@@ -1165,8 +1171,12 @@ the object where the user left each catalog.
   uncached Solar System step; emery and gabbro show it only after an uncached calculation has
   taken over 100 ms. While `...` is shown, the step replaces the preview and calculates one
   position per timer callback so a release can cancel a held repeat. A single press always
-  completes its step. Rise/set sampling waits until the button is released. It and the periodic
-  position refresh also wait until a screen transition (object or catalog slide, banner open or
+  completes its step. After a selection settles, an idle prefetch fills the solar cache for the
+  next and previous entries (after rise/set sampling, never during a transition or a held
+  repeat), so a single press to a neighbour normally skips both the calculation and the `...`
+  indicator (the indicator still appears when the neighbour is not cached, for example after the
+  cache expired or when filters skip past it). Rise/set sampling waits until the button is
+  released. It and the periodic position refresh also wait until a screen transition (object or catalog slide, banner open or
   close) has finished: with animations on, sampling starts 300 ms after the selection, and a job or
   refresh that is still due during a transition retries every 40 ms, so heavy calculations do not
   drop animation frames.

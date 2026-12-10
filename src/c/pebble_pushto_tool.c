@@ -32,6 +32,10 @@
 #define EVENT_START_MS 300
 #define EVENT_START_NO_ANIMATION_MS 20
 #define UI_IDLE_RETRY_MS 40
+// Idle neighbour prefetch: wait while the app is busy, and yield between computations.
+#define PREFETCH_RETRY_MS UI_IDLE_RETRY_MS
+#define PREFETCH_NEXT_MS 1
+#define PREFETCH_NO_ANIMATION_MS 100
 /* Native apps have a 2 KB stack, and an overflow inside a syscall (such as the ephemeris
  * resource reads) reboots the watch (issue #66). Keep large or one-off frames out of the
  * paths that reach those reads. */
@@ -98,6 +102,7 @@ static AstroEvent s_event;
 static bool s_event_valid;
 static time_t s_event_calculated;
 static AppTimer *s_event_timer;
+static AppTimer *s_prefetch_timer;
 static AppTimer *s_refresh_timer;
 static double s_rate_deg_s;
 static uint32_t s_refresh_interval_ms = 60000;
@@ -686,6 +691,53 @@ static void show_filter_banner(FilterNotices notices) {
   }
 }
 
+/* After a selection settles, quietly compute the neighbouring Solar System objects into the
+ * position cache so the next single step is normally a cache hit. Computes at most one object
+ * per call and reports whether more may remain. */
+static NOINLINE bool prefetch_neighbour(void) {
+  time_t now = time(NULL);
+  if (!clock_valid(now) || s_catalog.provider != CATALOG_SOLAR_SYSTEM || !s_catalog.count) {
+    return false;
+  }
+  for (int step = 0; step < 2; ++step) {
+    uint16_t index = (s_object_index + (step ? s_catalog.count - 1 : 1)) % s_catalog.count;
+    CatalogObject object;
+    AstroBodyPosition position;
+    if (index >= SOLAR_CACHE_SIZE || index == s_object_index) continue;
+    if (!catalog_object(&s_catalog, index, &object)) return false;
+    if (solar_cached(&s_solar_cache[index], &object, now)) continue;
+    ASTRO_LOG_TIMER_START();
+    if (!apparent_for(&s_catalog, &object, index, now, &position)) {
+      ASTRO_LOG(APP_LOG_LEVEL_DEBUG, "Prefetch of entry %u failed", (unsigned)index);
+      return false;
+    }
+    ASTRO_LOG_TIMER_END(end_seconds, end_ms);
+    ASTRO_LOG(APP_LOG_LEVEL_DEBUG, "Prefetched entry %u in %ld ms", (unsigned)index,
+              (long)ASTRO_LOG_TIMER_ELAPSED(end_seconds, start_seconds, end_ms, start_ms));
+    return true;
+  }
+  return false;
+}
+
+static void prefetch_callback(void *context) {
+  (void)context;
+  s_prefetch_timer = NULL;
+  bool busy = ui_transition_active() || s_event_timer || s_step_timer || s_repeat_direction ||
+              s_working;
+  if (!busy && !prefetch_neighbour()) return;
+  s_prefetch_timer = app_timer_register(busy ? PREFETCH_RETRY_MS : PREFETCH_NEXT_MS,
+                                        prefetch_callback, NULL);
+  if (!s_prefetch_timer) ASTRO_LOG(APP_LOG_LEVEL_ERROR, "Could not schedule prefetch");
+}
+
+static void schedule_prefetch(void) {
+  cancel_timer(&s_prefetch_timer);
+  if (s_catalog.provider != CATALOG_SOLAR_SYSTEM || !clock_valid(time(NULL))) return;
+  s_prefetch_timer = app_timer_register(
+      s_settings.animations ? EVENT_START_MS : PREFETCH_NO_ANIMATION_MS, prefetch_callback, NULL);
+  if (!s_prefetch_timer) ASTRO_LOG(APP_LOG_LEVEL_ERROR, "Could not schedule prefetch");
+}
+
 static void activate_object(const ObjectSearch *selection) {
   s_object_index = selection->index;
   s_object = selection->object;
@@ -695,6 +747,7 @@ static void activate_object(const ObjectSearch *selection) {
   s_had_position_error = selection->position_known && selection->position.outside_minor_epochs;
   calculate_position(false);
   schedule_event();
+  schedule_prefetch();
 }
 
 static SearchStatus select_catalog(uint8_t catalog_index, bool filter_new,
@@ -1151,6 +1204,7 @@ static void deinit(void) {
     save_selection(NULL);
   }
   cancel_timer(&s_event_timer);
+  cancel_timer(&s_prefetch_timer);
   cancel_timer(&s_repeat_timer);
   cancel_timer(&s_step_timer);
   cancel_timer(&s_banner_timer);
