@@ -68,8 +68,8 @@ python3 test/emulator/run.py --tier comprehensive    # release tier
 - Groups: `pointing`, `clock`, `navigation`, `weather`, `display`, `filters`.
   `--case` takes a name or a quoted glob (`--case 'horizons-00?'`).
 - `--pbw build/*.pbw` with a single `--mode` reuses a build.
-- Each platform takes several minutes; the full gate is long. Run it in the
-  background and do other work while it runs.
+- Each platform takes several minutes; the full gate is long, so leave it to CI
+  (section 4). Run long local suites in the background and do other work meanwhile.
 - Reports go to `build/emulator-tests` (or `--output`). Only failures keep logs
   and screenshots. A clock-change quarantine (none is active) is reported as
   skipped, not passed.
@@ -95,10 +95,31 @@ python3 test/emulator/run.py --tier comprehensive    # release tier
 | `src/c/astro`, ephemeris, catalogs | host checks, then `--group pointing` on one round and one rectangular platform |
 | UI (`src/c/ui`, banner, navigation) | `--group navigation --group display` on emery, chalk and diorite, plus a visual check (`pebble-debug` skill) |
 | `src/pkjs`, settings | `node test/pkjs/companion.test.js`, `--group weather --group filters` |
-| Anything before a PR | full `--tier sanity` (or note in the PR which parts were not run) |
+| Anything before a PR | host checks and the rows above, locally; the full `--tier sanity` runs in CI |
 
 Focused runs don't replace the full gate. Say which tiers and platforms you
-ran when reporting results.
+ran, and where, when reporting results.
+
+## 4. Locally or in CI
+
+`.github/workflows/build.yml` runs builds, host tests and the full sanity tier
+(release + debug, all six platforms, in parallel) on pull requests, pushes to `main`
+and `workflow_dispatch`. The comprehensive tier and store screenshots run only on
+`v*` tags.
+
+| Run locally | Leave to CI |
+|---|---|
+| Host checks, builds, size and stack measurements | Full `--tier sanity` before merge (the required `sanity` check) |
+| The focused groups in the table above, on one or two platforms | Repeated reliability runs: dispatch the workflow N times on the branch and tally the results |
+| Comprehensive groups a change touches (CI runs them only on tags) | A failure seen only on CI runners (2 vCPU, cold emulators) |
+| Reproducing one failing CI job, on that platform and mode | |
+
+- Locally the emulators run one at a time: a full sanity run takes about 30–40
+  minutes in a cloud container, against a few minutes in CI.
+- Don't run the full sanity tier locally when a push is about to run it in CI.
+  Run the quick local subset first, so a broken build doesn't cost a CI round.
+- A branch without a PR gets no CI run on push; dispatch the workflow, or open the PR.
+- Dispatch: `gh api -X POST repos/ewsandor/Pebble-PushTo-Tool/actions/workflows/build.yml/dispatches -f ref=<branch>`.
 
 ## Writing new checks
 
