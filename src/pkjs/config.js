@@ -40,7 +40,7 @@ module.exports = function(page) {
     displayItems.push({
       type: 'select', messageKey: 'CFG_PRECISION', label: 'Maximum precision',
       description: 'The finest step shown. When the estimated error is larger, a coarser step ' +
-        'is used and marked with * next to AZ or EL.',
+        'is used and shown next to AZ or EL, for example AZ (±0.05).',
       options: options([[0, '0.1 degrees'], [1, '0.01 degrees']])
     });
   }

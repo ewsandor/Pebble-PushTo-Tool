@@ -1266,8 +1266,8 @@ a `-` placeholder digit is no wider than a digit in the LECO number fonts, so a 
 needs a larger font. That keeps the digit size stable while values change.
 
 **Precision marker.** When an axis's step is coarser than the maximum precision, its caption
-carries a marker after the label in the caption font: `AZ *0.05`, `EL *0.5`, `EL *1`. The marker
-is empty at the maximum precision. Rectangular layouts give the caption the full row width (the
+carries the shown step in parentheses after the label, in the caption font: `AZ (±0.05)`,
+`EL (±0.5)`, `EL (±1)`. The marker is empty at the maximum precision. Rectangular layouts give the caption the full row width (the
 caption sits above the value, so it does not touch the right-aligned digits); round layouts
 center the caption and marker together.
 
@@ -1426,7 +1426,7 @@ remain in `localStorage`; watch-relevant settings are also persisted by the C ap
 | | Show next rise/set | toggle | on |
 | | Show magnitude | toggle | on |
 | | Use local weather (temperature in the status bar, also used for refraction) | toggle. Requires the weather plugin and an available Location permission; denied permission, unavailable or expired data falls back to 10 °C for refraction, and the settings page warns when Location is denied. | on |
-| | Maximum precision (the finest step shown; a coarser step is used and marked `*` next to AZ or EL when the estimated error is larger; hidden on the 64 KB platforms, which use 0.1°) | select: 0.1° / 0.01° | 0.1° |
+| | Maximum precision (the finest step shown; a coarser step is used and shown next to AZ or EL, e.g. `AZ (±0.05)`, when the estimated error is larger; hidden on the 64 KB platforms, which use 0.1°) | select: 0.1° / 0.01° | 0.1° |
 | | Show name banner when switching | toggle | on |
 | | Colors | select: Black on white / White on black | Black on white |
 | **Backlight** | Tint (emery only; hidden on other models) | select: Red / System | Red |

@@ -17,6 +17,7 @@
 #include <string.h>
 
 #define DEG "\xc2\xb0"
+#define PLUS_MINUS "\xc2\xb1"
 #define ACTIVE_CATALOG_KEY 10
 #define FILTER_NOTICE_ACK_KEY 11
 #define CATALOG_SELECTION_KEY 100
@@ -215,9 +216,10 @@ static void format_angle(char *buffer, size_t size, double angle, bool azimuth, 
   snprintf(buffer, size, "%s%ld.%s" DEG, negative ? "-" : "", rounded / 100, fraction);
 }
 
-// A marker such as "*0.05" when the shown step is coarser than the maximum precision.
+// A marker such as "(±0.05)", the shown step, when the shown step is coarser than the maximum precision.
 static void set_marker(char *buffer, size_t size, uint8_t step) {
-  static const char *const markers[ASTRO_STEP_COUNT] = {"", "*0.05", "*0.1", "*0.5", "*1"};
+  static const char *const markers[ASTRO_STEP_COUNT] = {"", "(" PLUS_MINUS "0.05)", "(" PLUS_MINUS "0.1)",
+                                                            "(" PLUS_MINUS "0.5)", "(" PLUS_MINUS "1)"};
   buffer[0] = '\0';
   if (step < ASTRO_STEP_COUNT && step != (precise_display() ? 0 : 2)) {
     snprintf(buffer, size, "%s", markers[step]);
