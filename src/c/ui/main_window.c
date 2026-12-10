@@ -593,6 +593,7 @@ static void transition_stopped(Animation *animation, bool finished, void *contex
   // stop_transition() has already finished an animation it unscheduled.
   if (animation != s_animation) return;
   s_animation = NULL;
+  ASTRO_LOG(APP_LOG_LEVEL_DEBUG, "Transition stop");
   finish_transition();
 }
 
@@ -618,6 +619,7 @@ static void start_transition(Transition transition, uint32_t duration, Animation
   s_animation = animation;
   s_transition = transition;
   s_progress = 0;
+  ASTRO_LOG(APP_LOG_LEVEL_DEBUG, "Transition start %d", (int)transition);
   if (!animation_schedule(animation)) {
     s_animation = NULL;
     s_transition = TRANSITION_NONE;
@@ -818,6 +820,10 @@ void ui_slide_next_update(UiSlide slide) {
 
 void ui_bump_next_update(UiSlide direction) {
   s_pending_bump = direction;
+}
+
+bool ui_transition_active(void) {
+  return s_animation != NULL;
 }
 
 void ui_capture_next_frame(uint32_t request) {

@@ -28,6 +28,14 @@
 #define WORKING_RENDER_MS 20
 #define REFRESH_MIN_MS 1000
 #define REFRESH_MAX_MS 60000
+// Rise/set sampling starts after the longest screen transition (CRT open, 250 ms) would end.
+#define EVENT_START_MS 300
+#define EVENT_START_NO_ANIMATION_MS 20
+#define UI_IDLE_RETRY_MS 40
+// Idle neighbour prefetch: wait while the app is busy, and yield between computations.
+#define PREFETCH_RETRY_MS UI_IDLE_RETRY_MS
+#define PREFETCH_NEXT_MS 1
+#define PREFETCH_NO_ANIMATION_MS 100
 /* Native apps have a 2 KB stack, and an overflow inside a syscall (such as the ephemeris
  * resource reads) reboots the watch (issue #66). Keep large or one-off frames out of the
  * paths that reach those reads. */
@@ -45,6 +53,7 @@ typedef struct {
   time_t requested;
   ASTRO_LOG_TIMER_FIELDS
   uint8_t sample;
+  bool deferred_logged;
   bool moving;
   bool sun;
   bool moon;
@@ -93,6 +102,7 @@ static AstroEvent s_event;
 static bool s_event_valid;
 static time_t s_event_calculated;
 static AppTimer *s_event_timer;
+static AppTimer *s_prefetch_timer;
 static AppTimer *s_refresh_timer;
 static double s_rate_deg_s;
 static uint32_t s_refresh_interval_ms = 60000;
@@ -315,13 +325,44 @@ static bool position_at(void *context, double jd_utc, AstroEquatorial *position)
   return true;
 }
 
+/* Background work must not run inside a transition animation: the app is single-threaded and
+ * a long computation drops frames. Re-arm the timer until the transition has finished. */
+static bool defer_while_animating(AppTimer **timer, AppTimerCallback callback) {
+  if (!ui_transition_active()) return false;
+  *timer = app_timer_register(UI_IDLE_RETRY_MS, callback, NULL);
+  if (*timer) return true;
+  ASTRO_LOG(APP_LOG_LEVEL_ERROR, "Could not defer work past a transition");
+  return false;
+}
+
 static void event_callback(void *context) {
   (void)context;
   s_event_timer = NULL;
+  if (s_banner_active) {
+    // A banner opened mid-job; restart when it closes (see schedule_event).
+    s_event_deferred = true;
+    ASTRO_LOG(APP_LOG_LEVEL_DEBUG, "Rise/set held by banner (sample %u)",
+              (unsigned)s_event_job.sample);
+    return;
+  }
+  if (defer_while_animating(&s_event_timer, event_callback)) {
+    if (!s_event_job.deferred_logged) {
+      s_event_job.deferred_logged = true;
+      ASTRO_LOG(APP_LOG_LEVEL_DEBUG, "Rise/set deferred by transition (sample %u)",
+                (unsigned)s_event_job.sample);
+    }
+    return;
+  }
   if (s_event_job.moving && s_event_job.sample < ASTRO_EVENT_SAMPLES) {
     unsigned index = s_event_job.sample++;
     double jd = s_event_job.positions.start_jd_utc + index * ASTRO_EVENT_SAMPLE_DAYS;
-    if (!position_at(NULL, jd, &s_event_job.positions.positions[index])) {
+    ASTRO_LOG_TIMER_START();
+    bool sampled = position_at(NULL, jd, &s_event_job.positions.positions[index]);
+    ASTRO_LOG_TIMER_END(sample_end_seconds, sample_end_ms);
+    ASTRO_LOG(APP_LOG_LEVEL_DEBUG, "Rise/set sample %u: %ld ms", (unsigned)index,
+              (long)ASTRO_LOG_TIMER_ELAPSED(sample_end_seconds, start_seconds,
+                                            sample_end_ms, start_ms));
+    if (!sampled) {
       s_event_calculated = time(NULL);
       ASTRO_LOG(APP_LOG_LEVEL_WARNING, "Could not calculate rise/set position");
       update_display();
@@ -353,8 +394,9 @@ static void event_callback(void *context) {
 static void schedule_event(void) {
   cancel_timer(&s_event_timer);
   s_event_valid = false;
-  // Rise/set samples block between held steps, so wait until navigation stops.
-  s_event_deferred = s_repeat_direction != 0;
+  // Rise/set samples block between held steps, so wait until navigation stops. Only
+  // the main screen shows rise/set, so wait for any banner to close too (#94).
+  s_event_deferred = s_repeat_direction != 0 || s_banner_active;
   if (s_event_deferred) return;
   time_t now = time(NULL);
   if (!s_settings.show_event || !s_object_valid || !clock_valid(now)) return;
@@ -369,7 +411,8 @@ static void schedule_event(void) {
     .moon = s_catalog.provider == CATALOG_SOLAR_SYSTEM && s_object.body_kind == ASTRO_MOON,
   };
   ASTRO_LOG_TIMER_START_FIELDS(&s_event_job.started_seconds, &s_event_job.started_ms);
-  s_event_timer = app_timer_register(20, event_callback, NULL);
+  s_event_timer = app_timer_register(
+      s_settings.animations ? EVENT_START_MS : EVENT_START_NO_ANIMATION_MS, event_callback, NULL);
   if (!s_event_timer) {
     s_event_calculated = now;
     ASTRO_LOG(APP_LOG_LEVEL_ERROR, "Could not schedule rise/set calculation");
@@ -491,6 +534,11 @@ static void update_display(void) {
   ui_update(&s_screen);
 }
 
+/* Start rise/set held back while a banner covered the main screen. */
+static void resume_event_after_banner(void) {
+  if (s_event_deferred && !s_banner_active) schedule_event();
+}
+
 static void banner_finished(void *context) {
   (void)context;
   s_banner_timer = NULL;
@@ -506,6 +554,7 @@ static void banner_finished(void *context) {
   } else {
     update_display();
   }
+  resume_event_after_banner();
 }
 
 static void start_banner(const char *message, bool selection_after) {
@@ -521,6 +570,7 @@ static void start_banner(const char *message, bool selection_after) {
     s_selection_after_banner = false;
   }
   update_display();
+  resume_event_after_banner();
 }
 
 static void show_selection_banner(void) {
@@ -531,6 +581,7 @@ static void show_selection_banner(void) {
     s_banner_active = false;
     s_selection_after_banner = false;
     update_display();
+    resume_event_after_banner();
   }
 }
 
@@ -656,6 +707,53 @@ static void show_filter_banner(FilterNotices notices) {
   }
 }
 
+/* After a selection settles, quietly compute the neighbouring Solar System objects into the
+ * position cache so the next single step is normally a cache hit. Computes at most one object
+ * per call and reports whether more may remain. */
+static NOINLINE bool prefetch_neighbour(void) {
+  time_t now = time(NULL);
+  if (!clock_valid(now) || s_catalog.provider != CATALOG_SOLAR_SYSTEM || !s_catalog.count) {
+    return false;
+  }
+  for (int step = 0; step < 2; ++step) {
+    uint16_t index = (s_object_index + (step ? s_catalog.count - 1 : 1)) % s_catalog.count;
+    CatalogObject object;
+    AstroBodyPosition position;
+    if (index >= SOLAR_CACHE_SIZE || index == s_object_index) continue;
+    if (!catalog_object(&s_catalog, index, &object)) return false;
+    if (solar_cached(&s_solar_cache[index], &object, now)) continue;
+    ASTRO_LOG_TIMER_START();
+    if (!apparent_for(&s_catalog, &object, index, now, &position)) {
+      ASTRO_LOG(APP_LOG_LEVEL_DEBUG, "Prefetch of entry %u failed", (unsigned)index);
+      return false;
+    }
+    ASTRO_LOG_TIMER_END(end_seconds, end_ms);
+    ASTRO_LOG(APP_LOG_LEVEL_DEBUG, "Prefetched entry %u in %ld ms", (unsigned)index,
+              (long)ASTRO_LOG_TIMER_ELAPSED(end_seconds, start_seconds, end_ms, start_ms));
+    return true;
+  }
+  return false;
+}
+
+static void prefetch_callback(void *context) {
+  (void)context;
+  s_prefetch_timer = NULL;
+  bool busy = ui_transition_active() || s_event_timer || s_step_timer || s_repeat_direction ||
+              s_working;
+  if (!busy && !prefetch_neighbour()) return;
+  s_prefetch_timer = app_timer_register(busy ? PREFETCH_RETRY_MS : PREFETCH_NEXT_MS,
+                                        prefetch_callback, NULL);
+  if (!s_prefetch_timer) ASTRO_LOG(APP_LOG_LEVEL_ERROR, "Could not schedule prefetch");
+}
+
+static void schedule_prefetch(void) {
+  cancel_timer(&s_prefetch_timer);
+  if (s_catalog.provider != CATALOG_SOLAR_SYSTEM || !clock_valid(time(NULL))) return;
+  s_prefetch_timer = app_timer_register(
+      s_settings.animations ? EVENT_START_MS : PREFETCH_NO_ANIMATION_MS, prefetch_callback, NULL);
+  if (!s_prefetch_timer) ASTRO_LOG(APP_LOG_LEVEL_ERROR, "Could not schedule prefetch");
+}
+
 static void activate_object(const ObjectSearch *selection) {
   s_object_index = selection->index;
   s_object = selection->object;
@@ -665,6 +763,7 @@ static void activate_object(const ObjectSearch *selection) {
   s_had_position_error = selection->position_known && selection->position.outside_minor_epochs;
   calculate_position(false);
   schedule_event();
+  schedule_prefetch();
 }
 
 static SearchStatus select_catalog(uint8_t catalog_index, bool filter_new,
@@ -936,6 +1035,7 @@ static void banner_back(ClickRecognizerRef recognizer, void *context) {
   s_banner_active = false;
   s_selection_after_banner = false;
   update_display();
+  resume_event_after_banner();
 }
 
 static void main_back(ClickRecognizerRef recognizer, void *context) {
@@ -978,6 +1078,7 @@ static void connection_changed(bool connected) {
 static void refresh_callback(void *context) {
   (void)context;
   s_refresh_timer = NULL;
+  if (defer_while_animating(&s_refresh_timer, refresh_callback)) return;
   calculate_position(false);
   update_display();
 }
@@ -1120,6 +1221,7 @@ static void deinit(void) {
     save_selection(NULL);
   }
   cancel_timer(&s_event_timer);
+  cancel_timer(&s_prefetch_timer);
   cancel_timer(&s_repeat_timer);
   cancel_timer(&s_step_timer);
   cancel_timer(&s_banner_timer);
