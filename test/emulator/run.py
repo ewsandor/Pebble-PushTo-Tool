@@ -801,8 +801,9 @@ print("TEST_INTERACTIONS_COMPLETE")
                                      f"{(catalog, obj)}, banner {banner!r}")
             self.capture({"TEST_CATALOG_FLAGS": 0})
             # Only Sirius is bright enough, and it is below the horizon: nothing matches.
+            # Capture at once, like ui-filter-no-match: the notice is brief.
             _, (catalog, obj, _), _, _, banner = self.quick_interactions([
-                ("click", "up", 0.1), ("wait", 0.8), ("capture",),
+                ("click", "up", 0.1), ("capture",),
             ])[0]
             if (catalog, obj) != (1, 1) or banner != "No objects match filters":
                 raise AssertionError("Filters did not apply again with the catalog flags cleared")
