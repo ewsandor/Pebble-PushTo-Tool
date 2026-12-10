@@ -543,6 +543,8 @@ class RunnerTests(unittest.TestCase):
                  patch.object(run, "reference_cases", return_value=[]), \
                  patch.object(run, "INTERACTIONS", {}), \
                  patch.object(run.Emulator, "start", start), \
+                 patch.object(run.Emulator, "check_clock_change",
+                              lambda *_: {"case": "live-clock-change"}), \
                  patch.object(run.warmup, "wait_until_ready"), \
                  patch.object(run.time, "sleep") as sleep, redirect_stdout(stdout):
                 run.run_suite(args, {"pebble": {"uuid": "test"}}, ["diorite"], output)
@@ -612,6 +614,8 @@ class RunnerTests(unittest.TestCase):
                 with patch.object(run, "command"), patch.object(run, "catalogs"), \
                      patch.object(run, "reference_cases", return_value=cases), \
                      patch.object(run, "INTERACTIONS", {}), \
+                     patch.object(run, "CLOCK_CHANGE_QUARANTINE",
+                                  {("release", "basalt"): "https://example.invalid/issue"}), \
                      patch.object(run, "Emulator", FakeEmulator):
                     if failure:
                         with self.assertRaisesRegex(AssertionError, "bad pointing"):

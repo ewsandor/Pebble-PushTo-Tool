@@ -1497,6 +1497,16 @@ to 944 B from the navigation handler (basalt); measured peaks fell to 1,672 B (b
 (emery), and a 320 B pad on the read no longer reboots (peak 1,984 B). Release `.text` grew by
 704 B (flint, +56 B `.bss`). Keep new frames on these paths small and re-measure after changes.
 
+The same overflow made a running app stop answering, or the watch reset, after a live UTC change
+([#71](https://github.com/ewsandor/Pebble-PushTo-Tool/issues/71)): the minute tick then
+recalculates the position uncached, and the firmware read ran into the stack guard (on Basalt,
+the stack is 0x20018020–0x20018800, just below the app image; the fault was reported while
+saving the app's context). On top of the changes above, the horizontal-coordinate,
+elevation-filter and fixed-object helpers are `noinline`, so their locals are not live during the
+reads. That lowers static depth to the read by another 88–112 B (release basalt: minute tick
+912 B to 800 B, navigation 968 B to 880 B) for about 100 B of `.text`. The `live-clock-change`
+emulator case is no longer quarantined on any platform or mode.
+
 Pebble SDK 4.44 linked `.text` sizes after this change were 58,904 B (basalt), 58,584 B
 (chalk), 58,904 B (diorite), 59,056 B (emery), 59,008 B (flint), and 59,016 B (gabbro).
 No production C source changed, so the Moon-table change has a measured `.text` delta of 0 B;

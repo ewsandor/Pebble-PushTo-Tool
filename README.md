@@ -450,13 +450,15 @@ not OCR: screenshot ink/geometry checks apply to coordinate rows and rectangular
 main-screen spacing, not banner or optional-field text. Chalk intentionally has
 no event/magnitude footer or temperature text, although their screen state is
 still checked.
-Both tiers also check that a running app survives a backward UTC clock change.
-That regression is explicitly quarantined for release/Basalt, Chalk and Diorite,
-and debug/Basalt and Chalk, due to a
-[known clock-change failure](test/emulator/clock-change-issue.md). The linked issue
-draft must be filed, and the test must be re-enabled before that bug can close.
-Their reference and screenshot cases remain active: fixture time is set while
-the app is stopped, then the app is relaunched without retrying failed checks.
+Both tiers also check that a running app survives backward and large forward UTC
+clock changes, on every platform and mode. This `live-clock-change` regression
+covers [#71](https://github.com/ewsandor/Pebble-PushTo-Tool/issues/71): the
+recalculation after a clock change overflowed the roughly 2 KB app stack of the
+64 KB watches. A platform/mode listed in `CLOCK_CHANGE_QUARANTINE`
+(`test/emulator/run.py`) skips the case with its issue link; none is listed.
+For a quarantined entry, reference and screenshot cases remain active: fixture time
+is set while the app is stopped, then the app is relaunched without retrying
+failed checks.
 The runner retries a screenshot once if the Pebble CLI reports a screenshot
 protocol timeout; both attempts are recorded in the command log. Other failures
 and failed image checks are not retried. Retries are also printed to the console,
@@ -479,8 +481,8 @@ flag, no persistent buffers or heap
 allocations, and no capture logging during normal operation. Errors retain an
 `ASTRO_ERROR` marker in both modes so the CLI cannot hide their severity.
 Code also occupies RAM on the smaller watches: current release builds use about
-58 KB of their 64 KB budget (roughly 6.5 KB heap available), versus about 54 KB
-before capture/error logging. Debug Flint has roughly 3.3 KB of heap available.
+59 KB of their 64 KB budget (roughly 5.8 KB heap available), versus about 54 KB
+before capture/error logging. Debug Flint has roughly 2.2 KB of heap available.
 Check the SDK's per-platform memory report when changing instrumentation.
 The runner fails on app errors, missing responses, wrong selections, malformed
 coordinates, pointing outside tolerance, blank coordinate regions, overlapping
