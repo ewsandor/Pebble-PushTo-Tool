@@ -63,7 +63,8 @@
       "CFG_FLASHLIGHT_ENABLED",
       "CFG_FLASHLIGHT_MIN",
       "TEST_CAPTURE",
-      "CFG_ANIMATIONS"
+      "CFG_ANIMATIONS",
+      "TEST_CATALOG_FLAGS"
     ],
     "resources": {
       "media": [

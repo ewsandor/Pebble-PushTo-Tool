@@ -2,6 +2,10 @@
 
 #include <string.h>
 
+#define PACK_VERSION 2
+#define PACK_HEADER_SIZE 8u
+#define DIRECTORY_ENTRY_SIZE 12u
+
 static ResHandle s_pack;
 static size_t s_pack_size;
 static uint8_t s_count;
@@ -35,8 +39,8 @@ bool catalog_init(void) {
   }
   s_pack_size = resource_size(s_pack);
   if (!catalog_resource_read(s_pack, 0, header, sizeof(header)) ||
-      memcmp(header, "ASCP", 4) != 0 || header[4] != 1 || header[5] == 0 ||
-      8u + (uint32_t)header[5] * 12u > s_pack_size) {
+      memcmp(header, "ASCP", 4) != 0 || header[4] != PACK_VERSION || header[5] == 0 ||
+      PACK_HEADER_SIZE + (uint32_t)header[5] * DIRECTORY_ENTRY_SIZE > s_pack_size) {
     return false;
   }
   s_count = header[5];
@@ -75,10 +79,27 @@ static bool read_string(const Catalog *catalog, uint16_t string_offset,
   return false;
 }
 
+static bool read_directory(uint8_t index, uint8_t directory[DIRECTORY_ENTRY_SIZE]) {
+  return index < s_count &&
+         catalog_resource_read(s_pack, PACK_HEADER_SIZE + index * DIRECTORY_ENTRY_SIZE,
+                               directory, DIRECTORY_ENTRY_SIZE);
+}
+
+bool catalog_find(uint16_t id, uint8_t *index) {
+  uint8_t directory[DIRECTORY_ENTRY_SIZE];
+  for (uint8_t i = 0; id && i < s_count; ++i) {
+    if (!read_directory(i, directory)) return false;
+    if (u16(directory + 10) == id) {
+      *index = i;
+      return true;
+    }
+  }
+  return false;
+}
+
 bool catalog_open(uint8_t index, Catalog *catalog) {
-  uint8_t directory[12], header[16];
-  if (!catalog || index >= s_count ||
-      !catalog_resource_read(s_pack, 8u + index * 12u, directory, sizeof(directory))) {
+  uint8_t directory[DIRECTORY_ENTRY_SIZE], header[16];
+  if (!catalog || !read_directory(index, directory)) {
     return false;
   }
   memset(catalog, 0, sizeof(*catalog));
@@ -90,6 +111,8 @@ bool catalog_open(uint8_t index, Catalog *catalog) {
     return false;
   }
   catalog->provider = (CatalogProvider)directory[8];
+  catalog->flags = directory[9];
+  catalog->id = u16(directory + 10);
   catalog->count = u16(header);
   catalog->record_size = u16(header + 2);
   catalog->records_offset = u32(header + 4);

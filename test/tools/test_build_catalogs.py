@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import re
 import struct
 import tempfile
 import unittest
@@ -11,6 +12,7 @@ builder = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(builder)
 
 HEADER = """\
+# id: test
 # title: Test catalog
 # short_title: Test
 # provider: fixed
@@ -37,9 +39,9 @@ class CatalogBuilderTests(unittest.TestCase):
 
     def test_round_trip_offsets_and_unknown_magnitude(self):
         pack = self.build(HEADER + "A,Alpha,12.5,-30,4,-5,,star\n")
-        self.assertEqual(struct.unpack_from("<4sBBH", pack), (b"ASCP", 1, 1, 0))
-        offset, length, provider, _, _ = struct.unpack_from("<IIBBH", pack, 8)
-        self.assertEqual(provider, 0)
+        self.assertEqual(struct.unpack_from("<4sBBH", pack), (b"ASCP", 2, 1, 0))
+        offset, length, provider, flags, catalog_id = struct.unpack_from("<IIBBH", pack, 8)
+        self.assertEqual((provider, flags, catalog_id), (0, 0, builder.catalog_id("test")))
         self.assertEqual(offset + length, len(pack))
         count, size, records, strings, title, _ = struct.unpack_from(
             "<HHIIHH", pack, offset)
@@ -85,6 +87,93 @@ class CatalogBuilderTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "source exceeds"):
             self.build(HEADER.replace("Test source", "x" * 128) +
                        "A,,1,0,,,,star\n")
+
+
+class CatalogIdTests(unittest.TestCase):
+    """Catalog IDs key saved selections on the watch, so they must never change."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+
+    def write(self, name, slug, flags=None):
+        header = HEADER.replace("# id: test", f"# id: {slug}")
+        if flags is not None:
+            header = f"# flags: {flags}\n" + header
+        (self.root / name).write_text(header + "A,,1,0,,,,star\n", encoding="utf-8")
+
+    def build(self, *names):
+        (self.root / "catalogs.json").write_text(
+            json.dumps({"catalogs": list(names)}), encoding="utf-8")
+        pack = self.root / "pack.bin"
+        builder.build(self.root / "catalogs.json", pack)
+        data = pack.read_bytes()
+        return [struct.unpack_from("<IIBBH", data, 8 + 12 * i)[3:]
+                for i in range(data[5])]
+
+    def test_id_algorithm_is_frozen(self):
+        # FNV-1a 32-bit, folded to 15 bits. Changing it would orphan every saved selection.
+        self.assertEqual(builder.catalog_id("messier"), 0x26C5)
+        self.assertEqual(builder.catalog_id("a"), 0x6137)
+
+    def test_ids_follow_catalogs_when_registry_is_reordered(self):
+        self.write("one.csv", "one")
+        self.write("two.csv", "two", "bypass_filters, fast_mover")
+        forward = self.build("one.csv", "two.csv")
+        self.assertEqual(forward, [(0, builder.catalog_id("one")),
+                                   (0x03, builder.catalog_id("two"))])
+        self.assertEqual(self.build("two.csv", "one.csv"), forward[::-1])
+
+    def test_flags_are_parsed_and_validated(self):
+        self.write("one.csv", "one", "bypass_filters")
+        self.assertEqual(self.build("one.csv"), [(0x01, builder.catalog_id("one"))])
+        self.write("one.csv", "one", "fast_mover")
+        self.assertEqual(self.build("one.csv")[0][0], 0x02)
+        self.write("one.csv", "one", "bypass_filters sparkly")
+        with self.assertRaisesRegex(ValueError, "unknown catalog flag 'sparkly'"):
+            self.build("one.csv")
+
+    def test_rejects_missing_invalid_and_duplicate_ids(self):
+        (self.root / "none.csv").write_text(
+            HEADER.replace("# id: test\n", "") + "A,,1,0,,,,star\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "missing id"):
+            self.build("none.csv")
+        for slug in ("Messier", "1st", "with-dash", "x" * 33):
+            self.write("bad.csv", slug)
+            with self.assertRaisesRegex(ValueError, "catalog id must be"):
+                self.build("bad.csv")
+        self.write("one.csv", "same")
+        self.write("two.csv", "same")
+        with self.assertRaisesRegex(ValueError, "two.csv: duplicate catalog id with one.csv"):
+            self.build("one.csv", "two.csv")
+
+    def test_rejects_hash_collisions(self):
+        seen = {}
+        for number in range(10000):
+            slug = f"c{number}"
+            other = seen.setdefault(builder.catalog_id(slug), slug)
+            if other != slug:
+                break
+        self.write("one.csv", other)
+        self.write("two.csv", slug)
+        with self.assertRaisesRegex(ValueError, "hash collision"):
+            self.build("one.csv", "two.csv")
+
+    def test_registered_catalogs_have_ids_and_watch_legacy_table_matches(self):
+        registry = json.loads((ROOT / "catalogs/catalogs.json").read_text(encoding="utf-8"))
+        slugs = {name: builder._read_catalog(ROOT / "catalogs" / name)[0]["id"]
+                 for name in registry["catalogs"]}
+        # Migration maps pack format 1 positions (v0.6.1 registry order) to these IDs.
+        legacy = ["sol_system", "brightest_stars", "messier", "rasc_finest_ngc",
+                  "constellations"]
+        self.assertTrue(set(legacy) <= set(slugs.values()))
+        source = (ROOT / "src/c/services/selection.c").read_text(encoding="utf-8")
+        table = re.search(r"s_legacy_ids\[\] = \{(.*?)\};", source, re.S).group(1)
+        entries = re.findall(r"(0x[0-9a-fA-F]+),\s*// (\w+)", table)
+        self.assertEqual([slug for _, slug in entries], legacy)
+        self.assertEqual([int(value, 16) for value, _ in entries],
+                         [builder.catalog_id(slug) for slug in legacy])
 
 
 if __name__ == "__main__":

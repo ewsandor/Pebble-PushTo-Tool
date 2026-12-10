@@ -101,7 +101,7 @@ design intent is retained where it differs.
 | CAT-4 | **Messier**: the 110 objects, in order M1…M110 | ✅ | §8.5 |
 | CAT-5 | **IAU Constellations**: the centers of all 88 | ✅ | §8.5 |
 | CAT-9 | **RASC Finest NGC**: the 110-object visual observing list | ✅ | §8.5 |
-| CAT-6 | Catalogs stored on the watch if they fit | ✅ packed on watch; 9,785-byte catalog pack | §8.3 |
+| CAT-6 | Catalogs stored on the watch if they fit | ✅ packed on watch; 14,665-byte catalog pack | §8.3 |
 | CAT-7 | Extendable: a catalog file plus a registration step | ✅ CSV + one line in `catalogs.json` | §8.2 |
 | CAT-8 | Future: imported files, favorites, observation plans, dynamic catalogs | 🔮 extension points defined | §15 |
 
@@ -427,7 +427,7 @@ Pebble-PushTo-Tool/
 ├── src/c/
 │   ├── pebble_pushto_tool.c            ← main entry point and application coordinator
 │   ├── ui/main_window.[ch]
-│   ├── services/{location,settings,l10n}.[ch]
+│   ├── services/{location,settings,selection,l10n}.[ch]
 │   ├── catalog/catalog.[ch]
 │   └── astro/{astro,events,ephemeris}.[ch]
 ├── src/pkjs/
@@ -964,6 +964,10 @@ accurate to that precision. In practice, mount, setting-circle and leveling erro
 ### 8.1 Concepts
 
 * **Catalog**: an ordered list of objects with a title, for example "Messier".
+* **Catalog ID**: a permanent 15-bit number derived from the catalog's slug (`# id:` header). It
+  identifies a catalog wherever it is stored, so saved selections survive catalogs being added,
+  hidden or reordered. The position in the pack is only the Select cycling order.
+* **Catalog flags**: per-catalog behavior from the `# flags:` header (§8.3, §8.6).
 * **Provider tag**: identifies which of the two implemented calculation paths handles the record:
   fixed objects or solar-system bodies. This is a dispatch tag, not a generic provider interface.
 * **Catalog pack**: a single binary resource (`RESOURCE_ID_CATALOGS`) that holds all built-in
@@ -975,6 +979,7 @@ accurate to that precision. In practice, mount, setting-circle and leveling erro
    columns:
 
    ```csv
+   # id: caldwell
    # title: Caldwell
    # short_title: Caldwell
    # provider: fixed
@@ -984,8 +989,13 @@ accurate to that precision. In practice, mount, setting-circle and leveling erro
    C1,,11.0,85.33,,,8.1,open_cluster
    ```
 
+   `id` is the catalog's permanent slug: 1–32 characters of `a-z`, `0-9` and `_`, starting with
+   a letter. **Never change or reuse it**: the watch stores selections under the ID derived from
+   it. The optional `# flags:` line lists catalog flags separated by spaces or commas
+   (`bypass_filters`, `fast_mover`; §8.3).
+
 2. **Register** it by adding one line to `catalogs/catalogs.json`. The order of this list is the
-   order in which Select cycles through catalogs:
+   order in which Select cycles through catalogs. Reordering it does not affect saved selections:
 
    ```json
    { "catalogs": [
@@ -998,15 +1008,24 @@ accurate to that precision. In practice, mount, setting-circle and leveling erro
    ```
 
 3. Run `pebble build`. `wscript` calls `tools/build_catalogs.py`, which validates the data (ranges,
-   duplicates, encoding and required header metadata) and regenerates `resources/catalogs.bin`.
+   duplicates, encoding, required header metadata, unique catalog IDs and known flags) and
+   regenerates `resources/catalogs.bin`.
    **No C code changes are needed.** The source metadata also feeds the phone settings About page
    and `CREDITS.md`.
 
-### 8.3 Binary pack format (version 1, little-endian, packed)
+### 8.3 Binary pack format (version 2, little-endian, packed)
 
 ```
-PackHeader       { char magic[4] = "ASCP"; uint8 version = 1; uint8 catalog_count; uint16 reserved; }
-CatalogDirEntry  { uint32 offset; uint32 length; uint8 provider; uint8 flags; uint16 reserved; }  × catalog_count
+PackHeader       { char magic[4] = "ASCP"; uint8 version = 2; uint8 catalog_count; uint16 reserved; }
+CatalogDirEntry  { uint32 offset; uint32 length; uint8 provider; uint8 flags; uint16 catalog_id; }  × catalog_count
+
+  flags          bit 0 BYPASS_FILTERS: the elevation and magnitude filters do not apply (§8.6)
+                 bit 1 FAST_MOVER: objects can move quickly (satellites); defined for refresh and
+                       precision logic, not used by any built-in catalog or code path yet
+                 bits 2–7 reserved, 0
+  catalog_id     FNV-1a 32-bit hash of the `# id:` slug (ASCII), folded to 15 bits:
+                 (h ^ h >> 15 ^ h >> 30) & 0x7FFF. 1…0x7FFF for built-in catalogs; 0 is invalid
+                 and 0x8000…0xFFFF are reserved for catalogs created on the phone (#101).
 
 Catalog blob (at offset):
   CatalogHeader  { uint16 count; uint16 record_size; uint32 records_off; uint32 strings_off;
@@ -1034,7 +1053,11 @@ BodyRecord (16 bytes)             — provider = SOLAR_SYSTEM
 
 The catalog layout is implemented in `tools/build_catalogs.py` and decoded in
 `src/c/catalog/catalog.c`; the format definitions are mirrored, not generated from a shared header.
-The current catalog pack is **9,785 bytes**.
+They change together: the decoder accepts only its own version, so an app never reads a pack
+from another version. The builder rejects a duplicate slug and two slugs whose IDs collide; the
+hash algorithm is fixed by a test, because changing it would orphan every saved selection.
+Version 2 added `catalog_id` (in the former `reserved` field) and the flags; the sizes are
+unchanged. The current catalog pack is **14,665 bytes**.
 
 The ephemeris pack is version 2, little-endian. Its 44-byte header stores the magic/version,
 planet/axis/power counts, minor-body count and epoch metadata, VSOP directory offset, minor-body
@@ -1095,6 +1118,11 @@ needs no network access.
 * Filters apply only **while cycling**. The currently selected object is never hidden or switched
   automatically while the user is looking at it.
 * Objects without a magnitude (constellations) always pass the magnitude filter.
+* In a catalog with the `BYPASS_FILTERS` flag (§8.3) neither filter applies, and no filter notice
+  or banner is shown while cycling it. It is meant for objects the user chose on purpose
+  (Favorites, custom lists) and for satellites, which are usually below the horizon. No built-in
+  catalog sets it yet; the emulator case `ui-filter-bypass` sets it on a loaded catalog through
+  the `TEST_CATALOG_FLAGS` test message (§10.2).
 * If the location is unknown, the elevation filter cannot be evaluated, so it is ignored and a
   banner says so.
 * The search wraps around the catalog at most once. If nothing matches, the app shows a "No objects
@@ -1105,8 +1133,18 @@ needs no network access.
 
 ### 8.7 Selection memory
 
-The last object index for **each** catalog, and the active catalog, are persisted. Select returns to
-the object where the user left each catalog.
+The last object index for **each** catalog, and the active catalog, are persisted by **catalog ID**
+(§8.1, §10.3; `src/c/services/selection.c`). Select returns to the object where the user left each
+catalog, also after catalogs are added or reordered. At launch the app opens the saved active
+catalog wherever it now is in the pack; if the pack no longer has it, the first catalog opens.
+A saved object index outside the catalog is ignored.
+
+Pack format 1 (v0.6.1 and earlier) keyed both by catalog position. At every launch,
+`selection_migrate()` moves any such keys to the IDs of the catalogs at those positions in the
+v0.6.1 registry (a fixed table in `selection.c`, checked against the builder by
+`test/tools/test_build_catalogs.py`) and deletes them. A selection already saved by ID is kept.
+A key that cannot be written stays and is moved at a later launch. Once the old keys are gone the
+migration costs six `persist_exists` calls. `test/astro/test_selection.c` covers it on the host.
 
 ---
 
@@ -1414,6 +1452,8 @@ button.
 | | `WX_EXPIRES` | uint32 | UTC seconds after which the reading is dropped: the update's `validUntilMs`, else receipt + 3 h |
 | | `WX_CLEAR` | uint8 | Clear the current weather reading |
 | phone → watch (settings page via PKJS) | `CFG_*` | ints | One per watch-relevant setting in §10.1 (including `CFG_FLASHLIGHT_ENABLED`, `CFG_FLASHLIGHT_MIN`) |
+| test runner → watch | `TEST_CAPTURE` | uint32 | Log a one-frame renderer report for acceptance checks (README) |
+| | `TEST_CATALOG_FLAGS` | uint32 | Replace the loaded catalog's flags (§8.3) until a catalog is opened again; for acceptance checks |
 
 The inbox and outbox are opened with 512 and 64 bytes, respectively.
 
@@ -1423,8 +1463,10 @@ The inbox and outbox are opened with 512 and 64 bytes, respectively.
 |---|---|---|
 | 1 `SETTINGS` | `Settings` struct with version 1 | Invalid size/version/value → log a warning and use defaults (per-platform flashlight default); no migration is implemented |
 | 2 `LOCATION` | lat/lon ×10⁶, alt, source, UTC timestamp of the fix | Used at launch (marked stale until refreshed) |
-| 10 `ACTIVE_CATALOG` | Active catalog index | Written with the selection |
-| 100 + catalog index `SELECTION` | Last object index in that catalog | Debounced write after selection change and flush on exit |
+| 11 `FILTER_NOTICE_ACK` | Whether the filter notice (§8.6) was acknowledged | |
+| 12 `ACTIVE_CATALOG_ID` | Catalog ID (§8.3) of the active catalog | Written with the selection |
+| 0x10000 + catalog ID `SELECTION` | Last object index in that catalog | Debounced write after selection change and flush on exit |
+| 10, 100 + catalog position | Pack format 1 selection keys | Moved to the keys above and deleted at launch (§8.7) |
 
 The flashlight state is **not** persisted. Every launch starts with the flashlight off.
 
@@ -1586,6 +1628,15 @@ chain to the ephemeris resource read stays at 856 B. The Pluto series calls `ast
 whose frame is live under that read. The deepest chain overall grows by 80 B (936 B to 1,016 B on
 basalt) where `spherical_vector` calls `astro_cos`. No syscall runs below it, and the libm frames
 it replaces were not counted by the analysis.
+
+**Catalog IDs and flags (issue #100).** Selection memory keyed by catalog ID, the pack format 1
+migration, the `BYPASS_FILTERS` checks and the `TEST_CATALOG_FLAGS` hook add **280 B** to the
+release RAM footprint on every platform (SDK 4.44; flint 54,228 B to 54,508 B, free heap at load
+11,308 B to 11,028 B; emery 59,756 B to 60,036 B). About 180 B of it is the migration in `init()`
+and `selection.c`, about 56 B the filter bypass, 36 B the test hook. Static stack analysis
+(release LTO, basalt) is unchanged: `find_object` keeps its 120 B frame because the flag is
+read where it is tested instead of being kept in a local, so the deepest chain stays at 1,016 B
+and the chain to the ephemeris read at 856 B.
 
 ### 12.3 Power
 

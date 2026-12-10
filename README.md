@@ -556,8 +556,11 @@ simulated phone's location. If it is blocked, the companion logs
 ## Adding a catalog
 
 Create a CSV under `catalogs/` using an existing file as a template. Supply
-`title`, `short_title`, `provider`, `source` and `license` header comments and
-the provider's columns; register the filename in `catalogs/catalogs.json`.
+`id`, `title`, `short_title`, `provider`, `source` and `license` header comments
+and the provider's columns; register the filename in `catalogs/catalogs.json`.
+The `id` is a permanent slug (`a-z`, `0-9`, `_`): the watch saves selections
+under it, so never change or reuse one. An optional `flags` header sets
+`bypass_filters` or `fast_mover` ([design §8.3](docs/DESIGN.md#83-binary-pack-format-version-2-little-endian-packed)).
 Fixed-object coordinates are J2000 degrees. IDs, names, titles, short titles
 and source descriptions must fit the watch's 31-, 63-, 39-, 23- and 127-byte
 UTF-8 limits respectively. The build validates the file and regenerates the

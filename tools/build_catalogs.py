@@ -6,11 +6,14 @@ import csv
 import io
 import json
 import math
+import re
 import struct
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+PACK_VERSION = 2
 PACK_HEADER = struct.Struct("<4sBBH")
+# offset, length, provider, flags, catalog ID
 DIRECTORY_ENTRY = struct.Struct("<IIBBH")
 CATALOG_HEADER = struct.Struct("<HHIIHH")
 FIXED_RECORD = struct.Struct("<iihhhBBHH")
@@ -18,6 +21,10 @@ BODY_RECORD = struct.Struct("<BBHH10x")
 UNKNOWN_MAGNITUDE = -32768
 PROVIDERS = {"fixed": 0, "solar_system": 1}
 BODY_KINDS = {"sun": 0, "moon": 1, "planet": 2, "pluto": 3, "minor": 4}
+CATALOG_FLAGS = {"bypass_filters": 0x01, "fast_mover": 0x02}
+CATALOG_SLUG = re.compile(r"[a-z][a-z0-9_]{0,31}")
+# Built-in catalog IDs are 1 to 0x7FFF; 0x8000 and up are left for catalogs made on the phone.
+MAX_BUILTIN_ID = 0x7FFF
 OBJECT_TYPES = {
     "star": 0,
     "galaxy": 1,
@@ -44,6 +51,26 @@ def _number(value, label, minimum, maximum, default=None):
     return number
 
 
+def catalog_id(slug):
+    """Permanent catalog ID: 32-bit FNV-1a of the slug, xor-folded to 15 bits.
+
+    Never change this: the watch keys saved selections by these IDs.
+    """
+    value = 0x811C9DC5
+    for byte in slug.encode("ascii"):
+        value = ((value ^ byte) * 0x01000193) & 0xFFFFFFFF
+    return (value ^ (value >> 15) ^ (value >> 30)) & MAX_BUILTIN_ID
+
+
+def _catalog_flags(path, value):
+    flags = 0
+    for name in filter(None, re.split(r"[\s,]+", value or "")):
+        if name not in CATALOG_FLAGS:
+            raise ValueError(f"{path}: unknown catalog flag {name!r}")
+        flags |= CATALOG_FLAGS[name]
+    return flags
+
+
 def _read_catalog(path):
     metadata = {}
     data = []
@@ -59,9 +86,14 @@ def _read_catalog(path):
                 metadata[key] = value.strip()
             else:
                 data.append(line)
-    for key in ("title", "short_title", "provider", "source", "license"):
+    for key in ("id", "title", "short_title", "provider", "source", "license"):
         if not metadata.get(key):
             raise ValueError(f"{path}: missing {key} metadata")
+    if not CATALOG_SLUG.fullmatch(metadata["id"]):
+        raise ValueError(f"{path}: catalog id must be 1 to 32 of a-z, 0-9 and _, "
+                         "starting with a letter")
+    if not catalog_id(metadata["id"]):
+        raise ValueError(f"{path}: catalog id {metadata['id']!r} hashes to 0; choose another")
     if metadata["provider"] not in PROVIDERS:
         raise ValueError(f"{path}: unknown provider {metadata['provider']!r}")
     for key, limit in (("title", 39), ("short_title", 23), ("source", 127)):
@@ -93,6 +125,7 @@ def _compile_catalog(path):
             strings.extend(encoded)
         return string_offsets[value]
 
+    flags = _catalog_flags(path, metadata.get("flags"))
     title = intern(metadata["title"])
     short_title = intern(metadata["short_title"])
     provider = metadata["provider"]
@@ -143,7 +176,8 @@ def _compile_catalog(path):
     header = CATALOG_HEADER.pack(
         len(rows), record_format.size, records_offset, strings_offset,
         title, short_title)
-    return PROVIDERS[provider], header + records + strings
+    return {"provider": PROVIDERS[provider], "flags": flags, "slug": metadata["id"],
+            "id": catalog_id(metadata["id"]), "blob": header + records + strings}
 
 
 def _write_credits(metadata, json_path, markdown_path):
@@ -219,16 +253,26 @@ def build(registry_path, output_path, json_path=None, markdown_path=None):
     if len(set(names)) != len(names):
         raise ValueError("registry entries must be unique local CSV filenames")
     catalogs = [_compile_catalog(registry_path.parent / name) for name in names]
+    owners = {}
+    for name, catalog in zip(names, catalogs):
+        other = owners.setdefault(catalog["id"], (name, catalog["slug"]))
+        if other != (name, catalog["slug"]):
+            relation = "duplicate catalog id" if other[1] == catalog["slug"] else \
+                "catalog id hash collision"
+            raise ValueError(f"{name}: {relation} with {other[0]} "
+                             f"({catalog['slug']!r}, {other[1]!r}); choose another id")
     offset = PACK_HEADER.size + DIRECTORY_ENTRY.size * len(catalogs)
     entries = bytearray()
     blobs = bytearray()
-    for provider, blob in catalogs:
-        entries.extend(DIRECTORY_ENTRY.pack(offset, len(blob), provider, 0, 0))
+    for catalog in catalogs:
+        blob = catalog["blob"]
+        entries.extend(DIRECTORY_ENTRY.pack(offset, len(blob), catalog["provider"],
+                                            catalog["flags"], catalog["id"]))
         blobs.extend(blob)
         offset += len(blob)
     output_path = Path(output_path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_bytes(PACK_HEADER.pack(b"ASCP", 1, len(catalogs), 0) +
+    output_path.write_bytes(PACK_HEADER.pack(b"ASCP", PACK_VERSION, len(catalogs), 0) +
                             entries + blobs)
     if json_path or markdown_path:
         metadata = [_read_catalog(registry_path.parent / name)[0] for name in names]

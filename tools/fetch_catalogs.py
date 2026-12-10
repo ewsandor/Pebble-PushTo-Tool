@@ -427,7 +427,8 @@ def write_catalog(filename, title, short_title, source, license_name, rows):
               "pm_dec_mas_yr", "mag", "type")
     path = CATALOG_DIR / filename
     with path.open("w", encoding="utf-8", newline="") as output:
-        output.write(f"# title: {title}\n# short_title: {short_title}\n"
+        # The catalog ID is permanent: it keys saved selections on the watch.
+        output.write(f"# id: {path.stem}\n# title: {title}\n# short_title: {short_title}\n"
                      f"# provider: fixed\n# source: {source}\n"
                      f"# license: {license_name}\n")
         writer = csv.DictWriter(output, fieldnames=fields, lineterminator="\n")

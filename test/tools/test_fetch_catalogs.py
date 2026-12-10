@@ -53,9 +53,10 @@ class FetchCatalogTests(unittest.TestCase):
                                                object_type="nebula")
                 fetch_catalogs.write_catalog("test.csv", "Test", "Test",
                                              "Test source", "CC0", [row])
-            provider, data = build_catalogs._compile_catalog(Path(directory) / "test.csv")
-            self.assertEqual(provider, 0)
-            self.assertGreater(len(data), 20)
+            catalog = build_catalogs._compile_catalog(Path(directory) / "test.csv")
+            self.assertEqual(catalog["provider"], 0)
+            self.assertEqual(catalog["slug"], "test")
+            self.assertGreater(len(catalog["blob"]), 20)
 
     def test_rasc_catalog_has_110_unique_objects(self):
         catalog = fetch_catalogs.CATALOG_DIR / "rasc_finest_ngc.csv"
