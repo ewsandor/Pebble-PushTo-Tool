@@ -1165,7 +1165,11 @@ the object where the user left each catalog.
   uncached Solar System step; emery and gabbro show it only after an uncached calculation has
   taken over 100 ms. While `...` is shown, the step replaces the preview and calculates one
   position per timer callback so a release can cancel a held repeat. A single press always
-  completes its step. Rise/set sampling waits until the button is released.
+  completes its step. Rise/set sampling waits until the button is released. It and the periodic
+  position refresh also wait until a screen transition (object or catalog slide, banner open or
+  close) has finished: with animations on, sampling starts 300 ms after the selection, and a job or
+  refresh that is still due during a transition retries every 40 ms, so heavy calculations do not
+  drop animation frames.
 * The same canvas shows short confirmations such as "Updating location...", "Flashlight on" and
   "Flashlight off".
 * The object/catalog banner can be turned off in settings (UX-7). The short confirmations are always
@@ -1444,8 +1448,10 @@ replace testing on physical watches.
 | Rise/set (moving body, iterative refinement or sampled fallback) | varies | not yet characterized on physical watches | on selection/location/settings change and at 10-minute intervals |
 
 Moving-body fallback position sampling is split across AppTimer callbacks; the final interpolation
-and event search still run on the watch's event loop. Physical-watch latency and battery impact
-remain to be measured.
+and event search still run on the watch's event loop. Rise/set sampling and refreshes never run
+while a screen transition animation is active (they re-arm a 40 ms timer until it ends), because
+a planet sample of 30-40 ms inside a 200-250 ms transition drops frames (issue #94).
+Physical-watch latency and battery impact remain to be measured.
 
 ### 12.2 Memory (flint, the tightest required platform: 64 KB code + heap)
 

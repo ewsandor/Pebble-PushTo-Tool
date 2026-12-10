@@ -28,6 +28,10 @@
 #define WORKING_RENDER_MS 20
 #define REFRESH_MIN_MS 1000
 #define REFRESH_MAX_MS 60000
+// Rise/set sampling starts after the longest screen transition (CRT open, 250 ms) would end.
+#define EVENT_START_MS 300
+#define EVENT_START_NO_ANIMATION_MS 20
+#define UI_IDLE_RETRY_MS 40
 /* Native apps have a 2 KB stack, and an overflow inside a syscall (such as the ephemeris
  * resource reads) reboots the watch (issue #66). Keep large or one-off frames out of the
  * paths that reach those reads. */
@@ -45,6 +49,7 @@ typedef struct {
   time_t requested;
   ASTRO_LOG_TIMER_FIELDS
   uint8_t sample;
+  bool deferred_logged;
   bool moving;
   bool sun;
   bool moon;
@@ -315,13 +320,37 @@ static bool position_at(void *context, double jd_utc, AstroEquatorial *position)
   return true;
 }
 
+/* Background work must not run inside a transition animation: the app is single-threaded and
+ * a long computation drops frames. Re-arm the timer until the transition has finished. */
+static bool defer_while_animating(AppTimer **timer, AppTimerCallback callback) {
+  if (!ui_transition_active()) return false;
+  *timer = app_timer_register(UI_IDLE_RETRY_MS, callback, NULL);
+  if (*timer) return true;
+  ASTRO_LOG(APP_LOG_LEVEL_ERROR, "Could not defer work past a transition");
+  return false;
+}
+
 static void event_callback(void *context) {
   (void)context;
   s_event_timer = NULL;
+  if (defer_while_animating(&s_event_timer, event_callback)) {
+    if (!s_event_job.deferred_logged) {
+      s_event_job.deferred_logged = true;
+      ASTRO_LOG(APP_LOG_LEVEL_DEBUG, "Rise/set deferred by transition (sample %u)",
+                (unsigned)s_event_job.sample);
+    }
+    return;
+  }
   if (s_event_job.moving && s_event_job.sample < ASTRO_EVENT_SAMPLES) {
     unsigned index = s_event_job.sample++;
     double jd = s_event_job.positions.start_jd_utc + index * ASTRO_EVENT_SAMPLE_DAYS;
-    if (!position_at(NULL, jd, &s_event_job.positions.positions[index])) {
+    ASTRO_LOG_TIMER_START();
+    bool sampled = position_at(NULL, jd, &s_event_job.positions.positions[index]);
+    ASTRO_LOG_TIMER_END(sample_end_seconds, sample_end_ms);
+    ASTRO_LOG(APP_LOG_LEVEL_DEBUG, "Rise/set sample %u: %ld ms", (unsigned)index,
+              (long)ASTRO_LOG_TIMER_ELAPSED(sample_end_seconds, start_seconds,
+                                            sample_end_ms, start_ms));
+    if (!sampled) {
       s_event_calculated = time(NULL);
       ASTRO_LOG(APP_LOG_LEVEL_WARNING, "Could not calculate rise/set position");
       update_display();
@@ -369,7 +398,8 @@ static void schedule_event(void) {
     .moon = s_catalog.provider == CATALOG_SOLAR_SYSTEM && s_object.body_kind == ASTRO_MOON,
   };
   ASTRO_LOG_TIMER_START_FIELDS(&s_event_job.started_seconds, &s_event_job.started_ms);
-  s_event_timer = app_timer_register(20, event_callback, NULL);
+  s_event_timer = app_timer_register(
+      s_settings.animations ? EVENT_START_MS : EVENT_START_NO_ANIMATION_MS, event_callback, NULL);
   if (!s_event_timer) {
     s_event_calculated = now;
     ASTRO_LOG(APP_LOG_LEVEL_ERROR, "Could not schedule rise/set calculation");
@@ -978,6 +1008,7 @@ static void connection_changed(bool connected) {
 static void refresh_callback(void *context) {
   (void)context;
   s_refresh_timer = NULL;
+  if (defer_while_animating(&s_refresh_timer, refresh_callback)) return;
   calculate_position(false);
   update_display();
 }
