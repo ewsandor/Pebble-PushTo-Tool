@@ -1176,8 +1176,8 @@ the object where the user left each catalog.
   repeat), so a single press to a neighbour normally skips both the calculation and the `...`
   indicator (the indicator still appears when the neighbour is not cached, for example after the
   cache expired or when filters skip past it). Rise/set sampling waits until the button is
-  released. It and the periodic position refresh also wait until a screen transition (object or catalog slide, banner open or
-  close) has finished: with animations on, sampling starts 300 ms after the selection, and a job or
+  released. It and the periodic position refresh also wait until a screen transition (object or
+  catalog slide, banner open or close) has finished: with animations on, sampling starts 300 ms after the selection, and a job or
   refresh that is still due during a transition retries every 40 ms, so heavy calculations do not
   drop animation frames.
 * The same canvas shows short confirmations such as "Updating location...", "Flashlight on" and
