@@ -107,11 +107,13 @@ static time_t s_event_calculated;
 static AppTimer *s_event_timer;
 static AppTimer *s_prefetch_timer;
 static AppTimer *s_refresh_timer;
-// Per-axis static error (degrees), rate (degrees/s) and display step index of the shown position.
+// Per-axis static error, total error (static plus mean drift over the refresh interval) and rate of
+// the shown position, in degrees and degrees/s; whether the error is shown next to the caption.
 static double s_error_az_deg, s_error_el_deg, s_rate_az_deg_s, s_rate_el_deg_s;
-#define STEP_NONE 255
-static uint8_t s_step_az = STEP_NONE;
-static uint8_t s_step_el = STEP_NONE;
+static double s_total_az_deg, s_total_el_deg;
+static bool s_label_az, s_label_el;
+static bool s_error_valid;
+static uint32_t s_error_refresh_ms = 60000;
 static uint32_t s_refresh_interval_ms = 60000;
 static EventJob s_event_job;
 static AppTimer *s_banner_timer;
@@ -194,35 +196,26 @@ static void format_time(char *buffer, size_t size, time_t value) {
   }
 }
 
-/* Rounds to the display step and prints the decimals of the maximum precision; digits finer than
- * the step are shown as '-'. Works in hundredths of a degree (steps 1, 5, 10, 50, 100). */
-static void format_angle(char *buffer, size_t size, double angle, bool azimuth, uint8_t step) {
+static void format_angle(char *buffer, size_t size, double angle, bool azimuth) {
   bool precise = precise_display();
-  if (step >= ASTRO_STEP_COUNT) step = precise ? 0 : 2;
-  long step_c = lround(astro_step_deg(step) * 100);
-  long rounded = lround(angle * 100 / step_c) * step_c;
+  int scale = precise ? 100 : 10;
+  long rounded = lround(angle * scale);
   if (azimuth) {
-    rounded %= 36000;
-    if (rounded < 0) rounded += 36000;
+    rounded %= 360 * scale;
+    if (rounded < 0) rounded += 360 * scale;
   }
   bool negative = rounded < 0;
   if (negative) rounded = -rounded;
-  char fraction[3];
-  snprintf(fraction, sizeof(fraction), "%02ld", rounded % 100);
-  int shown = step_c < 10 ? 2 : step_c < 100 ? 1 : 0;
-  int decimals = precise ? 2 : 1;
-  for (int i = shown; i < decimals; ++i) fraction[i] = '-';
-  fraction[decimals] = '\0';
-  snprintf(buffer, size, "%s%ld.%s" DEG, negative ? "-" : "", rounded / 100, fraction);
+  snprintf(buffer, size, "%s%ld.%0*ld" DEG, negative ? "-" : "",
+           rounded / scale, precise ? 2 : 1, rounded % scale);
 }
 
-/* The estimated error, such as "(±0.025)", when it forces a step coarser than the maximum
- * precision. It is the computed position's error; drift between refreshes is left out, because
- * the refresh interval is chosen to use whatever budget remains. */
-static void set_marker(char *buffer, size_t size, uint8_t step, double error_deg) {
+/* The estimated error, such as "(±0.025)", when it exceeds half the last digit: an upper-bound
+ * budget that includes the drift between refreshes, within which the last digit may change. */
+static void set_marker(char *buffer, size_t size, bool label, double total_deg) {
   buffer[0] = '\0';
-  if (step < ASTRO_STEP_COUNT && step != (precise_display() ? 0 : 2)) {
-    const char *text = astro_error_text(error_deg);
+  if (label) {
+    const char *text = astro_error_text(total_deg);
     snprintf(buffer, size, text[0] == '>' ? "(%s)" : "(" PLUS_MINUS "%s)", text);
   }
 }
@@ -286,7 +279,7 @@ static bool apparent_for(const Catalog *catalog, const CatalogObject *object,
 }
 
 static void calculate_horizontal(time_t now);
-static void calculate_display_steps(void);
+static void calculate_error(void);
 
 static void calculate_position_now(bool force) {
   time_t now = time(NULL);
@@ -337,13 +330,15 @@ static NOINLINE void calculate_horizontal(time_t now) {
   }
 }
 
-static void reset_step_history(void) {
-  s_step_az = STEP_NONE;
-  s_step_el = STEP_NONE;
+// Forgets the shown labels, so the next position decides them without hysteresis.
+static void reset_label_history(void) {
+  s_label_az = false;
+  s_label_el = false;
+  s_error_valid = false;
 }
 
 /* Separate from the horizontal calculation so the error input stays off the ephemeris stack path. */
-static NOINLINE void calculate_display_steps(void) {
+static NOINLINE void calculate_error(void) {
   AstroErrorInput input = {
     .distance_au = s_current.position.equatorial.distance_au,
     .elevation_deg = s_horizontal.elevation_deg,
@@ -372,17 +367,23 @@ static NOINLINE void calculate_display_steps(void) {
   astro_error_estimate(&input, &error);
   s_error_az_deg = error.az_deg;
   s_error_el_deg = error.el_deg;
-  uint8_t max_index = precise_display() ? 0 : 2;
-  s_step_az = astro_display_step(error.az_deg, s_rate_az_deg_s, max_index, s_step_az);
-  s_step_el = astro_display_step(error.el_deg, s_rate_el_deg_s, max_index, s_step_el);
+  double res_deg = precise_display() ? 0.01 : 0.1;
+  uint32_t az_ms = astro_refresh_ms(res_deg, error.az_deg, s_rate_az_deg_s);
+  uint32_t el_ms = astro_refresh_ms(res_deg, error.el_deg, s_rate_el_deg_s);
+  s_total_az_deg = astro_total_error(error.az_deg, s_rate_az_deg_s, az_ms);
+  s_total_el_deg = astro_total_error(error.el_deg, s_rate_el_deg_s, el_ms);
+  s_label_az = astro_error_label(error.az_deg, s_total_az_deg, res_deg, s_label_az);
+  s_label_el = astro_error_label(error.el_deg, s_total_el_deg, res_deg, s_label_el);
+  s_error_refresh_ms = az_ms < el_ms ? az_ms : el_ms;
+  s_error_valid = true;
 }
 
 static void calculate_position(bool force) {
   calculate_position_now(force);
   if (s_horizontal_valid) {
-    calculate_display_steps();
+    calculate_error();
   } else {
-    reset_step_history();
+    reset_label_history();
   }
   schedule_refresh();
 }
@@ -498,8 +499,6 @@ static void update_display(void) {
   memset(&s_screen, 0, sizeof(s_screen));
   s_screen.inverted = s_settings.inverted;
   s_screen.precise = precise_display();
-  s_screen.az_step = s_step_az;
-  s_screen.el_step = s_step_el;
   s_screen.flashlight = s_flashlight_on;
   s_screen.animate = s_settings.animations;
   if (s_settings.show_time && clock_valid(now)) {
@@ -551,17 +550,19 @@ static void update_display(void) {
   }
   if (s_horizontal_valid) {
     if (s_horizontal.azimuth_defined) {
-      format_angle(s_screen.azimuth, sizeof(s_screen.azimuth), s_horizontal.azimuth_deg, true,
-                   s_step_az);
-      set_marker(s_screen.az_marker, sizeof(s_screen.az_marker), s_step_az, s_error_az_deg);
+      format_angle(s_screen.azimuth, sizeof(s_screen.azimuth), s_horizontal.azimuth_deg, true);
+      if (s_error_valid) {
+        set_marker(s_screen.az_marker, sizeof(s_screen.az_marker), s_label_az, s_total_az_deg);
+      }
     } else {
       snprintf(s_screen.azimuth, sizeof(s_screen.azimuth), "---.%s" DEG,
                precise_display() ? "--" : "-");
       s_screen.icon = STATUS_ICON_WARNING;
     }
-    format_angle(s_screen.elevation, sizeof(s_screen.elevation), s_horizontal.elevation_deg, false,
-                 s_step_el);
-    set_marker(s_screen.el_marker, sizeof(s_screen.el_marker), s_step_el, s_error_el_deg);
+    format_angle(s_screen.elevation, sizeof(s_screen.elevation), s_horizontal.elevation_deg, false);
+    if (s_error_valid) {
+      set_marker(s_screen.el_marker, sizeof(s_screen.el_marker), s_label_el, s_total_el_deg);
+    }
   } else {
     snprintf(s_screen.azimuth, sizeof(s_screen.azimuth), "---.%s" DEG,
              precise_display() ? "--" : "-");
@@ -840,7 +841,7 @@ static void activate_object(const ObjectSearch *selection) {
   s_current = (PositionCache){.valid = selection->position_known,
     .calculated = selection->calculated, .position = selection->position};
   s_had_position_error = selection->position_known && selection->position.outside_minor_epochs;
-  reset_step_history();
+  reset_label_history();
   calculate_position(false);
   schedule_event();
   schedule_prefetch();
@@ -1144,7 +1145,7 @@ static void click_provider(void *context) {
 
 static void location_changed(bool new_fix) {
   if (new_fix) {
-    reset_step_history();
+    reset_label_history();
     calculate_position(false);
     schedule_event();
   }
@@ -1164,16 +1165,11 @@ static void refresh_callback(void *context) {
   update_display();
 }
 
-/* Keep each shown value within half its display step of the true position: the interval is the
- * shorter of the two axes' (step - 2 * static error) / rate. */
+/* Keep the shown value within half a digit of the true position: the interval is the shorter of the
+ * two axes' (see astro_refresh_ms); 60 s without a valid position. */
 static void schedule_refresh(void) {
   cancel_timer(&s_refresh_timer);
-  uint32_t interval_ms = REFRESH_MAX_MS;
-  if (s_horizontal_valid && s_step_az < ASTRO_STEP_COUNT && s_step_el < ASTRO_STEP_COUNT) {
-    uint32_t az_ms = astro_refresh_ms(astro_step_deg(s_step_az), s_error_az_deg, s_rate_az_deg_s);
-    uint32_t el_ms = astro_refresh_ms(astro_step_deg(s_step_el), s_error_el_deg, s_rate_el_deg_s);
-    interval_ms = az_ms < el_ms ? az_ms : el_ms;
-  }
+  uint32_t interval_ms = s_horizontal_valid && s_error_valid ? s_error_refresh_ms : REFRESH_MAX_MS;
   s_refresh_interval_ms = interval_ms;
   s_refresh_timer = app_timer_register(interval_ms, refresh_callback, NULL);
   if (!s_refresh_timer) ASTRO_LOG(APP_LOG_LEVEL_ERROR, "Could not schedule refresh");
@@ -1227,7 +1223,7 @@ static void inbox_received(DictionaryIterator *iterator, void *context) {
   bool settings_changed = settings_apply(&s_settings, iterator);
   process_weather(iterator);
   if (settings_changed) {
-    reset_step_history();
+    reset_label_history();
     apply_backlight();
     schedule_event();
   }

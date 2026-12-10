@@ -522,19 +522,25 @@ sequenceDiagram
 
 Refresh interval (issues #16, #103):
 
-* The guidance readout only has to stay within half a display step of the true value. The step is
-  chosen per axis from the estimated error (§7.9, §9.6), so the interval is too. With a static error
-  `s` (the §7.9 budget without the time term) and a rate `r`, the shown value stays within half a
-  step for `(step − 2·s) / r` seconds. Stars, planets and DSOs move at most about 0.25°/min
-  (0.004°/s) in alt/az, but azimuth speeds up as 1/cos(El) near the zenith.
+* The digits always have the resolution of the coordinate precision setting, `res` = 0.1° or 0.01°.
+  The readout should stay within half a digit (`res / 2`) of the true value. Stars, planets and DSOs
+  move at most about 0.25°/min (0.004°/s) in alt/az, but azimuth speeds up as 1/cos(El) near the
+  zenith.
 * Each recompute also evaluates the horizontal position at `now + 1 s` (positions are computed, not
   measured, so there is no noise to filter) and keeps the azimuth change (wrapped) and the altitude
-  change as two separate rates. `astro_refresh_ms()` gives each axis's interval,
-  `(step − 2·static) / rate` clamped to 1–60 s and rounded down to whole seconds; the next
-  `app_timer` fires after the shorter of the two. With a zero rate the interval is 60 s, and when the
-  static error already uses the whole step it is the 1 s floor.
-* Typical results: about 12 s at 0.1° and a few seconds at 0.05°–0.01° for a star at mid
-  elevation, 1 s near the zenith. With no location or no valid position the interval is 60 s.
+  change as two separate rates `r`.
+* For each axis, with the static error `s` (the §7.9 budget without the time-delay term of the
+  refresh), `astro_refresh_ms()` allows a drift `d = max(res/2 − s, s/2)` and returns
+  `T = 2·d / r`, clamped to 1–60 s and rounded down to whole seconds (60 s when `r` is zero). The
+  drift error is `r·T/2`, the mean over an interval, as in the issue's table. When the static error
+  leaves room, the interval spends it, so the total `s + r·T/2` is `res / 2`; when `s` is above `res / 3`
+  the drift is `s / 2` and the total is `1.5·s`. The next `app_timer` fires after the shorter of the two
+  axes' intervals.
+* `astro_total_error(s, r, T)` is that total, and the caption label of §9.5 is shown when it exceeds
+  `res / 2` or `s` exceeds `res / 3` (`astro_error_label()`, with hysteresis on `s`, because the
+  total sits at `res / 2` whenever the refresh fills the budget).
+* Typical results: about 12 s at 0.1° and 2–3 s at 0.01° for a star at mid elevation, 1 s near the
+  zenith. With no location or no valid position the interval is 60 s.
 * The OS `MINUTE_UNIT` tick refreshes the clock, weather expiry and rise/set checks, recomputes the
   position and reschedules the timer, so nothing wakes every second. Selecting an object or
   changing settings also recomputes and reschedules immediately.
@@ -936,7 +942,7 @@ and the uncorrected value is shown. It can be turned off under Advanced (AST-8).
 ### 7.9 Accuracy budget vs. display resolution (AST-5, #103)
 
 `src/c/astro/accuracy.c` turns the error sources below into an estimated error per axis. The app
-uses it to choose the display step (§9.6) and the refresh interval (§6.2). The terms are added
+uses it to choose the refresh interval (§6.2) and to show the error next to the caption (§9.5). The terms are added
 linearly, so the result is an **upper-bound budget** for the displayed Az and El, not a statistical
 confidence interval: independent errors rarely all reach their bound together. It excludes mount,
 setting-circle and leveling errors, which often dominate in practice.
@@ -979,8 +985,11 @@ real atmospheric conditions. The sources behind the constants are a star apparen
 truncated VSOP87 planets under 5″, the Moon (Ch. 47) about 10″ with parallax corrected, and minor
 planets 1″–10″ within the table's range (§7.5).
 
-The error limits the useful display step, so the 0.01° display is a formatting choice that the app
-uses only where the budget supports it (§9.6).
+The displayed digits always have the resolution the user chose (§9.6); the budget does not change
+them. It decides how often the position is recomputed (§6.2) and when the error is shown next to
+AZ or EL (§9.5): `total = static + rate·T/2` above half the last digit means that the last digit
+can be off by more than one unit. The label is an upper-bound budget, not a confidence interval,
+and the last digit may change within it.
 
 ### 7.10 Magnitudes
 
@@ -1230,7 +1239,7 @@ the object where the user left each catalog.
 |---|---|---|
 | Status line | Time, temperature, icons (Gothic 18 Bold; icons 18 px) | Time, temperature, one icon, centered (Gothic 18 Bold) |
 | Label | ID and name (Gothic 18 Bold) | ID and name, centered on one line with ellipsis (Gothic 24 Bold) |
-| Az/El captions | Top left of each row (Gothic 14 Bold), followed by the precision marker | Centered above each value (Gothic 14 Bold), centered together with the marker |
+| Az/El captions | Top left of each row (Gothic 14 Bold), followed by the error label | Centered above each value (Gothic 14 Bold), centered together with the label |
 | Az/El values | Right-aligned (LECO 38 Bold) | Centered (LECO 60 at 0.1°, LECO 42 at 0.01°) |
 | Footer | Next event; `mag` (Gothic 18) | Next event and `Magnitude`, centered (Gothic 18) |
 
@@ -1260,35 +1269,31 @@ at 0.01°. On other platforms the app picks the first font in the ladder whose r
 | flint / basalt / diorite | LECO 38 Bold → LECO 32 Bold → LECO 28 Light |
 | chalk | LECO 38 Bold → LECO 32 Bold |
 
-The ladder is evaluated once, when the layout is built or the maximum precision changes, and never
-on each tick or step change. The widest string is the maximum-precision one (`359.99°` or `359.9°`);
-a `-` placeholder digit is no wider than a digit in the LECO number fonts, so a coarser step never
-needs a larger font. That keeps the digit size stable while values change.
+The ladder is evaluated once, when the layout is built or the coordinate precision changes, and
+never on each tick or when the error label appears. The widest string depends only on the
+precision (`359.99°` or `359.9°`), so the digit size stays stable while values change.
 
-**Precision marker.** When an axis's step is coarser than the maximum precision, its caption
-carries its estimated error in parentheses after the label, in the caption font: `AZ (±0.025)`,
-`EL (±0.25)`, `AZ (±1)`. The error is rounded up to the series 0.0025, 0.005, 0.01, 0.025 … 5, 10°
-(`(>10)` above), so it stays an upper bound and changes only at series boundaries
-(`astro_error_text`). It is the computed position's error (§7.9); the drift between refreshes is
-left out because the refresh interval spends whatever budget remains (§6.2). The marker is empty at the maximum precision. Rectangular layouts give the caption the full row width (the
-caption sits above the value, so it does not touch the right-aligned digits); round layouts
-center the caption and marker together.
+**Error label.** When the estimated total error of an axis (§7.9, §6.2) exceeds half of the last
+digit, its caption carries the error in parentheses after the label, in the caption font:
+`AZ (±0.025)`, `EL (±0.25)`, `AZ (>10)`. The error is rounded up to the series 0.0025, 0.005,
+0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10° (`(>10)` above), so it stays an upper bound and
+changes only at series boundaries (`astro_error_text`). It is shown when the total exceeds half the last digit
+or the static error exceeds a third of it, and stays until the static error falls below 0.8 of that
+third (§6.2); the hysteresis state of each axis resets on an object, location or settings
+change and whenever the position is invalid. The label is an upper-bound budget, not a statistical
+confidence, and the last digit may change within it. It is empty when the error is within half the
+last digit, which is the normal case at 0.1° for stars and planets above the horizon.
+Rectangular layouts give the caption the full row width (the caption sits above the value, so it
+does not touch the right-aligned digits); round layouts center the caption and label together.
 
 ### 9.6 Number formatting
 
-* Each axis has its own display step, one of 0.01°, 0.05°, 0.1°, 0.5° or 1°, chosen by
-  `astro_display_step()` as the finest step (not finer than the maximum precision setting) that the
-  estimated error (§7.9) and the rate allow: `2·static + rate · 1 s ≤ step`. A finer step needs
-  `2·static + rate · 1 s ≤ 0.8 · step` when the previous step was coarser (hysteresis); the
-  history resets on an object, location or settings change and whenever the position is invalid.
-  The maximum precision is 0.01° or 0.1°; 0.01° is available only on the 128 KB platforms (§10.1).
-* Angles are rounded to the step, then formatted manually (no `%f`) with the number of decimals of
-  the maximum precision. Digits finer than the step are replaced by `-`. At a maximum of 0.01°:
-  step 0.01° `123.45°`; 0.05° `123.45°` (the last digit is 0 or 5); 0.1° `123.4-°`; 0.5°
-  `123.5-°`; 1° `123.--°`. At a maximum of 0.1°: 0.1° `123.4°`, 0.5° `123.5°`, 1° `123.-°`.
-* Azimuth `0°…359.99°` (360 after rounding wraps to 0), not zero-padded. Elevation `-90°…90°`,
-  with a sign **only when negative** (`41.7°`, `-3.2°`); a value that rounds to zero prints
-  without the sign. Both rows share the same right alignment, so the decimal points line up.
+* Angles are rounded to integer tenths or hundredths of a degree according to the coordinate
+  precision setting (display resolution), then formatted manually (no `%f`). The digits are
+  independent of the estimated error; the error is shown separately as the caption label (§9.5).
+* Azimuth `0.0°…359.9°` (360.0 wraps to 0.0), not zero-padded. Elevation `-90.0°…90.0°`, with a
+  sign **only when negative** (`41.7°`, `-3.2°`). Both rows share the same right alignment, so the
+  decimal points line up.
 * Magnitude: one decimal place (`3.4`, `−1.5`). The label is "Magnitude" if the whole footer fits in
   the available width (measured with `graphics_text_layout_get_content_size` when the layout is
   built), otherwise "mag": emery and gabbro show "Magnitude", 144 px screens show "mag". Temperature: whole degrees with unit (`12°C`, `-3°F`).
@@ -1429,7 +1434,7 @@ remain in `localStorage`; watch-relevant settings are also persisted by the C ap
 | | Show next rise/set | toggle | on |
 | | Show magnitude | toggle | on |
 | | Use local weather (temperature in the status bar, also used for refraction) | toggle. Requires the weather plugin and an available Location permission; denied permission, unavailable or expired data falls back to 10 °C for refraction, and the settings page warns when Location is denied. | on |
-| | Maximum precision (the finest step shown; a coarser step is used when the estimated error is larger, and the error is shown next to AZ or EL, e.g. `AZ (±0.025)`; hidden on the 64 KB platforms, which use 0.1°) | select: 0.1° / 0.01° | 0.1° |
+| | Coordinate precision (the number of decimals shown; when the estimated error is larger than the last digit, it is shown next to AZ or EL, e.g. `AZ (±0.025)`; hidden on the 64 KB platforms, which use 0.1°) | select: 0.1° / 0.01° | 0.1° |
 | | Show name banner when switching | toggle | on |
 | | Colors | select: Black on white / White on black | Black on white |
 | **Backlight** | Tint (emery only; hidden on other models) | select: Red / System | Red |
@@ -1550,14 +1555,14 @@ from 62,564 B to 60,776 B, and free heap at load increased from 2,972 B to 4,760
 measurements are build- and SDK-specific. The effect of the fixed TT−UTC offset change in the
 current branch has not yet been measured for this configuration.
 
-Display precision from an estimated error (#103) adds `accuracy.c`, the per-axis step state and
-the marker text. Measured against `main` 89c2e0d (release, LTO, SDK 4.44): flint `.text` 49,856 B → 52,128 B
-(+2,272 B), `.data` +48 B, `.bss` +92 B, so text+data+bss grows from 54,228 B to 56,640 B
-(+2,412 B); the free heap falls by the same amount. About 850 B of it is the error estimate and
-step selection (`calculate_display_steps`, with `astro_error_estimate` inlined). Stack: the deepest ephemeris chain grows
-by 16 B (`calculate_position` frame 72 → 88 B; the error input lives in a separate `noinline`
-function that runs after the position calculation) and `canvas_update` by 16 B. The emulator
-high-water probe on flint (debug) peaked at 1,664 B of 2,048 B, a margin of 384 B.
+Display precision from an estimated error (#103) adds `accuracy.c` (the error estimate, refresh
+rule and label decision), the per-axis error state and the label text. Measured against `main`
+89c2e0d (release, LTO, SDK 4.44): flint `.text` 49,856 B → 51,880 B (+2,024 B), `.data` +48 B,
+`.bss` +92 B, so text+data+bss grows from 54,228 B to 56,392 B (+2,164 B); the free heap falls by
+the same amount (the other platforms grow by 2,092–2,220 B). Stack (`-fstack-usage`, flint): the
+deepest ephemeris chains are unchanged, because the error calculation (`calculate_error`, an
+80 B frame) is a separate `noinline` function that runs after the position calculation, and
+`canvas_update` grows from 256 B to 272 B.
 
 GCC 14.2.1 `-fstack-usage` reports were byte-for-byte identical between the release non-LTO
 control and LTO builds on all platforms. In particular, `search_moving_event` uses 320 B,

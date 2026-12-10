@@ -47,9 +47,9 @@ void astro_error_estimate(const AstroErrorInput *in, AstroError *out);
 uint32_t astro_refresh_ms(double res_deg, double static_err_deg, double rate_deg_s);
 // Static error plus the mean drift over the refresh interval, rate * T / 2 (T = refresh_ms).
 double astro_total_error(double static_err_deg, double rate_deg_s, uint32_t refresh_ms);
-// True when the total error exceeds half the resolution. Once shown (shown = true) it stays until
-// the total drops below 0.8 of that limit.
-bool astro_error_label(double total_deg, double res_deg, bool shown);
+// True when the total error exceeds half the resolution or the static error exceeds res/3; once
+// shown it stays until the static error drops below 0.8 of res/3 (see accuracy.c).
+bool astro_error_label(double static_err_deg, double total_deg, double res_deg, bool shown);
 // The error rounded up to the 1-2.5-5 series 0.0025 ... 10 degrees, as text ("0.025"); ">10"
 // above 10 degrees and for NaN.
 const char *astro_error_text(double err_deg);

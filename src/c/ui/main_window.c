@@ -697,10 +697,10 @@ static void canvas_update(Layer *layer, GContext *context) {
     draw_band_edges(context, visible, bounds.size);
   }
   if (s_capture && snapshot == &s_snapshots[s_current]) {
-    APP_LOG(APP_LOG_LEVEL_INFO, "TEST_SCREEN %lu %d %d %d %s|%s|%s %u %u",
+    APP_LOG(APP_LOG_LEVEL_INFO, "TEST_SCREEN %lu %d %d %d %s|%s|%s |%s|%s",
       (unsigned long)s_capture, s_screen->banner, s_screen->inverted,
       s_screen->precise, s_screen->label,
-      s_screen->azimuth, s_screen->elevation, s_screen->az_step, s_screen->el_step);
+      s_screen->azimuth, s_screen->elevation, s_screen->az_marker, s_screen->el_marker);
     APP_LOG(APP_LOG_LEVEL_INFO, "TEST_DETAIL %lu %d %d %d %s|%s|%s|%s|%s",
       (unsigned long)s_capture, s_screen->flashlight, s_screen->filter_notice,
       s_screen->icon, s_screen->clock, s_screen->temperature,

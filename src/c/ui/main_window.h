@@ -12,10 +12,8 @@ typedef enum {
 
 typedef struct {
   bool inverted;
-  bool precise;  // Maximum precision is 0.01 degree (else 0.1).
-  // Display step index per axis (0..4 = 0.01..1 degree), 255 when not shown; markers such as
-  // "(±0.025)", the estimated error, when the axis is coarser than the maximum precision, else empty.
-  uint8_t az_step, el_step;
+  bool precise;  // 0.01 degree digits (else 0.1).
+  // The estimated error, such as "(±0.025)", when it exceeds half the last digit; else empty.
   char az_marker[12], el_marker[12];
   bool no_coordinates;
   bool flashlight;

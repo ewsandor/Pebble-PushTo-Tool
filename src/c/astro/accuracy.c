@@ -140,12 +140,18 @@ double astro_total_error(double static_err_deg, double rate_deg_s, uint32_t refr
          prv_nonnegative(rate_deg_s) * ((double)refresh_ms / 1000.0) / 2.0;
 }
 
-/* Whether the error is shown: when it exceeds half the last digit. Once shown it stays until the
- * error falls below 0.8 of that limit (hysteresis). An unknown error is shown. */
-bool astro_error_label(double total_deg, double res_deg, bool shown) {
-  double limit = res_deg / 2.0;
-  if (isnan(total_deg)) {
+/* Whether the error is shown: when the total exceeds half the last digit. While the static error
+ * is under res/3, astro_refresh_ms() lets the drift fill the budget, so the total sits at (just
+ * under) res/2 and cannot carry the hysteresis; the static error does. A label is shown when the
+ * total exceeds res/2 or the static error exceeds res/3, and stays until the static error falls
+ * below 0.8 of res/3 and the total is within res/2. An unknown error is shown. */
+bool astro_error_label(double static_err_deg, double total_deg, double res_deg, bool shown) {
+  if (isnan(static_err_deg) || isnan(total_deg)) {
     return true;
   }
-  return shown ? total_deg >= LABEL_RELEASE * limit : total_deg > limit + EPSILON;
+  if (total_deg > res_deg / 2.0 + EPSILON) {
+    return true;
+  }
+  double limit = res_deg / 3.0;
+  return shown ? static_err_deg >= LABEL_RELEASE * limit - EPSILON : static_err_deg > limit + EPSILON;
 }
