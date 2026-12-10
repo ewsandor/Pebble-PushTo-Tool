@@ -24,14 +24,37 @@ meant for people.
 
 - **`[Errno 111] Connection refused`** has two causes:
   1. **pypkjs could not listen** (IPv4-only containers, such as cloud sessions).
-     `ss -ltn` shows no listener on the pypkjs port from `/tmp/pb-emulator.json`,
-     although `pgrep -af pypkjs` shows the process. Write the IPv4
-     `sitecustomize.py` shim from `AGENTS.md` to a directory outside the repo and
-     export `PYTHONPATH=<that dir>` for **every** emulator command and the test
-     runner. pypkjs reads it only at startup, so run `pebble kill` and start
-     again with the shim set. Don't commit the shim. Commands run by the system
-     Python print `ModuleNotFoundError: No module named 'gevent'` from the shim;
-     that message is harmless.
+     There is no listener on the pypkjs port from `/tmp/pb-emulator.json`
+     (`/proc/net/tcp` if `ss` is missing), although `pgrep -af pypkjs` shows the
+     process. gevent picks IPv6 for the wildcard address and fails silently. The
+     cloud environment's setup script installs the fix below. To check:
+     `ls "$(uv tool dir)"/pebble-tool/lib/python3*/site-packages/pebble_ipv4_shim.pth`.
+     Elsewhere, install it into pebble-tool's own venv (not the repo). A
+     `sitecustomize.py` doesn't work if the base Python already has one.
+
+     ```bash
+     SP=$("$(uv tool dir)/pebble-tool/bin/python" -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')
+     cat > "$SP/pebble_ipv4_shim.py" <<'EOF'
+     import socket
+     try:
+         import gevent.baseserver as _bs
+     except ImportError:
+         _bs = None
+     if _bs is not None:
+         _orig = _bs._parse_address
+         def _parse_address(address):
+             family, parsed = _orig(address)
+             if family == socket.AF_INET6 and not parsed[0]:
+                 return socket.AF_INET, ("0.0.0.0", parsed[1])
+             return family, parsed
+         _bs._parse_address = _parse_address
+     EOF
+     echo "import pebble_ipv4_shim" > "$SP/pebble_ipv4_shim.pth"
+     ```
+
+     pypkjs reads it only at startup, so run `pebble kill` and install again.
+     No `PYTHONPATH` is needed. A `uv tool install --reinstall` of pebble-tool
+     removes the shim.
   2. **A cold boot**: the first install after `pebble kill` can time out while
      the firmware boots. Run the same install again; the second attempt
      normally succeeds.

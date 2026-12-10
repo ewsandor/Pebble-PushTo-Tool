@@ -431,7 +431,8 @@ another VNC emulator when switching platforms. Use the isolated parallel
 launcher above for concurrent local runs. GitHub Actions runs the sanity
 platform/mode matrix and the comprehensive platform/category matrix in parallel
 on separate runners. For IPv4-only
-containers, use the temporary `PYTHONPATH` workaround in [AGENTS.md](AGENTS.md).
+containers, install the IPv4 shim described under "Emulator startup problems" in
+[the debugging notes](.claude/skills/pebble-debug/SKILL.md).
 
 **Sanity** covers Sun, Moon, planets, a minor planet, a star and a DSO, both
 hemispheres, button navigation, normal/precise coordinate fonts and both themes.

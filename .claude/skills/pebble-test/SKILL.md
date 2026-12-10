@@ -25,16 +25,16 @@ changes time, location, settings and selection.
 
 If a run fails immediately with `App/emulator error` and `[Errno 111] Connection
 refused` in `<output>/<tier>/<mode>/<platform>/app.log`, the emulator never
-accepted a connection. In IPv4-only containers, run the runner with the shim on
-`PYTHONPATH`, as described under "Emulator startup problems" in the
+accepted a connection. In IPv4-only containers, check that the IPv4 shim is
+installed, as described under "Emulator startup problems" in the
 `pebble-debug` skill. A cold emulator can also outlast the runner's wait, so
 warm each platform's emulator up first with `warmup.py`. It sets the phone
 location, then retries only the initial install and prints each retry:
 
 ```bash
-python3 test/emulator/warmup.py --platform emery --pbw build/Pebble-PushTo-Tool.pbw
+python3 test/emulator/warmup.py --platform emery --pbw build/*.pbw
 python3 test/emulator/run.py --tier sanity --mode release --platform emery \
-  --pbw build/Pebble-PushTo-Tool.pbw --skip-install   # reuse the warm-up's install
+  --pbw build/*.pbw --skip-install   # reuse the warm-up's install
 ```
 
 Root cause of the intermittent startup failure: a freshly booted, CPU-starved
@@ -67,7 +67,7 @@ python3 test/emulator/run.py --tier comprehensive    # release tier
 
 - Groups: `pointing`, `clock`, `navigation`, `weather`, `display`, `filters`.
   `--case` takes a name or a quoted glob (`--case 'horizons-00?'`).
-- `--pbw build/pebble-pushto-tool.pbw` with a single `--mode` reuses a build.
+- `--pbw build/*.pbw` with a single `--mode` reuses a build.
 - Each platform takes several minutes; the full gate is long. Run it in the
   background and do other work while it runs.
 - Reports go to `build/emulator-tests` (or `--output`). Only failures keep logs

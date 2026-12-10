@@ -82,7 +82,8 @@ pebble build -- --mode=debug        # the probe is on in debug builds
   For rendering, wrap `canvas_update`'s body and check after it. Otherwise peaks
   are reported as "timer scan", which runs every 250 ms.
 - **Emulator:** run
-  `PYTHONPATH=<ipv4 shim> .claude/skills/pebble-stack/scripts/repro.sh basalt build/pebble-pushto-tool.pbw /tmp/run.log`.
+  `.claude/skills/pebble-stack/scripts/repro.sh basalt build/*.pbw /tmp/run.log`
+  (IPv4-only containers need the shim from the `pebble-debug` skill).
   It drives the #66 steps and greps the `STACK_` lines.
 - **Physical watch:** install the probe build with `pebble install --phone <ip>`,
   run `pebble logs --phone <ip>`, do the same steps by hand, then stop the log
@@ -112,7 +113,7 @@ Build, then capture the firmware console while `repro.sh` runs:
 ```bash
 S=.claude/skills/pebble-stack/scripts
 ($S/serial.sh basalt 170 /tmp/serial.txt &) ; sleep 1
-$S/repro.sh basalt build/pebble-pushto-tool.pbw /tmp/run.log; sleep 5
+$S/repro.sh basalt build/*.pbw /tmp/run.log; sleep 5
 ```
 
 `serial.sh` prints the fault lines. An overflow in a syscall shows

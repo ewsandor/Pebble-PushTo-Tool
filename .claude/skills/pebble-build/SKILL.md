@@ -35,7 +35,7 @@ pebble build                       # release (default)
 pebble build -- --mode=debug       # debug: defines ASTRO_DEBUG, app name "PushTo Tool Debug"
 ```
 
-- Output: `build/pebble-pushto-tool.pbw`, plus `build/<platform>/pebble-app.elf`.
+- Output: `build/<checkout folder name>.pbw` (`build/*.pbw`), plus `build/<platform>/pebble-app.elf`.
 - Release and debug overwrite the same PBW. Copy it aside before building the
   other mode if you need both.
 - `ld: warning: ... LOAD segment with RWX permissions` is normal for every
