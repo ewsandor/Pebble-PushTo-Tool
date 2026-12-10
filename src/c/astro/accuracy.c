@@ -8,8 +8,8 @@
 #define ZENITH_LIMIT_DEG 89.0
 #define MIN_REFRESH_MS 1000.0
 #define MAX_REFRESH_MS 60000.0
-// Moving to a finer step needs this fraction of the step as margin (hysteresis).
-#define FINER_MARGIN 0.8
+// A shown error label is removed only below this fraction of the limit (hysteresis).
+#define LABEL_RELEASE 0.8
 #define EPSILON 1e-12
 
 /* Algorithm constants, degrees of sky angle.
@@ -38,7 +38,6 @@
 #define ALGO_MINOR 0.00102
 #endif
 
-static const double STEPS_DEG[ASTRO_STEP_COUNT] = {0.01, 0.05, 0.1, 0.5, 1.0};
 
 double astro_error_algorithm_deg(AstroPath path) {
   switch (path) {
@@ -113,19 +112,19 @@ const char *astro_error_text(double err_deg) {
   return ">10";
 }
 
-double astro_step_deg(uint8_t index) {
-  return STEPS_DEG[index < ASTRO_STEP_COUNT ? index : ASTRO_STEP_COUNT - 1];
-}
-
-/* Refresh interval that keeps the shown value within half a step (the half-step rule of
- * docs/DESIGN.md section 6.2): static + rate * T / 2 <= step / 2, so
- * T = (step - 2 * static) / rate, clamped to [1 s, 60 s] and floored to whole seconds. 60 s when
- * the rate is zero; 1 s when the static error already uses the whole step. */
-uint32_t astro_refresh_ms(double step_deg, double static_err_deg, double rate_deg_s) {
+/* Refresh interval for a displayed resolution res (the last digit's step). The shown value may
+ * drift by d = max(res / 2 - static, static / 2) between refreshes, which is the room left inside
+ * half a digit, or half the static error when that is already used up. The drift is rate * T / 2
+ * (the value is exact at the refresh and off by rate * T at the end of the interval, so the mean
+ * is half), hence T = 2 * d / rate, clamped to [1 s, 60 s] and floored to whole seconds. 60 s when
+ * the rate is zero. */
+uint32_t astro_refresh_ms(double res_deg, double static_err_deg, double rate_deg_s) {
   if (!(rate_deg_s > 0)) {
     return (uint32_t)MAX_REFRESH_MS;
   }
-  double ms = (step_deg - 2.0 * prv_nonnegative(static_err_deg)) / rate_deg_s * 1000.0;
+  double static_err = prv_nonnegative(static_err_deg);
+  double drift = fmax(res_deg / 2.0 - static_err, static_err / 2.0);
+  double ms = 2.0 * drift / rate_deg_s * 1000.0;
   if (!(ms >= MIN_REFRESH_MS)) {
     return (uint32_t)MIN_REFRESH_MS;
   }
@@ -135,34 +134,18 @@ uint32_t astro_refresh_ms(double step_deg, double static_err_deg, double rate_de
   return (uint32_t)(ms / 1000.0) * 1000u;
 }
 
-// 2 * static + the drift over the 1 s refresh floor: what the step must cover at the least.
-static double prv_required_deg(double static_err_deg, double rate_deg_s) {
-  return 2.0 * static_err_deg + prv_nonnegative(rate_deg_s) * MIN_REFRESH_MS / 1000.0;
+// The static error plus the mean drift over a refresh interval, rate * T / 2.
+double astro_total_error(double static_err_deg, double rate_deg_s, uint32_t refresh_ms) {
+  return prv_nonnegative(static_err_deg) +
+         prv_nonnegative(rate_deg_s) * ((double)refresh_ms / 1000.0) / 2.0;
 }
 
-/* A step is feasible when the shown value can stay within half a step: 2 * static + rate * 1 s
- * <= step (the refresh interval can then be set, at worst at its 1 s floor; astro_refresh_ms).
- * Picks the finest feasible step from max_index, else the coarsest. Hysteresis: a step finer than
- * prev_index is taken only when 2 * static + rate * 1 s <= 0.8 * step; coarser steps are taken
- * immediately. prev_index outside [max_index, last] means no history. Call it once per axis. */
-uint8_t astro_display_step(double static_err_deg, double rate_deg_s, uint8_t max_index,
-                           uint8_t prev_index) {
-  const uint8_t last = ASTRO_STEP_COUNT - 1;
-  if (max_index > last) {
-    max_index = last;
+/* Whether the error is shown: when it exceeds half the last digit. Once shown it stays until the
+ * error falls below 0.8 of that limit (hysteresis). An unknown error is shown. */
+bool astro_error_label(double total_deg, double res_deg, bool shown) {
+  double limit = res_deg / 2.0;
+  if (isnan(total_deg)) {
+    return true;
   }
-  if (isnan(static_err_deg)) {
-    return last;
-  }
-  double required = prv_required_deg(static_err_deg, rate_deg_s);
-  uint8_t index = max_index;
-  while (index < last && required > STEPS_DEG[index] + EPSILON) {
-    ++index;
-  }
-  if (prev_index >= max_index && prev_index <= last) {
-    while (index < prev_index && required > FINER_MARGIN * STEPS_DEG[index] + EPSILON) {
-      ++index;
-    }
-  }
-  return index;
+  return shown ? total_deg >= LABEL_RELEASE * limit : total_deg > limit + EPSILON;
 }
