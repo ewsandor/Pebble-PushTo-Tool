@@ -76,7 +76,8 @@ class CatalogBuilderTests(unittest.TestCase):
         builder.build(self.root / "catalogs.json", self.root / "pack.bin",
                       companion, document)
         self.assertEqual(json.loads(companion.read_text(encoding="utf-8")), [{
-            "title": "Test catalog", "source": "Test source", "license": "CC0-1.0"
+            "id": builder.catalog_id("test"), "title": "Test catalog", "short_title": "Test",
+            "default_shown": True, "source": "Test source", "license": "CC0-1.0"
         }])
         self.assertIn("| Test catalog | Test source | CC0-1.0 |",
                       document.read_text(encoding="utf-8"))
@@ -133,6 +134,50 @@ class CatalogIdTests(unittest.TestCase):
         self.write("one.csv", "one", "bypass_filters sparkly")
         with self.assertRaisesRegex(ValueError, "unknown catalog flag 'sparkly'"):
             self.build("one.csv")
+
+    def test_default_header_sets_hidden_by_default_flag(self):
+        def build(value):
+            header = HEADER.replace("# provider", f"# default: {value}\n# provider") \
+                if value else HEADER
+            (self.root / "one.csv").write_text(header + "A,,1,0,,,,star\n", encoding="utf-8")
+            return self.build("one.csv")[0][0]
+
+        self.assertEqual(build(None), 0)
+        self.assertEqual(build("shown"), 0)
+        self.assertEqual(build("hidden"), 0x04)
+        # Combines with the other flags and is not set by them.
+        (self.root / "one.csv").write_text(
+            "# flags: bypass_filters\n# default: hidden\n" + HEADER + "A,,1,0,,,,star\n",
+            encoding="utf-8")
+        self.assertEqual(self.build("one.csv")[0][0], 0x05)
+        with self.assertRaisesRegex(ValueError, "unknown default 'sometimes'"):
+            build("sometimes")
+        with self.assertRaisesRegex(ValueError, "duplicate metadata 'default'"):
+            (self.root / "one.csv").write_text(
+                "# default: hidden\n# default: shown\n" + HEADER + "A,,1,0,,,,star\n",
+                encoding="utf-8")
+            self.build("one.csv")
+
+    def test_credits_list_ids_titles_and_defaults_in_pack_order(self):
+        for name, slug, default in (("one.csv", "one", "hidden"), ("two.csv", "two", "shown")):
+            header = HEADER.replace("# id: test", f"# id: {slug}") \
+                           .replace("# provider", f"# default: {default}\n# provider")
+            (self.root / name).write_text(header + "A,,1,0,,,,star\n", encoding="utf-8")
+        (self.root / "catalogs.json").write_text(
+            json.dumps({"catalogs": ["two.csv", "one.csv"]}), encoding="utf-8")
+        credits = self.root / "credits.json"
+        builder.build(self.root / "catalogs.json", self.root / "pack.bin", credits)
+        entries = json.loads(credits.read_text(encoding="utf-8"))
+        self.assertEqual([(e["id"], e["default_shown"]) for e in entries],
+                         [(builder.catalog_id("two"), True), (builder.catalog_id("one"), False)])
+        self.assertEqual(entries[0]["short_title"], "Test")
+
+    def test_registered_defaults(self):
+        registry = json.loads((ROOT / "catalogs/catalogs.json").read_text(encoding="utf-8"))
+        hidden = {builder._read_catalog(ROOT / "catalogs" / name)[0]["id"]
+                  for name in registry["catalogs"]
+                  if builder._read_catalog(ROOT / "catalogs" / name)[0].get("default") == "hidden"}
+        self.assertEqual(hidden, {"rasc_finest_ngc", "constellations"})
 
     def test_rejects_missing_invalid_and_duplicate_ids(self):
         (self.root / "none.csv").write_text(

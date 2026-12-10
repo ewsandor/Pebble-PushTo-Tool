@@ -51,6 +51,10 @@ static bool valid(const Settings *settings) {
      settings->flashlight_minutes == 5 || settings->flashlight_minutes == 10);
 }
 
+bool settings_saved(void) {
+  return persist_exists(SETTINGS_KEY);
+}
+
 void settings_load(Settings *settings) {
   *settings = defaults();
   if (!persist_exists(SETTINGS_KEY)) {

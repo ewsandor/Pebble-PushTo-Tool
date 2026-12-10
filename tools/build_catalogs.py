@@ -22,6 +22,8 @@ UNKNOWN_MAGNITUDE = -32768
 PROVIDERS = {"fixed": 0, "solar_system": 1}
 BODY_KINDS = {"sun": 0, "moon": 1, "planet": 2, "pluto": 3, "minor": 4}
 CATALOG_FLAGS = {"bypass_filters": 0x01, "fast_mover": 0x02}
+HIDDEN_BY_DEFAULT = 0x04
+DEFAULT_VISIBILITY = ("shown", "hidden")
 CATALOG_SLUG = re.compile(r"[a-z][a-z0-9_]{0,31}")
 # Built-in catalog IDs are 1 to 0x7FFF; 0x8000 and up are left for catalogs made on the phone.
 MAX_BUILTIN_ID = 0x7FFF
@@ -69,6 +71,13 @@ def _catalog_flags(path, value):
             raise ValueError(f"{path}: unknown catalog flag {name!r}")
         flags |= CATALOG_FLAGS[name]
     return flags
+
+
+def _default_hidden(path, value):
+    value = value or "shown"
+    if value not in DEFAULT_VISIBILITY:
+        raise ValueError(f"{path}: unknown default {value!r}; use shown or hidden")
+    return value == "hidden"
 
 
 def _read_catalog(path):
@@ -126,6 +135,8 @@ def _compile_catalog(path):
         return string_offsets[value]
 
     flags = _catalog_flags(path, metadata.get("flags"))
+    if _default_hidden(path, metadata.get("default")):
+        flags |= HIDDEN_BY_DEFAULT
     title = intern(metadata["title"])
     short_title = intern(metadata["short_title"])
     provider = metadata["provider"]
@@ -182,7 +193,10 @@ def _compile_catalog(path):
 
 def _write_credits(metadata, json_path, markdown_path):
     if json_path:
-        credits = [{key: item[key] for key in ("title", "source", "license")}
+        credits = [{"id": catalog_id(item["id"]), "title": item["title"],
+                    "short_title": item["short_title"],
+                    "default_shown": not _default_hidden(item["id"], item.get("default")),
+                    "source": item["source"], "license": item["license"]}
                    for item in metadata]
         Path(json_path).parent.mkdir(parents=True, exist_ok=True)
         Path(json_path).write_text(json.dumps(credits, ensure_ascii=False, indent=2) + "\n",

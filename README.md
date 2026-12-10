@@ -52,7 +52,12 @@ Holding Up or Down moves one object at a time and stops when released. Solar
 System positions can take a moment on older watches; the banner then shows
 `...` until the next object is ready.
 
-Open the app's settings from its gear icon in the Pebble mobile app.
+Open the app's settings from its gear icon in the Pebble mobile app. The first
+section, **Catalogs shown on watch**, chooses which catalogs Select cycles
+through (at least one stays on); RASC Finest NGC and IAU Constellations start
+off on a new install, and upgrading keeps every catalog on. Coordinate
+precision and atmospheric refraction are under **Advanced**, behind the
+**Show advanced settings** toggle.
 The settings page uses [Clay](https://github.com/pebble-dev/clay), the SDK's
 recommended configuration framework; changes apply when you tap **Save**. The
 elevation filter is enabled at 0° by default; disable it to browse objects below the horizon. On watches with
@@ -298,7 +303,7 @@ Run the host tests (Node.js is needed for the companion test):
 ```sh
 make -C test/astro
 python3 -m unittest discover -s test/tools -v
-node test/pkjs/companion.test.js
+node test/pkjs/companion.test.js   # includes catalog hiding, upgrade defaults and the settings page script
 ```
 
 ### Quick start for coding agents and sandboxes
@@ -354,6 +359,8 @@ python3 -m unittest discover -s test/emulator -v
 
 # Discover and run just the cases relevant to a change
 python3 test/emulator/run.py --tier comprehensive --list-cases
+# Catalog hiding (Select and banner long-press skip hidden catalogs), on its own
+python3 test/emulator/run.py --tier sanity --platform flint --case ui-catalog-visibility
 python3 test/emulator/run.py --tier sanity --mode debug --platform emery \
   --case ui-banner --case 'horizons-00?'
 python3 test/emulator/run.py --tier comprehensive --mode release --platform chalk \

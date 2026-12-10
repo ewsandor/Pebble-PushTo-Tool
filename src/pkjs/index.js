@@ -20,12 +20,14 @@ var WATCH_KEYS = {
   flashlightEnabled: 'CFG_FLASHLIGHT_ENABLED', flashlightMinutes: 'CFG_FLASHLIGHT_MIN',
   animations: 'CFG_ANIMATIONS'
 };
-var PHONE_KEYS = {manual: 'MANUAL', latitude: 'LATITUDE', longitude: 'LONGITUDE', elevation: 'ELEVATION'};
+var PHONE_KEYS = {manual: 'MANUAL', latitude: 'LATITUDE', longitude: 'LONGITUDE', elevation: 'ELEVATION',
+                  advanced: 'ADVANCED'};
+var MAX_HIDDEN_CATALOGS = 16;
 var LOCATION_SETTINGS = ['latitude', 'longitude', 'elevation'];
 var BOOLEAN_SETTINGS = [
   'showTime', 'showEvent', 'showMagnitude', 'useWeather', 'precision', 'banner',
   'inverted', 'minElevationEnabled', 'maxMagnitudeEnabled', 'refraction', 'redTint',
-  'flashlightEnabled', 'manual', 'animations'
+  'flashlightEnabled', 'manual', 'animations', 'advanced'
 ];
 var ALLOWED = {
   labelMode: [0, 1, 2], flashlightMinutes: [1, 2, 5, 10]
@@ -49,7 +51,7 @@ function defaults() {
     precision: 0, banner: 1, inverted: 0,
     minElevationEnabled: 1, minElevation: 0, maxMagnitudeEnabled: 0, maxMagnitude: 8,
     refraction: 1, redTint: 1, flashlightEnabled: platform === 'emery' ? 1 : 0,
-    flashlightMinutes: 5, animations: 1, manual: 0, latitude: 51.4778, longitude: -0.0015, elevation: 46
+    flashlightMinutes: 5, animations: 1, advanced: 0, catalogs: {}, manual: 0, latitude: 51.4778, longitude: -0.0015, elevation: 46
   };
 }
 
@@ -83,11 +85,52 @@ function readMigratedStorage(key, legacyKey) {
   return value;
 }
 
+/* Per-catalog choices are keyed by permanent catalog ID: {"<id>": 0|1}. A catalog without a
+ * choice uses its header default (default_shown in catalog_credits.json). */
+function catalogShown(id) {
+  var choice = settings.catalogs[id];
+  if (choice === 0 || choice === 1) return choice === 1;
+  for (var i = 0; i < catalogCredits.length; ++i) {
+    if (catalogCredits[i].id === id) return catalogCredits[i].default_shown !== false;
+  }
+  return true;
+}
+
+function hiddenCatalogIds() {
+  return catalogCredits.filter(function(credit) { return !catalogShown(credit.id); })
+    .map(function(credit) { return credit.id; }).slice(0, MAX_HIDDEN_CATALOGS);
+}
+
+/* Little-endian uint16 IDs as a byte array. Nothing hidden is sent as the invalid ID 0,
+ * because a phone may drop an empty array. */
+function hiddenCatalogBytes() {
+  var bytes = [];
+  hiddenCatalogIds().forEach(function(id) { bytes.push(id & 0xFF, (id >> 8) & 0xFF); });
+  return bytes.length ? bytes : [0, 0];
+}
+
+function validCatalogChoices(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  return Object.keys(value).every(function(id) {
+    return /^[0-9]+$/.test(id) && (value[id] === 0 || value[id] === 1);
+  });
+}
+
 function loadSettings() {
   var result = defaults();
   var stored = readMigratedStorage(SETTINGS_KEY, LEGACY_SETTINGS_KEY);
   if (stored && typeof stored === 'object') {
+    // Settings saved before catalogs could be hidden: keep every catalog the user had.
+    if (!Object.prototype.hasOwnProperty.call(stored, 'catalogs')) {
+      catalogCredits.forEach(function(credit) { result.catalogs[credit.id] = 1; });
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify(result));
+    } else if (validCatalogChoices(stored.catalogs)) {
+      result.catalogs = stored.catalogs;
+    } else {
+      console.log('Ignoring invalid saved setting: catalogs');
+    }
     Object.keys(result).forEach(function(name) {
+      if (name === 'catalogs') return;
       if (Object.prototype.hasOwnProperty.call(stored, name)) {
         if (validSetting(name, stored[name])) result[name] = stored[name];
         else console.log('Ignoring invalid saved setting: ' + name);
@@ -130,6 +173,7 @@ function send(message, ready) {
 function sendSettings() {
   var message = {};
   Object.keys(WATCH_KEYS).forEach(function(name) { message[WATCH_KEYS[name]] = settings[name]; });
+  message.CFG_HIDDEN_CATALOGS = hiddenCatalogBytes();
   send(message);
 }
 
@@ -314,6 +358,40 @@ function fromPage(value) {
 function settingsPageScript() {
   var clayConfig = this;
   clayConfig.on(clayConfig.EVENTS.AFTER_BUILD, function() {
+    // Advanced items stay in the page, so they are still saved while hidden.
+    var advanced = clayConfig.getItemByMessageKey('ADVANCED');
+    function showAdvanced() {
+      ['advanced-precision', 'advanced-refraction'].forEach(function(id) {
+        var item = clayConfig.getItemById(id);
+        if (!item) return;
+        if (advanced.get()) item.show();
+        else item.hide();
+      });
+    }
+    advanced.on('change', showAdvanced);
+    showAdvanced();
+
+    // At least one catalog stays on: put back the box that was just cleared.
+    var catalogs = clayConfig.getItemByMessageKey('CATALOGS');
+    var note = clayConfig.getItemById('catalogs-note');
+    var last = catalogs.get().slice();
+    var restoring = false;
+    note.hide();
+    catalogs.on('change', function() {
+      if (restoring) return;
+      var current = catalogs.get();
+      if (current.some(function(on) { return on; })) {
+        last = current.slice();
+        note.hide();
+        return;
+      }
+      restoring = true;
+      catalogs.set(last.some(function(on) { return on; }) ? last : [true]);
+      restoring = false;
+      note.show();
+    });
+  });
+  clayConfig.on(clayConfig.EVENTS.AFTER_BUILD, function() {
     var fix = clayConfig.meta.userData.lastFix;
     var button = clayConfig.getItemById('last-fix');
     if (!fix) {
@@ -357,6 +435,7 @@ function showSettings() {
       catalogCredits: catalogCredits,
       platform: platform
     });
+    stored.CATALOGS = catalogCredits.map(function(credit) { return catalogShown(credit.id); });
     clay.meta.userData = {lastFix: lastFix};
     clay.setSettings(stored);
     Pebble.openURL(clay.generateUrl());
@@ -370,6 +449,7 @@ function applyChanges(changes) {
   names.forEach(function(name) {
     settings[name] = changes[name];
     if (WATCH_KEYS[name]) message[WATCH_KEYS[name]] = changes[name];
+    if (name === 'catalogs') message.CFG_HIDDEN_CATALOGS = hiddenCatalogBytes();
   });
   saveSettings();
   if (Object.keys(message).length) send(message);
@@ -383,6 +463,29 @@ function applyChanges(changes) {
     }
     if (names.indexOf('useWeather') !== -1) subscribeWeather();
   }
+}
+
+/* New choices for every catalog, or null if the page value is unusable, unchanged, or would
+ * hide every catalog. */
+function catalogChoicesFromPage(entry) {
+  if (!entry || !Array.isArray(entry.value)) return null;
+  var shown = entry.value;
+  if (shown.length !== catalogCredits.length ||
+      !shown.every(function(on) { return typeof on === 'boolean'; })) {
+    console.log('Ignoring invalid setting: catalogs');
+    return null;
+  }
+  if (!shown.some(function(on) { return on; })) {
+    console.log('Ignoring catalog choices that would hide every catalog');
+    return null;
+  }
+  var changed = false;
+  var choices = {};
+  catalogCredits.forEach(function(credit, i) {
+    choices[credit.id] = shown[i] ? 1 : 0;
+    if (shown[i] !== catalogShown(credit.id)) changed = true;
+  });
+  return changed ? choices : null;
 }
 
 function saveSettingsPage(response) {
@@ -401,6 +504,8 @@ function saveSettingsPage(response) {
     if (!validSetting(name, value)) console.log('Ignoring invalid setting: ' + name);
     else if (value !== settings[name]) changes[name] = value;
   });
+  var catalogChange = catalogChoicesFromPage(values.CATALOGS);
+  if (catalogChange) changes.catalogs = catalogChange;
   applyChanges(changes);
 }
 

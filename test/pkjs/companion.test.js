@@ -5,6 +5,98 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
+const TEST_CREDITS = [
+  {id: 100, title: 'Test catalog', short_title: 'Test', default_shown: true,
+   source: 'Test source', license: 'CC0-1.0'},
+  {id: 0x1234, title: 'Hidden by default', short_title: 'Hidden', default_shown: false,
+   source: 'Test source', license: 'CC0-1.0'},
+  {id: 300, title: 'Another', short_title: 'Another', default_shown: true,
+   source: 'Test source', license: 'CC0-1.0'}
+];
+const SETTINGS_KEY = 'pebble-pushto-tool.settings.v1';
+
+/* A companion with its own storage; returns what the tests need to drive it. */
+function startCompanion(storage, credits) {
+  const listeners = {};
+  const sent = [];
+  const fakes = {};
+  class FakeClay {
+    constructor(config, customFn) {
+      this.config = config; this.customFn = customFn; this.meta = {userData: {}}; fakes.clay = this;
+    }
+    setSettings(settings) { this.settings = settings; }
+    generateUrl() { return 'data:clay'; }
+    getSettings(response) { return JSON.parse(response); }
+  }
+  const context = {
+    console: {log(message) { (fakes.logs = fakes.logs || []).push(message); }},
+    require(id) {
+      if (id === '@rebble/clay') return FakeClay;
+      if (id === './config') return require(path.join(__dirname, '../../src/pkjs/config.js'));
+      return credits;
+    },
+    setTimeout,
+    localStorage: {
+      getItem(key) { return storage[key] || null; },
+      setItem(key, value) { storage[key] = value; }
+    },
+    navigator: {},
+    Pebble: {
+      addEventListener(name, callback) { listeners[name] = callback; },
+      openURL() {},
+      getActiveWatchInfo() { return {platform: 'emery'}; },
+      sendAppMessage(message, success) { sent.push(message); success(); }
+    }
+  };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../src/pkjs/index.js'), 'utf8'),
+                     context);
+  listeners.ready({});
+  const page = values => {
+    const response = {};
+    Object.keys(values).forEach(key => { response[key] = {value: values[key]}; });
+    listeners.webviewclosed({response: JSON.stringify(response)});
+  };
+  const open = async () => {
+    listeners.showConfiguration({});
+    await new Promise(resolve => setTimeout(resolve, 10));
+    return fakes.clay;
+  };
+  return {listeners, sent, fakes, storage, page, open};
+}
+
+/* Stand-in for the Clay page's config object and items. */
+function fakePage(shownCatalogs, advanced) {
+  class Item {
+    constructor(value) { this.value = value; this.visible = true; this.handlers = {}; }
+    get() { return this.value; }
+    set(value) { this.value = value; (this.handlers.change || []).forEach(fn => fn()); }
+    on(name, fn) { (this.handlers[name] = this.handlers[name] || []).push(fn); }
+    show() { this.visible = true; }
+    hide() { this.visible = false; }
+    disable() { this.disabled = true; }
+    // The user ticks a box: change the value and notify, as the real component does.
+    toggleBox(index) {
+      const next = this.value.slice();
+      next[index] = !next[index];
+      this.set(next);
+    }
+  }
+  const items = {
+    ADVANCED: new Item(advanced), CATALOGS: new Item(shownCatalogs),
+    'advanced-precision': new Item('0'), 'advanced-refraction': new Item(true),
+    'catalogs-note': new Item(''), 'last-fix': new Item(null)
+  };
+  const afterBuild = [];
+  const config = {
+    EVENTS: {AFTER_BUILD: 'AFTER_BUILD'},
+    meta: {userData: {lastFix: null}},
+    on(name, fn) { if (name === 'AFTER_BUILD') afterBuild.push(fn); },
+    getItemById(id) { return items[id]; },
+    getItemByMessageKey(key) { return items[key]; }
+  };
+  return {items, config, build() { afterBuild.forEach(fn => fn()); }};
+}
+
 async function main() {
   const listeners = {};
   const sent = [];
@@ -21,6 +113,7 @@ async function main() {
     constructor(config, customFn, options) {
       assert.equal(options.autoHandleEvents, false);
       this.config = config;
+      this.customFn = customFn;
       this.meta = {userData: {}};
       clay = this;
     }
@@ -39,7 +132,7 @@ async function main() {
         return require(path.join(__dirname, '../../src/pkjs/config.js'));
       }
       assert.equal(id, '../../resources/generated/catalog_credits.json');
-      return [{title: 'Test catalog', source: 'Test source', license: 'CC0-1.0'}];
+      return TEST_CREDITS;
     },
     setTimeout,
     localStorage: {
@@ -73,6 +166,9 @@ async function main() {
   assert.equal(sent[1].CFG_REFRACTION, 1);
   assert.equal(sent[1].CFG_FLASHLIGHT_ENABLED, 1);
   assert.equal(sent[1].CFG_ANIMATIONS, 1);
+  // Legacy settings from before catalogs could be hidden: every catalog stays shown.
+  assert.deepEqual(Array.from(sent[1].CFG_HIDDEN_CATALOGS), [0, 0]);
+  assert.deepEqual(JSON.parse(storage[SETTINGS_KEY]).catalogs, {100: 1, 4660: 1, 300: 1});
   listeners.appmessage({payload: {REQ_LOCATION: 2}});
   assert.equal(gps[0].options.maximumAge, 0);
   gps[0].success({coords: {latitude: 51.5, longitude: -0.1, altitude: null, accuracy: 5}});
@@ -105,6 +201,8 @@ async function main() {
   assert.equal(shown.settings.CFG_REFRACTION, true);
   assert.equal(shown.settings.CFG_LABEL_MODE, '2');
   assert.equal(shown.settings.LATITUDE, '51.4778');
+  assert.deepEqual(Array.from(shown.settings.CATALOGS), [true, true, true]);
+  assert.equal(shown.settings.ADVANCED, false);
   assert.equal(shown.meta.userData.lastFix.latitude, 51.5);
   const configText = JSON.stringify(shown.config);
   const { pebble, version } = require('../../package.json');
@@ -204,6 +302,131 @@ async function main() {
   assert.equal(sent.at(-1).LOC_SOURCE, 1);
   await page({ELEVATION: '200'});
   assert.equal(sent.at(-1).LOC_ALT_M, 200);
+
+  // Hiding catalogs from the page sends the hidden IDs as little-endian uint16 bytes.
+  count = sent.length;
+  await page({CATALOGS: [true, false, true]});
+  assert.deepEqual(Array.from(sent.at(-1).CFG_HIDDEN_CATALOGS), [0x34, 0x12]);
+  assert.equal(sent.length, count + 1);
+  assert.deepEqual(JSON.parse(storage[SETTINGS_KEY]).catalogs, {100: 1, 4660: 0, 300: 1});
+  count = sent.length;
+  await page({CATALOGS: [true, false, true]});
+  assert.equal(sent.length, count);
+  // A list that would hide every catalog is ignored.
+  await page({CATALOGS: [false, false, false]});
+  assert.equal(sent.length, count);
+  assert.deepEqual(JSON.parse(storage[SETTINGS_KEY]).catalogs, {100: 1, 4660: 0, 300: 1});
+  await page({CATALOGS: [true]});
+  assert.equal(sent.length, count);
+  await page({CATALOGS: [false, true, false]});
+  assert.deepEqual(Array.from(sent.at(-1).CFG_HIDDEN_CATALOGS), [100, 0, 0x2c, 0x01]);
+  shown = await open();
+  assert.deepEqual(Array.from(shown.settings.CATALOGS), [false, true, false]);
+  await page({ADVANCED: true});
+  assert.equal(JSON.parse(storage[SETTINGS_KEY]).advanced, 1);
+  shown = await open();
+  assert.equal(shown.settings.ADVANCED, true);
+  // The hidden list is sent again when the watch app starts.
+  listeners.ready({});
+  assert.deepEqual(Array.from(sent.at(-1).CFG_HIDDEN_CATALOGS), [100, 0, 0x2c, 0x01]);
+
+  // New install: header defaults apply and nothing is stored until the user changes something.
+  let fresh = startCompanion({}, TEST_CREDITS);
+  assert.deepEqual(Array.from(fresh.sent[1].CFG_HIDDEN_CATALOGS), [0x34, 0x12]);
+  assert.equal(fresh.storage[SETTINGS_KEY], undefined);
+  assert.deepEqual(Array.from((await fresh.open()).settings.CATALOGS), [true, false, true]);
+  // Saving the page unchanged keeps following the defaults.
+  fresh.page({CATALOGS: [true, false, true]});
+  assert.equal(fresh.storage[SETTINGS_KEY], undefined);
+  // The real pack: Finest NGC and Constellations are hidden on a new install, all else shown.
+  const realCredits = require('../../resources/generated/catalog_credits.json');
+  fresh = startCompanion({}, realCredits);
+  const bytes = Array.from(fresh.sent[1].CFG_HIDDEN_CATALOGS);
+  const hiddenIds = [];
+  for (let i = 0; i < bytes.length; i += 2) hiddenIds.push(bytes[i] | (bytes[i + 1] << 8));
+  assert.deepEqual(hiddenIds.sort(), realCredits
+    .filter(c => ['Finest NGC', 'Constellations'].includes(c.short_title))
+    .map(c => c.id).sort());
+  assert.equal(hiddenIds.length, 2);
+
+  // Upgrade from the current key and from the legacy key shows every catalog.
+  for (const key of [SETTINGS_KEY, 'astroslop.settings.v1']) {
+    const upgraded = startCompanion({[key]: JSON.stringify({labelMode: 1})}, TEST_CREDITS);
+    assert.deepEqual(Array.from(upgraded.sent[1].CFG_HIDDEN_CATALOGS), [0, 0]);
+    assert.deepEqual(JSON.parse(upgraded.storage[SETTINGS_KEY]).catalogs,
+                     {100: 1, 4660: 1, 300: 1});
+  }
+  // A catalog with no stored choice (added by a later release) uses its default.
+  const later = startCompanion({[SETTINGS_KEY]: JSON.stringify({catalogs: {100: 1}})},
+                               TEST_CREDITS);
+  assert.deepEqual(Array.from(later.sent[1].CFG_HIDDEN_CATALOGS), [0x34, 0x12]);
+  const stale = startCompanion({[SETTINGS_KEY]: JSON.stringify({catalogs: {100: 0, 4660: 1}})},
+                               TEST_CREDITS);
+  assert.deepEqual(Array.from(stale.sent[1].CFG_HIDDEN_CATALOGS), [100, 0]);
+  // Invalid stored choices are ignored.
+  const broken = startCompanion({[SETTINGS_KEY]: JSON.stringify({catalogs: {100: 7}})},
+                                TEST_CREDITS);
+  assert.deepEqual(Array.from(broken.sent[1].CFG_HIDDEN_CATALOGS), [0x34, 0x12]);
+
+  // Settings page layout: section order, catalog checklist, advanced items.
+  const layout = buildConfig({platform: 'emery', catalogCredits: TEST_CREDITS});
+  const headings = layout.filter(item => item.type === 'section')
+    .map(section => section.items[0].defaultValue);
+  assert.deepEqual(headings, ['Catalogs shown on watch', 'Filters', 'Display', 'Backlight',
+                              'Location', 'Advanced', 'About']);
+  const list = JSON.stringify(layout).match(/"type":"checkboxgroup"[^}]*}/)[0];
+  assert.match(list, /"messageKey":"CATALOGS"/);
+  assert.match(list, /"options":\["Test catalog","Hidden by default","Another"\]/);
+  assert.match(list, /"defaultValue":\[true,false,true\]/);
+  const sections = layout.filter(item => item.type === 'section');
+  const keysIn = name => JSON.stringify(sections.find(section =>
+    section.items[0].defaultValue === name).items);
+  assert.match(keysIn('Advanced'), /ADVANCED/);
+  assert.match(keysIn('Advanced'), /CFG_PRECISION/);
+  assert.match(keysIn('Advanced'), /CFG_REFRACTION/);
+  assert.doesNotMatch(keysIn('Display'), /CFG_PRECISION|CFG_REFRACTION/);
+  assert.match(keysIn('Display'), /CFG_USE_WEATHER/);
+  const lowMemory = buildConfig({platform: 'flint', catalogCredits: TEST_CREDITS});
+  assert.doesNotMatch(JSON.stringify(lowMemory), /CFG_PRECISION/);
+  assert.match(JSON.stringify(lowMemory), /CFG_REFRACTION/);
+
+  // The page script: Advanced toggle shows and hides the right items.
+  const clayPage = fakePage([true, false, true], false);
+  fresh.fakes.clay.customFn.call(clayPage.config);
+  clayPage.build();
+  const advancedIds = ['advanced-precision', 'advanced-refraction'];
+  advancedIds.forEach(id => assert.equal(clayPage.items[id].visible, false, id));
+  assert.equal(clayPage.items.ADVANCED.visible, true);
+  clayPage.items.ADVANCED.set(true);
+  advancedIds.forEach(id => assert.equal(clayPage.items[id].visible, true, id));
+  clayPage.items.ADVANCED.set(false);
+  advancedIds.forEach(id => assert.equal(clayPage.items[id].visible, false, id));
+  // Starting with it on shows them straight away.
+  const onPage = fakePage([true, true, true], true);
+  fresh.fakes.clay.customFn.call(onPage.config);
+  onPage.build();
+  advancedIds.forEach(id => assert.equal(onPage.items[id].visible, true, id));
+  // Low-memory pages have no precision item.
+  const noPrecision = fakePage([true, true, true], false);
+  delete noPrecision.items['advanced-precision'];
+  fresh.fakes.clay.customFn.call(noPrecision.config);
+  noPrecision.build();
+  assert.equal(noPrecision.items['advanced-refraction'].visible, false);
+
+  // The last catalog cannot be unchecked: the box is restored and a note appears.
+  const boxes = clayPage.items.CATALOGS;
+  const note = clayPage.items['catalogs-note'];
+  assert.equal(note.visible, false);
+  boxes.toggleBox(0);
+  assert.deepEqual(boxes.get(), [false, false, true]);
+  assert.equal(note.visible, false);
+  boxes.toggleBox(2);
+  assert.deepEqual(boxes.get(), [false, false, true]);
+  assert.equal(note.visible, true);
+  boxes.toggleBox(1);
+  assert.deepEqual(boxes.get(), [false, true, true]);
+  assert.equal(note.visible, false);
+
   console.log('PebbleKit JS companion tests passed');
 }
 

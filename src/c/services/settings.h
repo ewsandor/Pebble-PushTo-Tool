@@ -27,3 +27,5 @@ typedef struct {
 
 void settings_load(Settings *settings);
 bool settings_apply(Settings *settings, DictionaryIterator *iterator);
+// True if settings were saved by an earlier run (checked before any are written).
+bool settings_saved(void);

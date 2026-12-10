@@ -14,6 +14,8 @@ typedef enum {
 #define CATALOG_FLAG_BYPASS_FILTERS 0x01
 // Objects can move quickly across the sky (satellites); reserved for refresh and precision.
 #define CATALOG_FLAG_FAST_MOVER 0x02
+// Hidden from Select cycling until the phone sends a list that shows it (new installs only).
+#define CATALOG_FLAG_HIDDEN_BY_DEFAULT 0x04
 
 typedef struct {
   uint32_t offset;
@@ -48,6 +50,8 @@ uint8_t catalog_count(void);
 bool catalog_open(uint8_t index, Catalog *catalog);
 // Pack position of the catalog with a permanent ID; false if the pack has none.
 bool catalog_find(uint16_t id, uint8_t *index);
+// Permanent ID and flags from the directory entry alone; much cheaper than catalog_open.
+bool catalog_entry(uint8_t index, uint16_t *id, uint8_t *flags);
 bool catalog_object(const Catalog *catalog, uint16_t index, CatalogObject *object);
 bool catalog_apparent(const Catalog *catalog, const CatalogObject *object,
                       const AstroEphemeris *ephemeris, double jd_tt,

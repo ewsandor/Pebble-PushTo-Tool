@@ -10,6 +10,7 @@
 #include "services/location.h"
 #include "services/selection.h"
 #include "services/settings.h"
+#include "services/visibility.h"
 #include "ui/main_window.h"
 
 #include <locale.h>
@@ -968,11 +969,12 @@ static void down_click(ClickRecognizerRef recognizer, void *context) {
 static void cycle_catalog(int direction) {
   if (s_filter_notice_active) return;
   if (!s_catalogs_ready) return;
+  uint8_t next = visibility_step(s_catalog_index, direction);
+  if (next == s_catalog_index) return;
   cancel_timer(&s_save_timer);
   save_selection(NULL);
   FilterNotices notices = {0};
-  SearchStatus status = select_catalog((s_catalog_index + catalog_count() + direction) %
-                                       catalog_count(), true, &notices);
+  SearchStatus status = select_catalog(next, true, &notices);
   if (status == SEARCH_MATCH) {
     save_selection_later();
     ui_slide_next_update(direction > 0 ? UI_SLIDE_LEFT : UI_SLIDE_RIGHT);
@@ -1224,6 +1226,8 @@ static void inbox_received(DictionaryIterator *iterator, void *context) {
   if (ready && ready->value->int32) location_phone_ready();
   location_process_message(iterator);
   bool settings_changed = settings_apply(&s_settings, iterator);
+  // A catalog hidden while it is on screen stays until the next Select.
+  visibility_apply(iterator);
   process_weather(iterator);
   // Acceptance tests set the active catalog's flags; opening a catalog reads them again.
   Tuple *test_flags = dict_find(iterator, MESSAGE_KEY_TEST_CATALOG_FLAGS);
@@ -1264,6 +1268,7 @@ static NOINLINE void init(void) {
   if (!setlocale(LC_ALL, "")) {
     ASTRO_LOG(APP_LOG_LEVEL_WARNING, "Could not initialize system locale");
   }
+  bool settings_existed = settings_saved();
   settings_load(&s_settings);
   bool filter_notice_saved = persist_exists(FILTER_NOTICE_ACK_KEY);
   s_filter_notice_acknowledged = filter_notice_saved && persist_read_bool(FILTER_NOTICE_ACK_KEY);
@@ -1275,10 +1280,18 @@ static NOINLINE void init(void) {
   if (!s_catalogs_ready) ASTRO_LOG(APP_LOG_LEVEL_ERROR, "Could not initialize catalog resources");
   if (!s_ephemeris_ready) ASTRO_LOG(APP_LOG_LEVEL_ERROR, "Could not initialize ephemeris resources");
   selection_migrate();
+  if (s_catalogs_ready) visibility_load(settings_existed);
   uint16_t saved_id;
   uint8_t saved_catalog = 0;
   // A catalog that is no longer in the pack falls back to the first one.
   if (selection_active(&saved_id)) catalog_find(saved_id, &saved_catalog);
+  // A hidden saved catalog opens the next shown one; its saved object is kept.
+  if (s_catalogs_ready) {
+    uint16_t id;
+    if (catalog_entry(saved_catalog, &id, NULL) && !visibility_shown(id)) {
+      saved_catalog = visibility_step(saved_catalog, 1);
+    }
+  }
   if (s_catalogs_ready && select_catalog(saved_catalog, false, NULL) != SEARCH_MATCH) {
     s_catalogs_ready = false;
   }

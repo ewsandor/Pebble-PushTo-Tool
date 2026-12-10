@@ -17,8 +17,9 @@ function toggle(key, label, description) {
   return {type: 'toggle', messageKey: key, label: label, description: description};
 }
 
-/* page: {notice, catalogCredits} supplied when the page opens. */
-module.exports = function(page) {
+/* page: {notice, catalogCredits, platform} supplied when the page opens. Items whose id starts
+ * with 'advanced-' are shown only while the ADVANCED toggle is on (see settingsPageScript). */
+function buildConfig(page) {
   var credits = (page.catalogCredits || []).map(function(credit) {
     return '<strong>' + escapeHtml(credit.title) + '</strong><br>Source: ' +
       escapeHtml(credit.source).replace(/; /g, ';<br>') + '<br>Terms: ' +
@@ -36,14 +37,26 @@ module.exports = function(page) {
            'Uses temperature from the first location in the Pebble weather plugin for the ' +
            'status bar and refraction correction. Requires plugins to be enabled.')
   ];
+  // The toggle itself stays visible; the items after it are revealed by it.
+  var advancedItems = [
+    {type: 'toggle', messageKey: 'ADVANCED', label: 'Show advanced settings'}
+  ];
   if (lowMemoryPlatforms.indexOf(page.platform) === -1) {
-    displayItems.push({
-      type: 'select', messageKey: 'CFG_PRECISION', label: 'Coordinate precision',
+    advancedItems.push({
+      type: 'select', id: 'advanced-precision', messageKey: 'CFG_PRECISION',
+      label: 'Coordinate precision',
       description: 'The number of decimals shown. When the estimated error is larger than the last ' +
         'digit, it is shown next to AZ or EL, for example AZ (±0.025).',
       options: options([[0, '0.1 degrees'], [1, '0.01 degrees']])
     });
   }
+  advancedItems.push({
+    type: 'toggle', id: 'advanced-refraction', messageKey: 'CFG_REFRACTION',
+    label: 'Atmospheric refraction',
+    description: 'Corrects apparent elevation for bending of light by the atmosphere, most ' +
+      'noticeable near the horizon. Uses elevation-based pressure and, when local weather is ' +
+      'enabled, its temperature; otherwise assumes 10 C.'
+  });
   displayItems.push(
     toggle('CFG_BANNER', 'Show object banner',
            'Briefly shows the object name or ID when you switch objects.'),
@@ -55,7 +68,17 @@ module.exports = function(page) {
                            'a short transition.'));
   var config = [{type: 'heading', defaultValue: appName}];
   if (page.notice) config.push({type: 'text', defaultValue: page.notice});
+  var catalogs = page.catalogCredits || [];
   return config.concat([
+    {type: 'section', items: [
+      {type: 'heading', defaultValue: 'Catalogs shown on watch'},
+      {type: 'checkboxgroup', messageKey: 'CATALOGS', label: 'Catalogs',
+       description: 'Select and long-press Select skip catalogs that are off. Your place in ' +
+         'each catalog is kept.',
+       options: catalogs.map(function(credit) { return credit.title; }),
+       defaultValue: catalogs.map(function(credit) { return credit.default_shown !== false; })},
+      {type: 'text', id: 'catalogs-note', defaultValue: 'At least one catalog must stay on.'}
+    ]},
     {type: 'section', items: [
       {type: 'heading', defaultValue: 'Filters'},
       toggle('CFG_MIN_ELEV_ENABLED', 'Skip objects below elevation',
@@ -99,13 +122,7 @@ module.exports = function(page) {
        'Long-press Down on the watch to refresh location. If GPS altitude is unavailable, ' +
        'the watch assumes sea level and shows a warning.'}
     ]},
-    {type: 'section', items: [
-      {type: 'heading', defaultValue: 'Advanced'},
-      toggle('CFG_REFRACTION', 'Atmospheric refraction',
-             'Corrects apparent elevation for bending of light by the atmosphere, most noticeable ' +
-             'near the horizon. Uses elevation-based pressure and, when local weather is enabled, ' +
-             'its temperature; otherwise assumes 10 C.')
-    ]},
+    {type: 'section', items: [{type: 'heading', defaultValue: 'Advanced'}].concat(advancedItems)},
     {type: 'section', items: [
       {type: 'heading', defaultValue: 'About'},
       {type: 'text', defaultValue:
@@ -124,4 +141,6 @@ module.exports = function(page) {
     ]},
     {type: 'submit', defaultValue: 'Save'}
   ]);
-};
+}
+
+module.exports = buildConfig;
