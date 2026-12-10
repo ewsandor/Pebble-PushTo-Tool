@@ -1,7 +1,7 @@
 #!/bin/bash
 # Drive the issue #66 steps on an emulator and record app logs.
 # Usage: repro.sh <platform> <pbw> <logfile>
-# Set PYTHONPATH to the IPv4 shim directory first in IPv4-only containers.
+# IPv4-only containers need the shim from tools/setup_env.sh (run it first).
 set -u
 P=$1; PBW=$2; LOG=$3
 export PATH="$HOME/.local/bin:$PATH"

@@ -24,14 +24,14 @@ meant for people.
 
 - **`[Errno 111] Connection refused`** has two causes:
   1. **pypkjs could not listen** (IPv4-only containers, such as cloud sessions).
-     `ss -ltn` shows no listener on the pypkjs port from `/tmp/pb-emulator.json`,
-     although `pgrep -af pypkjs` shows the process. Write the IPv4
-     `sitecustomize.py` shim from `AGENTS.md` to a directory outside the repo and
-     export `PYTHONPATH=<that dir>` for **every** emulator command and the test
-     runner. pypkjs reads it only at startup, so run `pebble kill` and start
-     again with the shim set. Don't commit the shim. Commands run by the system
-     Python print `ModuleNotFoundError: No module named 'gevent'` from the shim;
-     that message is harmless.
+     There is no listener on the pypkjs port from `/tmp/pb-emulator.json`
+     (`/proc/net/tcp` if `ss` is missing), although `pgrep -af pypkjs` shows the
+     process. Check for the shim with
+     `ls "$(dirname "$(head -1 "$(command -v pebble)" | sed 's/^#!//')")"/../lib/python3*/site-packages/pebble_ipv4_shim.pth`.
+     `tools/setup_env.sh` installs it when IPv6 is missing. If it is missing,
+     rerun the script, then `pebble kill` and install again. If the companion
+     log shows `Phone geolocation failed`, the network blocks `api.ipify.org`, and the
+     test runner will treat it as an error.
   2. **A cold boot**: the first install after `pebble kill` can time out while
      the firmware boots. Run the same install again; the second attempt
      normally succeeds.

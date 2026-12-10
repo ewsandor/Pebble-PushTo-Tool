@@ -112,8 +112,10 @@ Source acknowledgements are in [CREDITS.md](CREDITS.md) and the
 
 ## Building and testing
 
-Install the [Pebble SDK](https://developer.repebble.com/sdk/) (4.44), Python 3,
-Node.js with npm, and a host C compiler and `make`. The checked-in catalog and
+Run `tools/setup_env.sh` once. It installs pebble-tool, the
+[Pebble SDK](https://developer.repebble.com/sdk/) and the npm dependencies.
+System libraries for the emulator (listed below), Python 3, Node.js with npm,
+and a host C compiler and `make` are prerequisites. The checked-in catalog and
 ephemeris inputs are packed automatically. `pebble build` installs the Clay
 package from npm on first build; it does not download catalog data. From the
 repository root, build the app:
@@ -141,7 +143,8 @@ npm version 0.1.1 --no-git-tag-version
 ```
 
 The phone settings About section uses the version from `package.json`.
-CI uses Ubuntu 24.04, Pebble Tool 5.2.0, and SDK 4.44 to reduce toolchain drift.
+CI uses Ubuntu 24.04 and the Pebble Tool and SDK versions pinned in
+`tools/setup_env.sh` (currently 5.2.0 and 4.44) to reduce toolchain drift.
 The **Host tests (native C, Python, Node.js)** job (`host-tests`) runs in parallel
 with `build`. It compiles C tests natively for the runner and runs Python and
 Node.js unit tests, including tests of the emulator tooling. It does not run
@@ -288,13 +291,30 @@ python3 -m unittest discover -s test/tools -v
 node test/pkjs/companion.test.js
 ```
 
+### Quick start for coding agents and sandboxes
+
+- GitHub Copilot runs `.github/workflows/copilot-setup-steps.yml` automatically,
+  which calls `tools/setup_env.sh`.
+- Any other sandbox: run `tools/setup_env.sh` in its setup step.
+- A sandbox with a network allowlist needs `sdk.repebble.com` and
+  `dash.repebble.com` (SDK download), `api.ipify.org` (emulator tests) and
+  `developer.repebble.com` (SDK docs), plus the npm and PyPI registries.
+  Regenerating catalogs or ephemeris with `tools/fetch_*.py` also needs
+  `ssd.jpl.nasa.gov`, `heasarc.gsfc.nasa.gov`, `www.pas.rochester.edu` and
+  `raw.githubusercontent.com`.
+- Claude Code cloud environments: set the environment's setup script to run the
+  repository script. It starts in the directory that holds the checkouts, so use
+  `for d in */; do [ -x "$d/tools/setup_env.sh" ] && "$d/tools/setup_env.sh"; done; true`.
+- Personal agent preferences belong in each person's own environment or user
+  configuration, not in this repository.
+
 ### Emulator acceptance suites
 
 The same Python runner is used locally and in GitHub Actions; no AI, OCR,
 browser automation, or downloaded reference data is involved. It reads
 `package.json`'s `targetPlatforms` (currently all six non-aplite platforms).
-Install SDK 4.44 and the build prerequisites above, plus SDL2, GLib, Pixman,
-zlib and libsndio. On Ubuntu, the system dependencies are:
+Run `tools/setup_env.sh` and install the build prerequisites above, plus SDL2,
+GLib, Pixman, zlib and libsndio. On Ubuntu, the system dependencies are:
 
 ```sh
 sudo apt-get install libsdl2-2.0-0 libglib2.0-0 libpixman-1-0 zlib1g libsndio7.0
@@ -431,7 +451,7 @@ another VNC emulator when switching platforms. Use the isolated parallel
 launcher above for concurrent local runs. GitHub Actions runs the sanity
 platform/mode matrix and the comprehensive platform/category matrix in parallel
 on separate runners. For IPv4-only
-containers, use the temporary `PYTHONPATH` workaround in [AGENTS.md](AGENTS.md).
+containers, see [IPv4-only containers](#ipv4-only-containers).
 
 **Sanity** covers Sun, Moon, planets, a minor planet, a star and a DSO, both
 hemispheres, button navigation, normal/precise coordinate fonts and both themes.
@@ -506,6 +526,24 @@ runner from starting. Look for
 `sanity-<mode>-<platform>` and `comprehensive-release-<platform>` artifacts.
 The aggregate `sanity-report` and `comprehensive-report` artifacts also report
 failed/skipped prerequisites, even when the emulator matrix could not start.
+
+#### IPv4-only containers
+
+Some sandboxes and cloud agent containers have no IPv6. There, `pebble install`
+and the test runner fail with `[Errno 111] Connection refused`: the emulator's
+phone simulator (pypkjs) asks gevent for a wildcard listener, gevent picks
+IPv6, and the listener fails silently. GitHub-hosted runners are not affected.
+`tools/setup_env.sh` detects this and installs a small shim into pebble-tool's
+own Python environment automatically (run `pebble kill` afterwards if an
+emulator is already running; pypkjs reads the shim only at startup). To install
+it by hand, copy the shim code from that script.
+
+Reinstalling pebble-tool removes the shim; rerun the script to restore it. A
+`sitecustomize.py` doesn't work in place of the `.pth` file if the base Python
+already ships its own. Emulator
+tests also need outbound HTTPS to `api.ipify.org`, which pypkjs uses for the
+simulated phone's location. If it is blocked, the companion logs
+`Phone geolocation failed`, and the runner treats that as an error.
 
 ## Adding a catalog
 
