@@ -12,20 +12,17 @@ export PATH="$HOME/.local/bin:$PATH"
 command -v pebble && pebble sdk list
 ```
 
-If `pebble` is missing, install the same versions CI uses
-(`.github/actions/setup-pebble/action.yml`):
+If `pebble` is missing, or the versions are wrong, run the script that pins
+and installs everything (pebble-tool, SDK, `npm ci`, IPv4 shim); it is idempotent:
 
 ```bash
-uv tool install pebble-tool==5.2.0     # pip install uv first if needed
-pebble sdk install 4.44
-pebble sdk activate 4.44
-npm ci                                  # Clay config page dependency
+tools/setup_env.sh
 ```
 
 - The SDK downloads from `sdk.repebble.com` (and lists from `dash.repebble.com`).
   In a cloud sandbox, a `ProxyError ... 403 Forbidden` on those hosts means the
   environment's network policy must allow them; package registries alone are not enough.
-- Ignore the "A new pebble-tool is available" banner; CI pins 5.2.0.
+- Ignore the "A new pebble-tool is available" banner; `tools/setup_env.sh` pins the version.
 - The first `pebble build` after setup runs `configure`; later builds take ~10 s.
 
 ## 2. Build

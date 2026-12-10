@@ -28,10 +28,10 @@ meant for people.
      (`/proc/net/tcp` if `ss` is missing), although `pgrep -af pypkjs` shows the
      process. Check for the shim with
      `ls "$(dirname "$(head -1 "$(command -v pebble)" | sed 's/^#!//')")"/../lib/python3*/site-packages/pebble_ipv4_shim.pth`.
-     The Claude cloud environment's setup script installs it. Anywhere else, follow
-     the README's "IPv4-only containers" section, then `pebble kill` and install
-     again. If the companion log shows `Phone geolocation failed`, the network
-     blocks `api.ipify.org`, and the test runner will treat it as an error.
+     `tools/setup_env.sh` installs it when IPv6 is missing. If it is missing,
+     rerun the script, then `pebble kill` and install again. If the companion
+     log shows `Phone geolocation failed`, the network blocks `api.ipify.org`, and the
+     test runner will treat it as an error.
   2. **A cold boot**: the first install after `pebble kill` can time out while
      the firmware boots. Run the same install again; the second attempt
      normally succeeds.

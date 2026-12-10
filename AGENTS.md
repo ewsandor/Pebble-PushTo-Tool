@@ -45,18 +45,10 @@ before changing behavior, and update it when you change what it describes.
 
 ## Toolchain
 
-pebble-tool 5.2.0, SDK 4.44, Node 24 and Python 3.10-3.13. Check for an existing
-install first (`command -v pebble`, `pebble sdk list`), and don't reinstall or
-use `sudo` unless something is actually missing. These places pin the same
-versions, so change them together:
-
-- `.github/actions/setup-pebble/action.yml`: CI.
-- `.github/workflows/copilot-setup-steps.yml`: the GitHub Copilot agent.
-- The Claude Code cloud environment's setup script: kept in the environment
-  settings, not in this repository.
-
-Manual install: `uv tool install pebble-tool==5.2.0`, then
-`pebble sdk install 4.44`, then `npm ci`.
+Node 24 and Python 3.10-3.13. The pebble-tool and SDK versions are pinned in
+`tools/setup_env.sh`. Run it to install or repair the toolchain (pebble-tool, SDK,
+IPv4 shim, `npm ci`); CI and Copilot run it via `.github/actions/setup-pebble`.
+Check for an existing install first (`command -v pebble`, `pebble sdk list`).
 
 ## Verify every change
 
