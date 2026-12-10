@@ -216,13 +216,14 @@ static void format_angle(char *buffer, size_t size, double angle, bool azimuth, 
   snprintf(buffer, size, "%s%ld.%s" DEG, negative ? "-" : "", rounded / 100, fraction);
 }
 
-// A marker such as "(±0.05)", the shown step, when the shown step is coarser than the maximum precision.
-static void set_marker(char *buffer, size_t size, uint8_t step) {
-  static const char *const markers[ASTRO_STEP_COUNT] = {"", "(" PLUS_MINUS "0.05)", "(" PLUS_MINUS "0.1)",
-                                                            "(" PLUS_MINUS "0.5)", "(" PLUS_MINUS "1)"};
+/* The estimated error, such as "(±0.025)", when it forces a step coarser than the maximum
+ * precision. It is the computed position's error; drift between refreshes is left out, because
+ * the refresh interval is chosen to use whatever budget remains. */
+static void set_marker(char *buffer, size_t size, uint8_t step, double error_deg) {
   buffer[0] = '\0';
   if (step < ASTRO_STEP_COUNT && step != (precise_display() ? 0 : 2)) {
-    snprintf(buffer, size, "%s", markers[step]);
+    const char *text = astro_error_text(error_deg);
+    snprintf(buffer, size, text[0] == '>' ? "(%s)" : "(" PLUS_MINUS "%s)", text);
   }
 }
 
@@ -552,7 +553,7 @@ static void update_display(void) {
     if (s_horizontal.azimuth_defined) {
       format_angle(s_screen.azimuth, sizeof(s_screen.azimuth), s_horizontal.azimuth_deg, true,
                    s_step_az);
-      set_marker(s_screen.az_marker, sizeof(s_screen.az_marker), s_step_az);
+      set_marker(s_screen.az_marker, sizeof(s_screen.az_marker), s_step_az, s_error_az_deg);
     } else {
       snprintf(s_screen.azimuth, sizeof(s_screen.azimuth), "---.%s" DEG,
                precise_display() ? "--" : "-");
@@ -560,7 +561,7 @@ static void update_display(void) {
     }
     format_angle(s_screen.elevation, sizeof(s_screen.elevation), s_horizontal.elevation_deg, false,
                  s_step_el);
-    set_marker(s_screen.el_marker, sizeof(s_screen.el_marker), s_step_el);
+    set_marker(s_screen.el_marker, sizeof(s_screen.el_marker), s_step_el, s_error_el_deg);
   } else {
     snprintf(s_screen.azimuth, sizeof(s_screen.azimuth), "---.%s" DEG,
              precise_display() ? "--" : "-");

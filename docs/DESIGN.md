@@ -1266,8 +1266,11 @@ a `-` placeholder digit is no wider than a digit in the LECO number fonts, so a 
 needs a larger font. That keeps the digit size stable while values change.
 
 **Precision marker.** When an axis's step is coarser than the maximum precision, its caption
-carries the shown step in parentheses after the label, in the caption font: `AZ (±0.05)`,
-`EL (±0.5)`, `EL (±1)`. The marker is empty at the maximum precision. Rectangular layouts give the caption the full row width (the
+carries its estimated error in parentheses after the label, in the caption font: `AZ (±0.025)`,
+`EL (±0.25)`, `AZ (±1)`. The error is rounded up to the series 0.0025, 0.005, 0.01, 0.025 … 5, 10°
+(`(>10)` above), so it stays an upper bound and changes only at series boundaries
+(`astro_error_text`). It is the computed position's error (§7.9); the drift between refreshes is
+left out because the refresh interval spends whatever budget remains (§6.2). The marker is empty at the maximum precision. Rectangular layouts give the caption the full row width (the
 caption sits above the value, so it does not touch the right-aligned digits); round layouts
 center the caption and marker together.
 
@@ -1426,7 +1429,7 @@ remain in `localStorage`; watch-relevant settings are also persisted by the C ap
 | | Show next rise/set | toggle | on |
 | | Show magnitude | toggle | on |
 | | Use local weather (temperature in the status bar, also used for refraction) | toggle. Requires the weather plugin and an available Location permission; denied permission, unavailable or expired data falls back to 10 °C for refraction, and the settings page warns when Location is denied. | on |
-| | Maximum precision (the finest step shown; a coarser step is used and shown next to AZ or EL, e.g. `AZ (±0.05)`, when the estimated error is larger; hidden on the 64 KB platforms, which use 0.1°) | select: 0.1° / 0.01° | 0.1° |
+| | Maximum precision (the finest step shown; a coarser step is used when the estimated error is larger, and the error is shown next to AZ or EL, e.g. `AZ (±0.025)`; hidden on the 64 KB platforms, which use 0.1°) | select: 0.1° / 0.01° | 0.1° |
 | | Show name banner when switching | toggle | on |
 | | Colors | select: Black on white / White on black | Black on white |
 | **Backlight** | Tint (emery only; hidden on other models) | select: Red / System | Red |
@@ -1548,9 +1551,9 @@ measurements are build- and SDK-specific. The effect of the fixed TT−UTC offse
 current branch has not yet been measured for this configuration.
 
 Display precision from an estimated error (#103) adds `accuracy.c`, the per-axis step state and
-the marker text. Measured against `main` 89c2e0d (release, LTO, SDK 4.44): flint `.text` 49,856 B → 51,856 B
-(+2,000 B), `.data` +16 B, `.bss` +68 B, so text+data+bss grows from 54,228 B to 56,312 B
-(+2,084 B); the free heap falls by the same amount. About 850 B of it is the error estimate and
+the marker text. Measured against `main` 89c2e0d (release, LTO, SDK 4.44): flint `.text` 49,856 B → 52,128 B
+(+2,272 B), `.data` +48 B, `.bss` +92 B, so text+data+bss grows from 54,228 B to 56,640 B
+(+2,412 B); the free heap falls by the same amount. About 850 B of it is the error estimate and
 step selection (`calculate_display_steps`, with `astro_error_estimate` inlined). Stack: the deepest ephemeris chain grows
 by 16 B (`calculate_position` frame 72 → 88 B; the error input lives in a separate `noinline`
 function that runs after the position calculation) and `canvas_update` by 16 B. The emulator

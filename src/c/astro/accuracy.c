@@ -98,6 +98,21 @@ void astro_error_estimate(const AstroErrorInput *in, AstroError *out) {
   out->az_deg = sky / cos_el + ASTRO_CLOCK_ERROR_S * prv_nonnegative(in->rate_az_deg_s);
 }
 
+/* Rounds an error bound up to a fixed 1-2.5-5 series so the shown value is still an upper bound
+ * and changes only at series boundaries. Text avoids snprintf %f, which the SDK lacks. */
+const char *astro_error_text(double err_deg) {
+  static const double values[] = {0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5,
+                                  1, 2.5, 5, 10};
+  static const char *const texts[] = {"0.0025", "0.005", "0.01", "0.025", "0.05", "0.1",
+                                      "0.25", "0.5", "1", "2.5", "5", "10"};
+  for (unsigned i = 0; i < sizeof(values) / sizeof(values[0]); ++i) {
+    if (err_deg <= values[i] + EPSILON) {
+      return texts[i];
+    }
+  }
+  return ">10";
+}
+
 double astro_step_deg(uint8_t index) {
   return STEPS_DEG[index < ASTRO_STEP_COUNT ? index : ASTRO_STEP_COUNT - 1];
 }

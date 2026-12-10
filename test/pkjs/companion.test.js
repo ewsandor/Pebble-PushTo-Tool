@@ -119,7 +119,7 @@ async function main() {
   assert.match(configText, /bending of light by the atmosphere/);
   assert.match(configText, /larger numbers are dimmer/);
   assert.match(configText, /Maximum precision/);
-  assert.match(configText, /shown next to AZ or EL, for example AZ \(±0\.05\)/);
+  assert.match(configText, /error is shown next to AZ or EL, for example AZ \(±0\.025\)/);
 
   const buildConfig = require('../../src/pkjs/config.js');
   for (const platform of ['basalt', 'chalk', 'diorite', 'flint']) {

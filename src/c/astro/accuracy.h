@@ -50,3 +50,6 @@ uint32_t astro_refresh_ms(double step_deg, double static_err_deg, double rate_de
 // Finest step index >= max_index that the error supports; see accuracy.c.
 uint8_t astro_display_step(double static_err_deg, double rate_deg_s, uint8_t max_index,
                            uint8_t prev_index);
+// The error rounded up to the 1-2.5-5 series 0.0025 ... 10 degrees, as text ("0.025"); ">10"
+// above 10 degrees and for NaN.
+const char *astro_error_text(double err_deg);

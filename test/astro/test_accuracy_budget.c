@@ -2,6 +2,7 @@
 
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 
 static int failures;
 
@@ -241,6 +242,21 @@ static void test_default_outcomes(void) {
   }
 }
 
+static void test_error_text(void) {
+  struct { double err; const char *text; } cases[] = {
+    {0, "0.0025"}, {0.0025, "0.0025"}, {0.0026, "0.005"}, {0.0446, "0.05"}, {0.051, "0.1"},
+    {0.13, "0.25"}, {0.5, "0.5"}, {0.62, "1"}, {2.4, "2.5"}, {10, "10"}, {10.5, ">10"},
+    {NAN, ">10"},
+  };
+  for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+    const char *got = astro_error_text(cases[i].err);
+    if (strcmp(got, cases[i].text) != 0) {
+      printf("FAIL: error text %.4f: got %s, want %s\n", cases[i].err, got, cases[i].text);
+      failures++;
+    }
+  }
+}
+
 int main(void) {
 #if defined(ASTRO_LOW_MEMORY)
   puts("accuracy budget: low");
@@ -256,6 +272,7 @@ int main(void) {
   test_steps_and_refresh();
   test_display_step();
   test_default_outcomes();
+  test_error_text();
   if (failures) {
     printf("%d accuracy budget checks failed\n", failures);
     return 1;
