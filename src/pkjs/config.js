@@ -38,8 +38,9 @@ module.exports = function(page) {
   ];
   if (lowMemoryPlatforms.indexOf(page.platform) === -1) {
     displayItems.push({
-      type: 'select', messageKey: 'CFG_PRECISION', label: 'Coordinate precision',
-      description: 'Changes displayed rounding only; it does not improve calculation accuracy.',
+      type: 'select', messageKey: 'CFG_PRECISION', label: 'Maximum precision',
+      description: 'The finest step shown. When the estimated error is larger, a coarser step ' +
+        'is used and marked with * next to AZ or EL.',
       options: options([[0, '0.1 degrees'], [1, '0.01 degrees']])
     });
   }

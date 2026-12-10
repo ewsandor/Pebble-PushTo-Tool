@@ -75,6 +75,21 @@ class RunnerTests(unittest.TestCase):
             with self.subTest(values=values), self.assertRaises(AssertionError):
                 run.parse_angles(values, False)
 
+    def test_coarse_step_digits_and_tolerance(self):
+        self.assertEqual(run.parse_angles(("123.4-\u00b0", "-5.5-\u00b0"), True), (123.4, -5.5))
+        self.assertEqual(run.parse_angles(("123.--\u00b0", "45.--\u00b0"), True), (123.0, 45.0))
+        self.assertEqual(run.parse_angles(("123.45\u00b0", "45.05\u00b0"), True), (123.45, 45.05))
+        self.assertEqual(run.parse_angles(("123.-\u00b0", "45.5\u00b0"), False), (123.0, 45.5))
+        for values, precise in ((("123.4-\u00b0", "45.5\u00b0"), False),
+                                (("123.-\u00b0", "45.5-\u00b0"), True),
+                                (("12-.45\u00b0", "45.50\u00b0"), True),
+                                (("---.--\u00b0", "45.50\u00b0"), True)):
+            with self.subTest(values=values), self.assertRaises(AssertionError):
+                run.parse_angles(values, precise)
+        tolerance = run.shown_tolerance(("0", "4"), 0.08)
+        self.assertAlmostEqual(tolerance[0], 0.035)
+        self.assertAlmostEqual(tolerance[1], 0.53)
+
     def test_precise_display_support_tracks_platform_memory(self):
         for platform in ("basalt", "chalk", "diorite", "flint"):
             self.assertFalse(run.supports_precise_display(platform))
@@ -432,7 +447,7 @@ class RunnerTests(unittest.TestCase):
         case = run.Case("fixture", 0, 0, 2461042.0, 0, 0, 0, False, (179.2, 15.6))
         timestamp = round((case.jd - 2440587.5) * 86400)
         objects = [[{"id": "Sun", "name": "Sun"}]]
-        screen = ("0", "0", "0", "Sun", "179.2\u00b0", "15.6\u00b0")
+        screen = ("0", "0", "0", "Sun", "179.2\u00b0", "15.6\u00b0", "2", "2")
         # (skews of successive captures, passes): a late clock change is waited for,
         # until the 10 s deadline (the clock jumps past it after the first recapture).
         for skews, passes in (((0,), True), ((6, 0), True), ((6, 6), False)):

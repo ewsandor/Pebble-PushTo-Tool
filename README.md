@@ -12,8 +12,10 @@ See [limitations](#limitations-and-open-issues) before using it.
 ## Features
 
 - Live azimuth and elevation, displayed in degrees to 0.1° by default.
-  Azimuth is measured clockwise from true north. Display refresh and optional
-  0.01° precision are configurable.
+  Azimuth is measured clockwise from true north. The maximum precision (0.1°
+  or 0.01°) is configurable; where the estimated error is larger, a coarser
+  step is shown (digits finer than the step print as `-`) and marked with `*`
+  next to AZ or EL, and the refresh interval follows the shown step.
 - On-watch catalogs for the Sun, Moon, planets and selected minor planets; the
   100 brightest stars; 110 Messier objects; the 110 RASC Finest NGC objects;
   and the centers of the 88 IAU constellations. M102 is represented by NGC 5866.
@@ -515,8 +517,8 @@ Check the SDK's per-platform memory report when changing instrumentation.
 The runner fails on app errors, missing responses, wrong selections, malformed
 coordinates, pointing outside tolerance, blank coordinate regions, overlapping
 rows, clipping or incorrect rectangular/round alignment. It checks screenshots
-at scale 6. Pointing tolerances are 0.08° (0.17° for independent minor-planet
-vectors), accounting for the 0.1° display rounding and model error; host
+at scale 6. Pointing tolerances are half the shown display step plus 0.03°
+(0.12° for independent minor-planet vectors) for model error; host
 positions correct for at most five seconds of emulator clock drift.
 Elapsed fixture setup time is accounted for separately from clock drift.
 

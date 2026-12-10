@@ -529,8 +529,10 @@ static EPHEMERIS_NOINLINE bool minor_geocentric(const AstroEphemeris *ephemeris,
   if (!minor_elements(ephemeris, index, jd_tt, elements, outside_epochs)) {
     return false;
   }
-  double age = ceil(fabs(jd_tt - elements[0]));
-  *age_days = age >= 65535.0 ? 65535u : (uint16_t)age;
+  // Whole days, rounded up, without libm ceil (about 256 bytes on the 64 KB platforms).
+  double age = fabs(jd_tt - elements[0]);
+  uint16_t whole = age >= 65535.0 ? 65535u : (uint16_t)age;
+  *age_days = whole < 65535u && age > whole ? whole + 1 : whole;
   double light_time = 0;
   for (unsigned iteration = 0; iteration < 3; ++iteration) {
     if (!minor_heliocentric(elements, jd_tt - light_time, body)) {

@@ -191,19 +191,38 @@ def validate_values(actual, expected, tolerance):
         raise AssertionError(f"Invalid displayed coordinates: {actual}")
     errors = (angle_error(actual[0], expected[0], True),
               angle_error(actual[1], expected[1]))
-    if max(errors) > tolerance:
+    limits = tolerance if isinstance(tolerance, tuple) else (tolerance, tolerance)
+    if errors[0] > limits[0] or errors[1] > limits[1]:
         raise AssertionError(f"Displayed {actual}; expected {expected}; "
                              f"errors {errors}, limit {tolerance}")
 
 
+# Display step in degrees for the step index of TEST_SCREEN (astro_step_deg()).
+STEPS_DEG = (0.01, 0.05, 0.1, 0.5, 1.0)
+# What the default pointing tolerance of 0.08 degrees allows beyond half of the 0.1 degree step.
+TOLERANCE_SLACK = 0.03
+
+
 def parse_angles(values, precise):
+    """Parses the shown azimuth and elevation. Digits finer than the display step are '-'."""
     digits = 2 if precise else 1
-    if any(not re.fullmatch(rf"-?\d+\.\d{{{digits}}}\u00b0", value) for value in values):
-        raise AssertionError(f"Wrong coordinate display format: {values}")
-    angles = tuple(float(value[:-1]) for value in values)
+    angles = []
+    for value in values:
+        match = re.fullmatch(rf"(-?)(\d+)\.(\d*)(-*)\u00b0", value)
+        if not match or len(match.group(3)) + len(match.group(4)) != digits:
+            raise AssertionError(f"Wrong coordinate display format: {values}")
+        sign, whole, fraction, _ = match.groups()
+        angles.append(float(f"{sign}{whole}.{fraction or '0'}"))
+    angles = tuple(angles)
     if not 0 <= angles[0] < 360 or not -90 <= angles[1] <= 90:
         raise AssertionError(f"Displayed coordinates are out of range: {values}")
     return angles
+
+
+def shown_tolerance(steps, tolerance):
+    """Per-axis pointing tolerance: half the shown step plus the case's slack."""
+    slack = tolerance - STEPS_DEG[2] / 2
+    return tuple(STEPS_DEG[min(int(step), len(STEPS_DEG) - 1)] / 2 + slack for step in steps)
 
 
 def supports_precise_display(platform):
@@ -454,7 +473,8 @@ control()
         return self.read_capture(self.sequence)
 
     def read_capture(self, n):
-        screen = self.wait(rf"TEST_SCREEN {n} (\d) (\d) (\d) ([^|\n]*)\|([^|\n]*)\|([^\r\n]*)")
+        screen = self.wait(rf"TEST_SCREEN {n} (\d) (\d) (\d) ([^|\n]*)\|([^|\n]*)\|([^\r\n ]*)"
+                           r" (\d+) (\d+)")
         target = self.wait(rf"TEST_TARGET {n} (\d+) (\d+) (\d+)")
         detail = self.wait(rf"TEST_DETAIL {n} (\d) (\d) (\d) ([^|\n]*)\|([^|\n]*)\|"
                            rf"([^|\n]*)\|([^|\n]*)\|([^\r\n]*)")
@@ -621,7 +641,7 @@ print("TEST_INTERACTIONS_COMPLETE")
             raise AssertionError("Emulator did not apply reference UTC time")
         image = self.output / f"{case.name}.png"
         self.screenshot(image)
-        banner, inverted, precise, label, az, el = screen
+        banner, inverted, precise, label, az, el, az_step, el_step = screen
         expected_label = objects[case.catalog][case.object]["id"] or objects[case.catalog][case.object]["name"]
         if (catalog, obj, banner, inverted, precise, label) != (
                 case.catalog, case.object, "0", str(int(case.inverted)),
@@ -634,7 +654,8 @@ print("TEST_INTERACTIONS_COMPLETE")
         original, current = host_positions([case, now], objects)
         expected = tuple(ref + delta - base for ref, delta, base in
                          zip(case.expected, current, original))
-        validate_values(displayed, expected, case.tolerance)
+        validate_values(displayed, expected,
+                        shown_tolerance((az_step, el_step), case.tolerance))
         validate_image(image, self.platform, rows, case.inverted)
         if fatal_error(self.logs()):
             raise AssertionError("App error detected after screenshot")

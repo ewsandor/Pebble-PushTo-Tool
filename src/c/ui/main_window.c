@@ -189,14 +189,18 @@ static void draw_coordinates(GContext *context, GSize size, const Layout *item) 
   GTextAlignment value_align = item->round ? GTextAlignmentCenter : GTextAlignmentRight;
   const StringId captions[] = {STR_AZ, STR_EL};
   const char *values[] = {s_screen->azimuth, s_screen->elevation};
+  const char *markers[] = {s_screen->az_marker, s_screen->el_marker};
 
   // Distribute spare pixels across the five gaps, at most one pixel apart.
   for (int i = 0; i < 2; ++i) {
     int caption_y = y + ((2 * i + 1) * spare + 2) / 5;
     int value_y = y + CAPTION_INK_H + ((2 * i + 2) * spare + 2) / 5;
-    draw_text(context, l10n(captions[i]), item->caption_font,
+    char caption[32];
+    snprintf(caption, sizeof(caption), "%s%s%s", l10n(captions[i]), markers[i][0] ? " " : "",
+             markers[i]);
+    draw_text(context, caption, item->caption_font,
               GRect(item->round ? 0 : 4, caption_y - CAPTION_INK_TOP,
-                    item->round ? width : 30, 20), caption_align);
+                    item->round ? width : width - 8, 20), caption_align);
     graphics_draw_text(context, values[i], s_value_font,
                        GRect(0, value_y - digit_top, width - (item->round ? 0 : 4), 60),
                        GTextOverflowModeFill, value_align, NULL);
@@ -693,10 +697,10 @@ static void canvas_update(Layer *layer, GContext *context) {
     draw_band_edges(context, visible, bounds.size);
   }
   if (s_capture && snapshot == &s_snapshots[s_current]) {
-    APP_LOG(APP_LOG_LEVEL_INFO, "TEST_SCREEN %lu %d %d %d %s|%s|%s",
+    APP_LOG(APP_LOG_LEVEL_INFO, "TEST_SCREEN %lu %d %d %d %s|%s|%s %u %u",
       (unsigned long)s_capture, s_screen->banner, s_screen->inverted,
       s_screen->precise, s_screen->label,
-      s_screen->azimuth, s_screen->elevation);
+      s_screen->azimuth, s_screen->elevation, s_screen->az_step, s_screen->el_step);
     APP_LOG(APP_LOG_LEVEL_INFO, "TEST_DETAIL %lu %d %d %d %s|%s|%s|%s|%s",
       (unsigned long)s_capture, s_screen->flashlight, s_screen->filter_notice,
       s_screen->icon, s_screen->clock, s_screen->temperature,
