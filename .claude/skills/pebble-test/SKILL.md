@@ -102,16 +102,20 @@ ran, and where, when reporting results.
 
 ## 4. Locally or in CI
 
-`.github/workflows/build.yml` runs builds, host tests and the full sanity tier
-(release + debug, all six platforms, in parallel) on pull requests, pushes to `main`
-and `workflow_dispatch`. The comprehensive tier and store screenshots run only on
-`v*` tags.
+`.github/workflows/build.yml` is both the gate and a test tool:
+- Pull requests, merge queues and pushes to `main`: builds, host tests and the full
+  sanity tier (release + debug, all six platforms, in parallel). `v*` tags add every
+  comprehensive group, the release, store screenshots and publishing.
+- Manual runs (`workflow_dispatch`) on any pushed branch run the suites you pick, in
+  parallel jobs, and never release or publish. `tools/ci_matrix.py` turns the inputs
+  into job matrices.
 
 | Run locally | Leave to CI |
 |---|---|
 | Host checks, builds, size and stack measurements | Full `--tier sanity` before merge (the required `sanity` check) |
 | The focused groups in the table above, on one or two platforms | Repeated reliability runs: dispatch the workflow N times on the branch and tally the results |
-| Comprehensive groups a change touches (CI runs them only on tags) | A failure seen only on CI runners (2 vCPU, cold emulators) |
+| Iterating on one comprehensive group, one platform | Comprehensive groups a change touches, on several platforms: dispatch them |
+| | A failure seen only on CI runners (2 vCPU, cold emulators) |
 | Reproducing one failing CI job, on that platform and mode | |
 
 - Locally the emulators run one at a time: a full sanity run takes about 30–40
@@ -119,7 +123,29 @@ and `workflow_dispatch`. The comprehensive tier and store screenshots run only o
 - Don't run the full sanity tier locally when a push is about to run it in CI.
   Run the quick local subset first, so a broken build doesn't cost a CI round.
 - A branch without a PR gets no CI run on push; dispatch the workflow, or open the PR.
-- Dispatch: `gh api -X POST repos/ewsandor/Pebble-PushTo-Tool/actions/workflows/build.yml/dispatches -f ref=<branch>`.
+- Dispatch inputs (all optional):
+
+  | Input | Default | Meaning |
+  |---|---|---|
+  | `sanity` | `true` | run the sanity tier |
+  | `sanity_modes` | empty (both) | `release`, `debug` |
+  | `comprehensive_groups` | empty (none) | groups from `run.py`'s `GROUPS`, or `all` |
+  | `platforms` | empty (all) | platforms for both tiers, e.g. `emery,flint` |
+
+  ```bash
+  # Comprehensive pointing and clock on emery and flint, no sanity:
+  gh api -X POST repos/ewsandor/Pebble-PushTo-Tool/actions/workflows/build.yml/dispatches \
+    -f ref=<branch> -f 'inputs[sanity]=false' \
+    -f 'inputs[comprehensive_groups]=pointing,clock' -f 'inputs[platforms]=emery,flint'
+  # Full sanity tier (the default):
+  gh api -X POST repos/ewsandor/Pebble-PushTo-Tool/actions/workflows/build.yml/dispatches -f ref=<branch>
+  ```
+- A dispatch with any input narrowed reports its summary job as `sanity (partial)`,
+  so it can't satisfy the required `sanity` check. Only a full sanity dispatch
+  reports `sanity`.
+- Each manual run gets its own concurrency group, so N dispatches for a
+  reliability check run side by side instead of cancelling each other.
+- Unknown names in the inputs fail the `build` job with the list of valid ones.
 
 ## Writing new checks
 

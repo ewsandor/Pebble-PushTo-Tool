@@ -150,8 +150,8 @@ with `build`. It compiles C tests natively for the runner and runs Python and
 Node.js unit tests, including tests of the emulator tooling. It does not run
 watch acceptance tests or consume a PBW.
 
-PRs, merge queues, pushes to `main`, release tags, and manual workflow runs build
-both release and debug modes and run the sanity suite for both modes on every
+PRs, merge queues, pushes to `main`, release tags, and manual workflow runs (by
+default) build both release and debug modes and run the sanity suite for both modes on every
 supported platform. The aggregate **`sanity`**
 job fails if any build, host test, or sanity matrix entry fails. Workflow files
 cannot block merges on their own, so make it a required check once (repository
@@ -164,6 +164,14 @@ admin):
 3. Save. Confirm with
    `curl -s https://api.github.com/repos/ewsandor/Pebble-PushTo-Tool/rules/branches/main`,
    which should list a `required_status_checks` rule containing `sanity`.
+
+Manual workflow runs are also a test tool. Their inputs choose the sanity tier
+(on or off, modes), comprehensive groups (none by default, a list, or `all`) and
+platforms, so a branch can run, for example, only the comprehensive `pointing`
+group on emery and flint before a PR. Manual runs never release or publish, and
+a narrowed run reports its summary as `sanity (partial)` rather than the required
+`sanity` check. `tools/ci_matrix.py` selects the jobs; the `pebble-test` skill
+lists the inputs and the `gh api` dispatch command.
 
 Push a matching `vX.Y.Z` tag to release. Once the build succeeds, the workflow
 creates a GitHub Release with generated notes and the release PBW, without

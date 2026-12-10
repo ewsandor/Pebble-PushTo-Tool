@@ -131,6 +131,13 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertIn("needs: [build, release, comprehensive-gate, store-screenshots]", job("publish"))
         for name in ("comprehensive", "store-screenshots", "publish"):
             self.assertNotRegex(job(name), r"(?m)^    if: .*always\(\)")
+        comprehensive = job("comprehensive")
+        # A tag only tests after its release exists; a manual run never releases.
+        self.assertIn("github.ref_type == 'tag' && needs.release.result == 'success'", comprehensive)
+        self.assertIn("github.event_name == 'workflow_dispatch' && needs.release.result == 'skipped'",
+                      comprehensive)
+        for name in ("release", "comprehensive-gate", "store-screenshots", "publish"):
+            self.assertNotIn("workflow_dispatch", job(name))
 
     def test_manual_issue_is_guarded_and_artifacts_are_linked(self):
         issue = job("manual-publishing-issue")
@@ -282,13 +289,18 @@ class ReleaseWorkflowTests(unittest.TestCase):
 
     def test_sanity_includes_release_tags_and_both_modes(self):
         matrix = job("sanity-emulator")
-        self.assertNotRegex(matrix, r"(?m)^    if:")
+        self.assertRegex(matrix, r"(?m)^    if: needs\.build\.outputs\.run_sanity == 'true'$")
         self.assertIn("needs: [build, host-tests]", matrix)
-        self.assertIn("mode: [release, debug]", matrix)
+        self.assertIn("mode: ${{ fromJSON(needs.build.outputs.sanity_modes) }}", matrix)
+        self.assertIn("platform: ${{ fromJSON(needs.build.outputs.sanity_platforms) }}", matrix)
         self.assertIn("name: pbw-${{ matrix.mode }}", matrix)
         self.assertIn('--tier sanity --mode "${{ matrix.mode }}"', matrix)
         gate = job("sanity")
         self.assertRegex(gate, r"(?m)^    if: always\(\)$")
+        # Only a full run may report the required "sanity" check.
+        self.assertIn("github.event_name != 'workflow_dispatch' || (inputs.sanity && "
+                      "inputs.sanity_modes == '' && inputs.platforms == '')) && 'sanity' || "
+                      "'sanity (partial)'", gate)
         self.assertIn("needs: [build, host-tests, sanity-emulator]", gate)
         self.assertIn("HOST: ${{ needs.host-tests.result }}", gate)
         comprehensive = job("comprehensive")
@@ -322,15 +334,22 @@ class ReleaseWorkflowTests(unittest.TestCase):
 
     def test_comprehensive_matrix_covers_every_runner_category(self):
         matrix = job("comprehensive")
-        group_list = re.search(r"(?m)^        group: \[(.+)\]$", matrix).group(1)
-        groups = [group.strip() for group in group_list.split(",")]
+        self.assertIn("group: ${{ fromJSON(needs.build.outputs.comprehensive_groups) }}", matrix)
+        self.assertIn("platform: ${{ fromJSON(needs.build.outputs.comprehensive_platforms) }}", matrix)
+        # tools/ci_matrix.py selects every runner group for release tags.
+        sys.path.insert(0, str(ROOT / "tools"))
+        try:
+            import ci_matrix
+        finally:
+            sys.path.pop(0)
         runner = ast.parse((ROOT / "test/emulator/run.py").read_text(encoding="utf-8"))
         runner_groups = next(ast.literal_eval(node.value) for node in runner.body
                              if isinstance(node, ast.Assign) and
                              any(isinstance(target, ast.Name) and target.id == "GROUPS"
                                  for target in node.targets))
-        self.assertCountEqual(groups, runner_groups)
-        self.assertIn("platform: ${{ fromJSON(needs.build.outputs.platforms) }}", matrix)
+        tag = ci_matrix.select({"EVENT": "push", "REF_TYPE": "tag"}, ["emery"], ci_matrix.runner_groups())
+        self.assertTrue(tag["run_comprehensive"])
+        self.assertCountEqual(tag["comprehensive_groups"], runner_groups)
         self.assertIn("name: Comprehensive (${{ matrix.platform }}, ${{ matrix.group }})", matrix)
         self.assertIn('--group "${{ matrix.group }}"', matrix)
         self.assertIn('"platforms": [os.environ["PLATFORM"]], "groups": [os.environ["GROUP"]]', matrix)
