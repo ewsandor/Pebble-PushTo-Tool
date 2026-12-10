@@ -121,7 +121,7 @@ def main(argv=None):
                     if capture:
                         capture.stop()
                     capture = state.ConsoleCapture(platform, console_path,
-                                                   append=capture is not None)
+                                                   append=console_path.exists())
                     capture.start()
                 booted_at = time.monotonic()
                 boots_seen = capture.boots()
@@ -152,23 +152,26 @@ def main(argv=None):
             print(f"    reset reason: {reason}", flush=True)
         if attempt == args.attempts:
             break
-        # A dead QEMU, a hung command or a failed boot step leaves nothing worth
-        # retrying against: restart the emulator.
-        if alive is False or returncode is None or need_boot:
+        # A dead QEMU, a hung command, a failed boot step, or an install that
+        # failed without a firmware reboot (after repeated resets the diorite
+        # firmware can stay stuck) leaves nothing worth retrying against:
+        # restart the emulator.
+        rebooted = boots > boots_before
+        if alive is False or returncode is None or need_boot or not rebooted:
             why = ("QEMU exited" if alive is False else
-                   "command timed out" if returncode is None else "boot step failed")
+                   "command timed out" if returncode is None else
+                   "boot step failed" if need_boot else
+                   "install failed without a firmware reboot")
             print(f"{label}: {why}; restarting the emulator", flush=True)
             pebble("kill")
             if capture:
                 capture.stop()
                 capture = None
             need_boot = True
-        elif boots > boots_before:
+        else:
             print(f"{label}: firmware rebooted; waiting for the watch to answer", flush=True)
             wait_until_ready(platform, label)
             booted_at, boots_seen = time.monotonic(), boots
-        else:
-            time.sleep(5)
 
     if capture:
         capture.stop()

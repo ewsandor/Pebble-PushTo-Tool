@@ -71,14 +71,16 @@ class WarmupTests(unittest.TestCase):
         self.assertEqual(len(report["attempts"]), 1)
 
     def test_retry_is_reported_and_recorded(self):
-        code, calls, output, report, sleep = self.run_warmup(
-            [(0, ""), (1, "boom\n"), (0, "App install succeeded\n")])
+        code, calls, output, report, _ = self.run_warmup(
+            [(0, ""), (1, "boom\n"), (0, ""), (0, ""), (0, "App install succeeded\n")])
         self.assertEqual(code, 0)
-        self.assertEqual([c[0] for c in calls], ["emu-set-location", "install", "install"])
+        # An install that fails without a firmware reboot restarts the emulator.
+        self.assertEqual([c[0] for c in calls],
+                         ["emu-set-location", "install", "kill", "emu-set-location", "install"])
         self.assertIn("attempt 1/4 failed", output)
+        self.assertIn("install failed without a firmware reboot; restarting the emulator", output)
         self.assertIn("ready after 2 attempt(s) (1 retry)", output)
         self.assertEqual([a["success"] for a in report["attempts"]], [False, True])
-        sleep.assert_called_once_with(5)
         self.assertEqual(report["attempts"][0]["returncode"], 1)
 
     def test_firmware_boot_during_failed_attempt_waits_for_reboot(self):
@@ -122,7 +124,8 @@ class WarmupTests(unittest.TestCase):
 
     def test_all_attempts_fail_and_attempts_are_respected(self):
         code, calls, output, report, _ = self.run_warmup(
-            [(0, "")] + [(1, "bad\n")] * 5, extra=["--attempts", "3"])
+            [(0, ""), (1, "bad\n"), (0, ""), (0, ""), (1, "bad\n"), (0, ""),
+             (0, ""), (1, "bad\n")], extra=["--attempts", "3"])
         self.assertEqual(code, 1)
         self.assertEqual(len(report["attempts"]), 3)
         self.assertEqual([c[0] for c in calls].count("install"), 3)
