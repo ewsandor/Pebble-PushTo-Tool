@@ -1484,6 +1484,29 @@ rise/set search's reported C frames did not grow with LTO. Catalog navigation us
 storage for its candidate and search result to avoid overflowing the small app stack during
 ephemeris calculations.
 
+PebbleOS gives a native app only a 2,048 B task stack (including the MPU guard), and syscalls such
+as `resource_load_byte_range` run privileged on that same stack. An overflow inside a syscall is a
+kernel fault that reboots the whole watch rather than ending the app (issue #66). The ephemeris
+reads were the deepest path: a release stack high-water probe (firmware painted below `main`)
+measured 1,872 B on basalt and 1,840 B on emery while scrolling the Sol System list after a
+location update; padding the read by 192 B made the basalt emulator hard-fault and reboot. To keep
+frames small, `astro_ephemeris_position` is split into `noinline` per-body helpers, the Pluto read
+buffer holds 2 terms, `step_may_be_slow` and `init` are `noinline`, and the draw scratch buffers
+in `main_window.c` are static. Static worst-case depth down to the read call dropped from 1,416 B
+to 944 B from the navigation handler (basalt); measured peaks fell to 1,672 B (basalt) and 1,704 B
+(emery), and a 320 B pad on the read no longer reboots (peak 1,984 B). Release `.text` grew by
+704 B (flint, +56 B `.bss`). Keep new frames on these paths small and re-measure after changes.
+
+The same overflow made a running app stop answering, or the watch reset, after a live UTC change
+([#71](https://github.com/ewsandor/Pebble-PushTo-Tool/issues/71)): the minute tick then
+recalculates the position uncached, and the firmware read ran into the stack guard (on Basalt,
+the stack is 0x20018020–0x20018800, just below the app image; the fault was reported while
+saving the app's context). On top of the changes above, the horizontal-coordinate,
+elevation-filter and fixed-object helpers are `noinline`, so their locals are not live during the
+reads. That lowers static depth to the read by another 88–112 B (release basalt: minute tick
+912 B to 800 B, navigation 968 B to 880 B) for about 100 B of `.text`. The `live-clock-change`
+emulator case is no longer quarantined on any platform or mode.
+
 Pebble SDK 4.44 linked `.text` sizes after this change were 58,904 B (basalt), 58,584 B
 (chalk), 58,904 B (diorite), 59,056 B (emery), 59,008 B (flint), and 59,016 B (gabbro).
 No production C source changed, so the Moon-table change has a measured `.text` delta of 0 B;
@@ -1511,10 +1534,12 @@ the minor-planet H-G phase function. The replacements use exponent-bit manipulat
 sweeps (`test/astro/test_math.c`) against libm observed: `log`/`log10` max scaled error 4.4e-16
 over 1e-300..1e300 and 1.1e-16 absolute on [0.5, 2]; `exp` max relative error 4.4e-16 over
 [-708, 709.7]; refraction pressure 2.3e-13 hPa over -500..12000 m; `5*log10(r*Δ)` 3.6e-15 mag;
-H-G phase term 2.7e-15 mag. Release `.text` (SDK 4.44) before to after: flint 54,592 B to
-52,728 B (-1,864 B), basalt 54,488 B to 52,624 B, diorite 54,488 B to 52,624 B, chalk 54,112 B to
-52,248 B (each -1,864 B); emery 58,376 B to 58,368 B and gabbro 58,224 B to 58,216 B (-8 B, the
-wrapper call changes only). The removed libm code was about 2.6 KB; the replacements are about
+H-G phase term 2.7e-15 mag. Release `.text` (SDK 4.44) before to after: flint 55,440 B to
+53,592 B (-1,848 B), basalt 55,336 B to 53,488 B, diorite 55,336 B to 53,488 B, chalk 54,976 B to
+53,128 B (each -1,848 B); emery 59,232 B and gabbro 59,112 B are unchanged (libm wrappers only).
+The new functions are leaf functions with 40 B frames that run only for magnitude and refraction,
+not under the ephemeris resource reads, so the critical stack path does not grow.
+The removed libm code was about 2.6 KB; the replacements are about
 0.6 KB. Compiling out the minor-planet code is tracked separately (#83).
 
 ### 12.3 Power

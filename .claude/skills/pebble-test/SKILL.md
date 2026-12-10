@@ -28,12 +28,23 @@ refused` in `<output>/<tier>/<mode>/<platform>/app.log`, the emulator never
 accepted a connection. In IPv4-only containers, run the runner with the shim on
 `PYTHONPATH`, as described under "Emulator startup problems" in the
 `pebble-debug` skill. A cold emulator can also outlast the runner's wait, so
-warm each platform's emulator up first, retrying until the install succeeds:
+warm each platform's emulator up first with `warmup.py`. It sets the phone
+location, then retries only the initial install and prints each retry:
 
 ```bash
-for i in 1 2 3; do pebble install --emulator emery --vnc 2>&1 | grep -q succeeded && break; done
-pebble emu-set-location --emulator emery --vnc 40 -105   # where api.ipify.org is unreachable
+python3 test/emulator/warmup.py --platform emery --pbw build/Pebble-PushTo-Tool.pbw
+python3 test/emulator/run.py --tier sanity --mode release --platform emery \
+  --pbw build/Pebble-PushTo-Tool.pbw --skip-install   # reuse the warm-up's install
 ```
+
+Root cause of the intermittent startup failure: a freshly booted, CPU-starved
+diorite (seen on 2-vCPU CI runners, reproducible locally with `taskset -c 0`)
+can reset during the first install ("Safely rebooted due to Event Queue Full")
+before the app starts. It hits any install within about 20–30 s of a boot, so
+the warm-up waits until the firmware has been up 60 s before installing and
+reports any retry. Do not shorten that wait. The runner also retries startup
+once if the firmware resets during its own install (`startup_retry` in
+`report.json`); a second reset, or any failure without a reset, still fails.
 
 The runner also fails with `App/emulator error` when the log contains any
 "error", including the phone simulator's `Phone geolocation failed: unknown error`.
@@ -60,18 +71,22 @@ python3 test/emulator/run.py --tier comprehensive    # release tier
 - Each platform takes several minutes; the full gate is long. Run it in the
   background and do other work while it runs.
 - Reports go to `build/emulator-tests` (or `--output`). Only failures keep logs
-  and screenshots. The clock-change quarantine is reported as skipped, not passed.
+  and screenshots. A clock-change quarantine (none is active) is reported as
+  skipped, not passed.
 - On Linux with user namespaces, `python3 test/emulator/parallel.py --tier sanity --jobs 2`
   runs isolated workers in parallel. It needs `unshare`, `bwrap` and `ip`.
-- A fresh diorite emulator sometimes resets during install with SDK 4.44. Rerun
-  that platform before treating it as a real failure.
-- Release/chalk can stop answering after an app restart at a new UTC time
-  followed by catalog switches (`send-app-message failed`, and the failure
-  screenshot shows the watch reset to "Install an app to continue"). This also
-  happens on `main`; see `test/emulator/clock-change-issue.md`. Before blaming a
-  change, run the same suite on a base PBW (built from the base commit) on a
-  freshly started emulator (`pebble kill` first). A crashed emulator can make the
-  next run fail with `Emulator log connection exited unexpectedly`.
+- Warm up with `warmup.py` before a run. If a run still fails, read the
+  `diagnostics:` line (or `report.json` `diagnostics.verdict`) and `console.log`
+  in the failure directory before blaming the change. An "emulator reset"
+  verdict at startup is an emulator issue: rerun that platform.
+- On the 64 KB watches the app stack is only about 2 KB, and firmware resource
+  reads and text drawing run on it. A watch that stops answering
+  (`send-app-message failed`) or resets to "Install an app to continue" after a
+  UTC change or catalog switch points to a stack overflow (#71). Keep large
+  locals out of functions that stay on the stack during ephemeris reads. Before
+  blaming a change, run the same suite on a base PBW (built from the base commit)
+  on a freshly started emulator (`pebble kill` first). A crashed emulator can make
+  the next run fail with `Emulator log connection exited unexpectedly`.
 
 ## 3. What to run for a change
 

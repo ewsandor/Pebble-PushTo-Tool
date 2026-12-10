@@ -73,7 +73,7 @@ Repeat with `--emulator <platform>` for each platform in `targetPlatforms` in pa
   quote glob patterns such as `--case 'horizons-00?'`. Use `--pbw path/to/app.pbw`
   with one mode to reuse a build. Focused runs do not replace the full gates.
 - Reports persist on success and failure; only failures retain logs/screenshots.
-  The existing clock-change quarantine is reported as skipped, not passed.
+  A clock-change quarantine (none is active) is reported as skipped, not passed.
   GitHub Actions runs each platform/mode on a separate runner in parallel.
 - Release store screenshots use `test/emulator/store_screenshots.py`; fixture
   details and the local command are in the README. They run after the GitHub
