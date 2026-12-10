@@ -54,7 +54,7 @@ def worker_command(workspace, home, result, sdk, platform, mode, args):
     runner = ["python3", "test/emulator/run.py", "--tier", args.tier,
               "--mode", mode, "--platform", platform,
               "--pbw", f"/tmp/workspace/build/parallel-packages/{mode}.pbw",
-              "--output", "/tmp/results"]
+              "--output", "/tmp/results", "--skip-install"]
     for pattern in args.case:
         runner += ["--case", pattern]
     for group in args.group:
@@ -76,14 +76,9 @@ def worker_command(workspace, home, result, sdk, platform, mode, args):
         "--unsetenv", "TMPDIR", "--unsetenv", "PYTHONPATH",
         "--chdir", "/tmp/workspace", "--",
         "sh", "-c",
-        'pebble emu-set-location --emulator "$1" --vnc 40 -105 && '
-        'reply=$(printf "%s\\n" '
-        '\'pebble.send_and_read(protocol.AppRunState(data=protocol.AppRunStateRequest()), '
-        'protocol.AppRunState, timeout=15); print("TEST_WATCH_READY")\' '
-        '| pebble repl --emulator "$1" --vnc) && '
-        'printf "%s\\n" "$reply" && '
-        'printf "%s\\n" "$reply" | grep -qx "TEST_WATCH_READY" && '
-        'shift && exec "$@"',
+        'python3 test/emulator/warmup.py --platform "$1" '
+        f'--pbw /tmp/workspace/build/parallel-packages/{mode}.pbw '
+        '--report /tmp/results/warmup.json && shift && exec "$@"',
         "sh", platform, *runner,
     ]
 

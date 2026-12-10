@@ -1484,6 +1484,29 @@ rise/set search's reported C frames did not grow with LTO. Catalog navigation us
 storage for its candidate and search result to avoid overflowing the small app stack during
 ephemeris calculations.
 
+PebbleOS gives a native app only a 2,048 B task stack (including the MPU guard), and syscalls such
+as `resource_load_byte_range` run privileged on that same stack. An overflow inside a syscall is a
+kernel fault that reboots the whole watch rather than ending the app (issue #66). The ephemeris
+reads were the deepest path: a release stack high-water probe (firmware painted below `main`)
+measured 1,872 B on basalt and 1,840 B on emery while scrolling the Sol System list after a
+location update; padding the read by 192 B made the basalt emulator hard-fault and reboot. To keep
+frames small, `astro_ephemeris_position` is split into `noinline` per-body helpers, the Pluto read
+buffer holds 2 terms, `step_may_be_slow` and `init` are `noinline`, and the draw scratch buffers
+in `main_window.c` are static. Static worst-case depth down to the read call dropped from 1,416 B
+to 944 B from the navigation handler (basalt); measured peaks fell to 1,672 B (basalt) and 1,704 B
+(emery), and a 320 B pad on the read no longer reboots (peak 1,984 B). Release `.text` grew by
+704 B (flint, +56 B `.bss`). Keep new frames on these paths small and re-measure after changes.
+
+The same overflow made a running app stop answering, or the watch reset, after a live UTC change
+([#71](https://github.com/ewsandor/Pebble-PushTo-Tool/issues/71)): the minute tick then
+recalculates the position uncached, and the firmware read ran into the stack guard (on Basalt,
+the stack is 0x20018020–0x20018800, just below the app image; the fault was reported while
+saving the app's context). On top of the changes above, the horizontal-coordinate,
+elevation-filter and fixed-object helpers are `noinline`, so their locals are not live during the
+reads. That lowers static depth to the read by another 88–112 B (release basalt: minute tick
+912 B to 800 B, navigation 968 B to 880 B) for about 100 B of `.text`. The `live-clock-change`
+emulator case is no longer quarantined on any platform or mode.
+
 Pebble SDK 4.44 linked `.text` sizes after this change were 58,904 B (basalt), 58,584 B
 (chalk), 58,904 B (diorite), 59,056 B (emery), 59,008 B (flint), and 59,016 B (gabbro).
 No production C source changed, so the Moon-table change has a measured `.text` delta of 0 B;
@@ -1501,27 +1524,49 @@ firmware-specific. The 64 KB targets have a tight heap budget; further growth re
 | `app_resources.pbpack` (all registered app resources, including icons; Pebble SDK 4.44) | 123,995 B |
 | Pebble resource limit | 256 KB |
 
+Libm-free `exp`/`log`/`log10` on the 64 KB targets: under `ASTRO_LOW_MEMORY`, `astro_exp`,
+`astro_log` and `astro_log10` (`astro.c`) replace newlib's `exp`, `log`, `log10`, so
+`__ieee754_exp/log/log10`, `__math_uflow` and `__math_oflow` are no longer linked on flint, basalt,
+chalk and diorite (verified with `arm-none-eabi-nm`). Emery and Gabbro wrap the real libm
+functions unchanged. They serve the refraction pressure and every magnitude calculation, including
+the minor-planet H-G phase function. The replacements use exponent-bit manipulation, an
+`atanh` series for `log` and a ln 2 range reduction plus a Taylor polynomial for `exp`. Host
+sweeps (`test/astro/test_math.c`) against libm observed: `log`/`log10` max scaled error 4.4e-16
+over 1e-300..1e300 and 1.1e-16 absolute on [0.5, 2]; `exp` max relative error 4.4e-16 over
+[-708, 709.7]; refraction pressure 2.3e-13 hPa over -500..12000 m; `5*log10(r*Δ)` 3.6e-15 mag;
+H-G phase term 2.7e-15 mag. Release `.text` (SDK 4.44) before to after: flint 55,440 B to
+53,592 B (-1,848 B), basalt 55,336 B to 53,488 B, diorite 55,336 B to 53,488 B, chalk 54,976 B to
+53,128 B (each -1,848 B); emery 59,232 B and gabbro 59,112 B are unchanged (libm wrappers only).
+The new functions are leaf functions with 40 B frames that run only for magnitude and refraction,
+not under the ephemeris resource reads, so the critical stack path does not grow.
+The removed libm code was about 2.6 KB; the replacements are about
+0.6 KB. Compiling out the minor-planet code is tracked separately (#83).
+
 **Own range-reduced sin/cos/tan (issue #27).** The app no longer links newlib's `sin`, `cos`
 or `tan`. These pull in `__ieee754_rem_pio2`, `__kernel_rem_pio2`, `__kernel_sin`, `__kernel_cos`,
 their tables and `scalbn`, an arbitrary-size argument reduction the app never needs.
 `astro_sincos`, `astro_sin`, `astro_cos` and `astro_tan` in `astro.c` use a Cody-Waite reduction
 and Taylor polynomials (maximum absolute error 1.1e-16 against libm for |x| <= 1e5; host test
 `test_sincos`). Inverse functions and `sqrt` remain libm. Measured with Pebble SDK 4.44 release
-builds, before (commit ea7510b) and after:
+builds, before (commit 64725f8, which includes the `exp`/`log` change above) and after:
 
 | Platform | `.text` before | `.text` after | Saving | Free heap at load before | after |
 |---|---:|---:|---:|---:|---:|
-| flint | 54,592 B | 50,160 B | 4,432 B | 6,624 B | 11,056 B |
-| basalt | 54,488 B | 50,056 B | 4,432 B | 6,732 B | 11,164 B |
-| diorite | 54,488 B | 50,056 B | 4,432 B | 6,732 B | 11,164 B |
-| chalk | 54,112 B | 49,680 B | 4,432 B | 7,108 B | 11,540 B |
-| emery | 58,376 B | 53,840 B | 4,536 B | 68,392 B | 72,928 B |
-| gabbro | 58,224 B | 53,688 B | 4,536 B | 68,544 B | 73,080 B |
+| flint | 53,592 B | 49,160 B | 4,432 B | 7,580 B | 12,012 B |
+| basalt | 53,488 B | 49,056 B | 4,432 B | 7,688 B | 12,120 B |
+| diorite | 53,488 B | 49,056 B | 4,432 B | 7,688 B | 12,120 B |
+| chalk | 53,128 B | 48,696 B | 4,432 B | 8,040 B | 12,472 B |
+| emery | 59,232 B | 54,696 B | 4,536 B | 67,484 B | 72,020 B |
+| gabbro | 59,112 B | 54,576 B | 4,536 B | 67,564 B | 72,100 B |
 
-The Flint debug build in the emulator logged **6,300 B free heap after startup** with this change.
 Rise/set times and positions are unchanged within 3e-13 degrees on the full dump comparison. The
 §12.1 trig-cost estimates are unchanged. The build workflow fails if a libm trig symbol is linked
-again.
+again. Static stack analysis (`pebble-stack` skill, release LTO, basalt and emery): the deepest
+chain to the ephemeris resource read stays at 856 B. The Pluto series calls `astro_sin` and
+`astro_cos` separately because `astro_sincos`'s out-parameters added 16 B to `pluto_heliocentric`,
+whose frame is live under that read. The deepest chain overall grows by 80 B (936 B to 1,016 B on
+basalt) where `spherical_vector` calls `astro_cos`. No syscall runs below it, and the libm frames
+it replaces were not counted by the analysis.
 
 ### 12.3 Power
 

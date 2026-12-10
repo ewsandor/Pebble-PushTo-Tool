@@ -451,6 +451,129 @@ class RunnerTests(unittest.TestCase):
                     else:
                         emulator.check(case, objects, live_clock=False)
 
+    def test_startup_failure_records_diagnostics_and_prints_tails(self):
+        for resets, alive, captured, verdict in (
+                (1, True, True, "emulator reset"),
+                (0, False, True, "emulator process exited"),
+                (0, True, True, "no emulator reset: log connection dropped or app error"),
+                (None, True, False, "unknown: console not captured")):
+            with self.subTest(verdict=verdict), tempfile.TemporaryDirectory() as directory:
+                output = Path(directory)
+                pbw = output / "release.pbw"
+                with zipfile.ZipFile(pbw, "w") as archive:
+                    archive.writestr("appinfo.json", json.dumps({"uuid": "test", "appKeys": {}}))
+
+                class FakeConsole:
+                    connected = captured
+
+                    def __init__(self, platform, path):
+                        self.path = path
+
+                    def start(self):
+                        self.path.write_bytes(b"Booting firmware\n" * (resets or 0))
+
+                    def stop(self):
+                        pass
+
+                    def boots(self):
+                        return resets or 0
+
+                    def reset_reasons(self):
+                        return ["Safely rebooted due to Event Queue Full"] if resets else []
+
+                with patch.object(run.emulator_state, "ConsoleCapture", FakeConsole), \
+                     patch.object(run.emulator_state, "qemu_alive", return_value=alive), \
+                     patch.object(run, "command"), patch.object(run, "catalogs"), \
+                     patch.object(run, "reference_cases", return_value=[]), \
+                     patch.object(run, "INTERACTIONS", {}), \
+                     patch.object(run.Emulator, "screenshot"):
+                    def failing_start(emulator, restart=False):
+                        emulator.qemu_was_running = True
+                        emulator.console = FakeConsole("diorite", emulator.output / "console.log")
+                        emulator.console.start()
+                        emulator.log_path.write_text("app log line\n")
+                        emulator.commands.write("pebble install\n")
+                        raise RuntimeError("Emulator log connection exited unexpectedly")
+
+                    stdout = io.StringIO()
+                    args = argparse.Namespace(pbw=pbw, tier="sanity", mode="release")
+                    with patch.object(run.Emulator, "start", failing_start), \
+                         patch.object(run.warmup, "wait_until_ready") as ready, \
+                         patch.object(run.time, "sleep"), \
+                         redirect_stdout(stdout):
+                        with self.assertRaises(AssertionError):
+                            run.run_suite(args, {"pebble": {"uuid": "test"}},
+                                          ["diorite"], output)
+                text = stdout.getvalue()
+                # Only a firmware reset earns the single startup retry.
+                self.assertEqual(ready.call_count, 1 if resets else 0)
+                self.assertEqual(text.count("retrying startup once"), 1 if resets else 0)
+                self.assertIn(f"release/diorite: diagnostics: {verdict} (stage startup, "
+                              f"qemu alive {alive}, firmware resets {resets})", text)
+                self.assertEqual("reset reason: Safely rebooted" in text, bool(resets))
+                self.assertIn("--- app.log (last 30 lines) ---\napp log line", text)
+                self.assertIn("--- commands.log (last 30 lines) ---\npebble install", text)
+                report = json.loads((output / "sanity/release/diorite/report.json").read_text())
+                self.assertEqual(report["diagnostics"]["stage"], "startup")
+                self.assertEqual(report["diagnostics"]["verdict"], verdict)
+                self.assertEqual(report["diagnostics"]["console_captured"], captured)
+                self.assertIn("console.log", report["evidence"])
+
+    def test_startup_retries_once_after_a_firmware_reset_then_passes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            pbw = output / "release.pbw"
+            with zipfile.ZipFile(pbw, "w") as archive:
+                archive.writestr("appinfo.json", json.dumps({"uuid": "test", "appKeys": {}}))
+            starts = []
+
+            def start(emulator, restart=False):
+                starts.append(restart)
+                emulator.console = SimpleNamespace(
+                    connected=True, boots=lambda: 1, stop=lambda: None,
+                    reset_reasons=lambda: ["Safely rebooted due to Event Queue Full"])
+                emulator.qemu_was_running = True
+                emulator.log_path.write_text("log\n")
+                if not restart:
+                    raise RuntimeError("Emulator log connection exited unexpectedly")
+
+            stdout = io.StringIO()
+            args = argparse.Namespace(pbw=pbw, tier="sanity", mode="release")
+            with patch.object(run, "command"), patch.object(run, "catalogs"), \
+                 patch.object(run, "reference_cases", return_value=[]), \
+                 patch.object(run, "INTERACTIONS", {}), \
+                 patch.object(run.Emulator, "start", start), \
+                 patch.object(run.Emulator, "check_clock_change",
+                              lambda *_: {"case": "live-clock-change"}), \
+                 patch.object(run.warmup, "wait_until_ready"), \
+                 patch.object(run.time, "sleep") as sleep, redirect_stdout(stdout):
+                run.run_suite(args, {"pebble": {"uuid": "test"}}, ["diorite"], output)
+            self.assertEqual(starts, [False, True])
+            sleep.assert_any_call(run.warmup.MIN_UPTIME)
+            self.assertIn("release/diorite: firmware reset during startup", stdout.getvalue())
+            report = json.loads((output / "sanity/release/diorite/report.json").read_text())
+            self.assertTrue(report["success"])
+            self.assertEqual(report["startup_retry"]["firmware_resets"], 1)
+            self.assertEqual(report["startup_retry"]["reset_reasons"],
+                             ["Safely rebooted due to Event Queue Full"])
+
+    def test_emulator_does_not_count_the_initial_boot_as_a_reset(self):
+        with tempfile.TemporaryDirectory() as directory:
+            emulator = run.Emulator("diorite", Path("x.pbw"), Path(directory),
+                                    {"appKeys": {}, "uuid": "test"})
+            try:
+                console = SimpleNamespace(connected=True, boots=lambda: 1)
+                emulator.console = console
+                emulator.qemu_was_running = False
+                self.assertEqual(emulator.firmware_resets(), 0)
+                emulator.qemu_was_running = True
+                self.assertEqual(emulator.firmware_resets(), 1)
+                emulator.console = SimpleNamespace(connected=False, boots=lambda: 1)
+                self.assertIsNone(emulator.firmware_resets())
+            finally:
+                emulator.console = None
+                emulator.close()
+
     def test_only_failure_evidence_is_retained(self):
         for failure in (False, True):
             with self.subTest(failure=failure), tempfile.TemporaryDirectory() as directory:
@@ -470,6 +593,7 @@ class RunnerTests(unittest.TestCase):
                     def start(self):
                         self.log_path.write_text("logs")
                         (self.output / "commands.log").write_text("commands")
+                        (self.output / "console.log").write_text("console")
 
                     def check_clock_change(self, case, objects):
                         return {"case": "live-clock-change"}
@@ -490,6 +614,8 @@ class RunnerTests(unittest.TestCase):
                 with patch.object(run, "command"), patch.object(run, "catalogs"), \
                      patch.object(run, "reference_cases", return_value=cases), \
                      patch.object(run, "INTERACTIONS", {}), \
+                     patch.object(run, "CLOCK_CHANGE_QUARANTINE",
+                                  {("release", "basalt"): "https://example.invalid/issue"}), \
                      patch.object(run, "Emulator", FakeEmulator):
                     if failure:
                         with self.assertRaisesRegex(AssertionError, "bad pointing"):
@@ -505,6 +631,7 @@ class RunnerTests(unittest.TestCase):
                 self.assertEqual((result / "second.png").exists(), failure)
                 self.assertEqual((result / "app.log").exists(), failure)
                 self.assertEqual((result / "commands.log").exists(), failure)
+                self.assertEqual((result / "console.log").exists(), failure)
                 flint = output / "sanity/release/flint"
                 self.assertTrue(json.loads((flint / "report.json").read_text())["success"])
                 self.assertFalse((flint / "app.log").exists())

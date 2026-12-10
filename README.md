@@ -330,6 +330,52 @@ python3 test/emulator/run.py --tier comprehensive --mode release --platform chal
   --group navigation --group filters
 ```
 
+Emulator warm-up and failure diagnostics. Root cause of the intermittent
+`Emulator log connection exited unexpectedly` failures: a freshly booted,
+CPU-starved Diorite (seen on 2-vCPU CI runners, reproducible locally with
+`taskset -c 0`) can reset during the first install ("Safely rebooted due to
+Event Queue Full") before the app starts. CI and the parallel workers therefore
+start every emulator with `warmup.py`, which sets the phone location (this
+boots the emulator), then retries only the initial `pebble install` (default 4
+attempts) and prints every retry:
+
+```sh
+python3 test/emulator/warmup.py --platform diorite --pbw build/Pebble-PushTo-Tool.pbw \
+  --report build/warmup.json   # optional --location LAT LON (default 40 -105), --attempts N
+```
+
+The reset hits an install made within about 20–30 s of a firmware boot,
+including the runner's own install after a quick warm-up, so every install
+waits until the firmware has been up 60 s, watching the console; a reboot
+restarts that wait. An install during which the firmware rebooted does not
+count as success. Between attempts it restarts the emulator (`pebble kill`, then boots it again)
+when QEMU died, a command hung for 120 s, the boot step failed, or an install
+failed without a firmware reboot (after repeated resets the diorite firmware
+can stay stuck).
+After a firmware reboot it polls the watch until it answers (up to 90 s) and
+lets it settle for 5 s; otherwise it waits 5 s. The report lists each attempt's duration,
+return code, QEMU liveness, firmware boots and reset reasons. In CI, the runner's
+own `pebble install --logs` right after the warm-up reset diorite in about a
+quarter of jobs (a plain warm-up install: about 1 in 20), so CI and the
+parallel workers pass `--skip-install`: the runner attaches `pebble logs` and
+restarts the app the warm-up installed instead of reinstalling it. Use it only
+with the `--pbw` that `warmup.py` just installed. As a backstop, the runner
+retries `start()` once,
+only when the console shows a firmware reset and before any case runs; it
+prints the retry and records it as `startup_retry` in `report.json`. It never
+retries test cases, and app errors and crashes (which do not reboot the
+firmware) still fail.
+
+When a runner case fails, `report.json` has a `diagnostics` object (`stage`
+`startup` or `case`, `qemu_alive`, `firmware_resets`, `reset_reasons`,
+`console_captured`, `verdict`) and the job log prints a
+`diagnostics: <verdict>` line followed by the tails of `app.log` and
+`commands.log`. The verdict is `emulator reset`, `emulator process exited`,
+`no emulator reset: log connection dropped or app error`, or `unknown: console
+not captured`. The runner records the firmware debug console in `console.log`
+(kept as failure evidence, deleted on success); a firmware boot prints
+`Booting firmware`.
+
 On Linux, `test/emulator/parallel.py` can run platform/mode combinations in
 parallel without Docker or downloading an image. It requires `unshare` (from
 util-linux), `bwrap` (Bubblewrap), `ip` (iproute2), and permission to create
@@ -363,10 +409,10 @@ results; `workers/<mode>/<platform>/` contains the normal runner reports and
 state are discarded after the run. As with the serial suite, quarantined cases
 are reported as skipped, not passed.
 
-With SDK 4.44, a fresh Diorite emulator has intermittently reset during app
-installation. The worker reports this as a failure rather than retrying it;
-rerun the affected platform to distinguish a transient installation failure
-from a repeatable test failure.
+Each worker boots its emulator with `test/emulator/warmup.py` before the runner
+starts (see above), and writes `warmup.json` next to its reports. A failure
+after warm-up is reported with diagnostics; neither the worker nor the runner
+retries test cases.
 
 `--case` accepts a case name or a quoted shell-style glob. `--group` selects
 `pointing`, `clock`, `navigation`, `weather`, `display`, or `filters`. Both
@@ -404,13 +450,15 @@ not OCR: screenshot ink/geometry checks apply to coordinate rows and rectangular
 main-screen spacing, not banner or optional-field text. Chalk intentionally has
 no event/magnitude footer or temperature text, although their screen state is
 still checked.
-Both tiers also check that a running app survives a backward UTC clock change.
-That regression is explicitly quarantined for release/Basalt, Chalk and Diorite,
-and debug/Basalt and Chalk, due to a
-[known clock-change failure](test/emulator/clock-change-issue.md). The linked issue
-draft must be filed, and the test must be re-enabled before that bug can close.
-Their reference and screenshot cases remain active: fixture time is set while
-the app is stopped, then the app is relaunched without retrying failed checks.
+Both tiers also check that a running app survives backward and large forward UTC
+clock changes, on every platform and mode. This `live-clock-change` regression
+covers [#71](https://github.com/ewsandor/Pebble-PushTo-Tool/issues/71): the
+recalculation after a clock change overflowed the roughly 2 KB app stack of the
+64 KB watches. A platform/mode listed in `CLOCK_CHANGE_QUARANTINE`
+(`test/emulator/run.py`) skips the case with its issue link; none is listed.
+For a quarantined entry, reference and screenshot cases remain active: fixture time
+is set while the app is stopped, then the app is relaunched without retrying
+failed checks.
 The runner retries a screenshot once if the Pebble CLI reports a screenshot
 protocol timeout; both attempts are recorded in the command log. Other failures
 and failed image checks are not retried. Retries are also printed to the console,
@@ -433,8 +481,8 @@ flag, no persistent buffers or heap
 allocations, and no capture logging during normal operation. Errors retain an
 `ASTRO_ERROR` marker in both modes so the CLI cannot hide their severity.
 Code also occupies RAM on the smaller watches: current release builds use about
-58 KB of their 64 KB budget (roughly 6.5 KB heap available), versus about 54 KB
-before capture/error logging. Debug Flint has roughly 3.3 KB of heap available.
+59 KB of their 64 KB budget (roughly 5.8 KB heap available), versus about 54 KB
+before capture/error logging. Debug Flint has roughly 2.2 KB of heap available.
 Check the SDK's per-platform memory report when changing instrumentation.
 The runner fails on app errors, missing responses, wrong selections, malformed
 coordinates, pointing outside tolerance, blank coordinate regions, overlapping

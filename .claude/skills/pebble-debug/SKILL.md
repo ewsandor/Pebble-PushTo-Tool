@@ -35,6 +35,14 @@ meant for people.
   2. **A cold boot**: the first install after `pebble kill` can time out while
      the firmware boots. Run the same install again; the second attempt
      normally succeeds.
+     Use `python3 test/emulator/warmup.py --platform $P --pbw <pbw>` to boot
+     and install reliably before driving the app; it retries the install and
+     prints each retry. Cause: a freshly booted, CPU-starved diorite (seen on
+     2-vCPU CI runners, reproducible locally with `taskset -c 0`) can reset
+     during the first install ("Event Queue Full") before the app starts.
+  - In `/tmp/pb-emulator.json`, `qemu.serial` is the firmware debug console (a
+     single-client TCP port; a reboot prints `Booting firmware`) and
+     `qemu.monitor` accepts `system_reset` to reboot the watch.
 - The emulator state (settings, selection) persists between installs.
 
 - **No phone location**: pypkjs finds its location from the public IP through

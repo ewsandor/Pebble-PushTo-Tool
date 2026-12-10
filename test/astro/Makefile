@@ -18,12 +18,15 @@ references: $(OUT)/test_core $(OUT)/test_horizons $(OUT)/pointing_reference $(EP
 
 test: $(OUT)/test_core $(OUT)/test_ephemeris $(OUT)/test_horizons \
       $(OUT)/test_accuracy_full $(OUT)/test_accuracy_low \
+      $(OUT)/test_math_full $(OUT)/test_math_low \
       $(OUT)/test_moon_truncation $(OUT)/test_log_release $(OUT)/test_log_debug \
       $(EPHEMERIS) $(FULL_EPHEMERIS)
 	$(OUT)/test_core
 	$(OUT)/test_ephemeris $(EPHEMERIS) $(FULL_EPHEMERIS)
 	$(OUT)/test_horizons $(EPHEMERIS)
 	python3 test_accuracy.py $(OUT)/test_accuracy_full $(OUT)/test_accuracy_low $(EPHEMERIS)
+	$(OUT)/test_math_full
+	$(OUT)/test_math_low
 	$(OUT)/test_moon_truncation $(EPHEMERIS) $(FULL_EPHEMERIS)
 	$(OUT)/test_log_release
 	$(OUT)/test_log_debug
@@ -44,6 +47,12 @@ $(OUT)/test_accuracy_full: test_accuracy.c $(SOURCE)/astro.c $(SOURCE)/events.c 
 	$(CC) $(CFLAGS) $(filter %.c,$^) $(LDLIBS) -o $@
 
 $(OUT)/test_accuracy_low: test_accuracy.c $(SOURCE)/astro.c $(SOURCE)/events.c $(SOURCE)/ephemeris.c $(SOURCE)/astro.h $(SOURCE)/events.h $(SOURCE)/ephemeris.h | $(OUT)
+	$(CC) $(CFLAGS) -DASTRO_LOW_MEMORY $(filter %.c,$^) $(LDLIBS) -o $@
+
+$(OUT)/test_math_full: test_math.c $(SOURCE)/astro.c $(SOURCE)/astro.h | $(OUT)
+	$(CC) $(CFLAGS) $(filter %.c,$^) $(LDLIBS) -o $@
+
+$(OUT)/test_math_low: test_math.c $(SOURCE)/astro.c $(SOURCE)/astro.h | $(OUT)
 	$(CC) $(CFLAGS) -DASTRO_LOW_MEMORY $(filter %.c,$^) $(LDLIBS) -o $@
 
 $(OUT)/test_moon_truncation: test_moon_truncation.c $(SOURCE)/astro.c $(SOURCE)/events.c $(SOURCE)/ephemeris.c $(SOURCE)/astro.h $(SOURCE)/events.h $(SOURCE)/ephemeris.h | $(OUT)
