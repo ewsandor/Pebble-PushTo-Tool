@@ -60,18 +60,20 @@ python3 test/emulator/run.py --tier comprehensive    # release tier
 - Each platform takes several minutes; the full gate is long. Run it in the
   background and do other work while it runs.
 - Reports go to `build/emulator-tests` (or `--output`). Only failures keep logs
-  and screenshots. The clock-change quarantine is reported as skipped, not passed.
+  and screenshots. A clock-change quarantine (none is active) is reported as
+  skipped, not passed.
 - On Linux with user namespaces, `python3 test/emulator/parallel.py --tier sanity --jobs 2`
   runs isolated workers in parallel. It needs `unshare`, `bwrap` and `ip`.
 - A fresh diorite emulator sometimes resets during install with SDK 4.44. Rerun
   that platform before treating it as a real failure.
-- Release/chalk can stop answering after an app restart at a new UTC time
-  followed by catalog switches (`send-app-message failed`, and the failure
-  screenshot shows the watch reset to "Install an app to continue"). This also
-  happens on `main`; see `test/emulator/clock-change-issue.md`. Before blaming a
-  change, run the same suite on a base PBW (built from the base commit) on a
-  freshly started emulator (`pebble kill` first). A crashed emulator can make the
-  next run fail with `Emulator log connection exited unexpectedly`.
+- On the 64 KB watches the app stack is only about 2 KB, and firmware resource
+  reads and text drawing run on it. A watch that stops answering
+  (`send-app-message failed`) or resets to "Install an app to continue" after a
+  UTC change or catalog switch points to a stack overflow (#71). Keep large
+  locals out of functions that stay on the stack during ephemeris reads. Before
+  blaming a change, run the same suite on a base PBW (built from the base commit)
+  on a freshly started emulator (`pebble kill` first). A crashed emulator can make
+  the next run fail with `Emulator log connection exited unexpectedly`.
 
 ## 3. What to run for a change
 

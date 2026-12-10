@@ -6,6 +6,11 @@
 #define ASTRO_PI 3.14159265358979323846
 #define ASTRO_DEG (ASTRO_PI / 180.0)
 
+/* Keeps a helper's locals in its own frame. Code that reads resources runs deep in the
+ * ~2 KB app stack of 64 KB watches; inlining helpers merges their locals into one frame
+ * that stays live across those reads. */
+#define ASTRO_NOINLINE __attribute__((noinline))
+
 typedef struct {
   double ra;
   double dec;

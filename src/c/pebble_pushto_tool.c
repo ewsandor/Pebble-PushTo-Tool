@@ -245,6 +245,8 @@ static bool apparent_for(const Catalog *catalog, const CatalogObject *object,
   return true;
 }
 
+static void calculate_horizontal(time_t now);
+
 static void calculate_position_now(bool force) {
   time_t now = time(NULL);
   s_horizontal_valid = false;
@@ -268,6 +270,12 @@ static void calculate_position_now(bool force) {
     s_had_position_error = result.outside_minor_epochs;
     s_current = (PositionCache){.valid = true, .calculated = now, .position = result};
   }
+  calculate_horizontal(now);
+}
+
+/* Separate from the position calculation so its locals are not on the stack during
+ * ephemeris resource reads. */
+static ASTRO_NOINLINE void calculate_horizontal(time_t now) {
   AstroObserver observer;
   if (location_observer(&observer)) {
     s_horizontal_valid = astro_horizontal(astro_julian_day(now), &observer,
@@ -550,6 +558,19 @@ static void save_selection_later(void) {
   }
 }
 
+/* Not inlined into the catalog search, which calculates positions deep in the stack. */
+static ASTRO_NOINLINE bool object_elevation(time_t now, const AstroObserver *observer,
+                                            const AstroEquatorial *position,
+                                            double *elevation_deg) {
+  AstroHorizontal horizontal;
+  if (!astro_horizontal(astro_julian_day(now), observer, position, s_settings.refraction,
+                        temperature_c(now), &horizontal)) {
+    return false;
+  }
+  *elevation_deg = horizontal.elevation_deg;
+  return true;
+}
+
 static SearchStatus find_object(const Catalog *catalog, uint16_t start, int direction,
                                 bool include_start, ObjectSearch *result) {
   ASTRO_LOG_TIMER_START();
@@ -594,14 +615,13 @@ static SearchStatus find_object(const Catalog *catalog, uint16_t start, int dire
     if (s_settings.max_magnitude_enabled && result->position.magnitude_known &&
         result->position.magnitude > s_settings.max_magnitude) continue;
     if (s_settings.min_elevation_enabled && has_location) {
-      AstroHorizontal horizontal;
-      if (!astro_horizontal(astro_julian_day(now), &observer, &result->position.equatorial,
-                            s_settings.refraction, temperature_c(now), &horizontal)) {
+      double elevation_deg;
+      if (!object_elevation(now, &observer, &result->position.equatorial, &elevation_deg)) {
         ASTRO_LOG(APP_LOG_LEVEL_WARNING, "Could not evaluate elevation for %s", result->object.id);
         failed = true;
         continue;
       }
-      if (horizontal.elevation_deg < s_settings.min_elevation) {
+      if (elevation_deg < s_settings.min_elevation) {
         result->notices.skipped_elevation = true;
         continue;
       }
@@ -849,7 +869,8 @@ static void deferred_step(void *context) {
   }
 }
 
-static bool step_may_be_slow(int direction) {
+/* Not inlined: its CatalogObject would otherwise stay on the stack during the step. */
+static ASTRO_NOINLINE bool step_may_be_slow(int direction) {
   if (!s_slow_positions || !s_object_valid || s_catalog.provider != CATALOG_SOLAR_SYSTEM) {
     return false;
   }

@@ -490,6 +490,8 @@ class RunnerTests(unittest.TestCase):
                 with patch.object(run, "command"), patch.object(run, "catalogs"), \
                      patch.object(run, "reference_cases", return_value=cases), \
                      patch.object(run, "INTERACTIONS", {}), \
+                     patch.object(run, "CLOCK_CHANGE_QUARANTINE",
+                                  {("release", "basalt"): "https://example.invalid/issue"}), \
                      patch.object(run, "Emulator", FakeEmulator):
                     if failure:
                         with self.assertRaisesRegex(AssertionError, "bad pointing"):
