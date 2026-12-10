@@ -144,8 +144,8 @@ bool catalog_object(const Catalog *catalog, uint16_t index, CatalogObject *objec
 
 /* Not inlined: fixed-object corrections would otherwise enlarge the frame that stays on the
  * stack during Solar System resource reads. */
-static ASTRO_NOINLINE bool fixed_apparent(const CatalogObject *object, double jd_tt,
-                                          AstroBodyPosition *position) {
+static __attribute__((noinline)) bool fixed_apparent(const CatalogObject *object, double jd_tt,
+                                                      AstroBodyPosition *position) {
   if (!astro_fixed_apparent(jd_tt, object->ra_deg, object->dec_deg,
                             object->pm_ra_mas, object->pm_dec_mas,
                             &position->equatorial)) {

@@ -1484,21 +1484,28 @@ rise/set search's reported C frames did not grow with LTO. Catalog navigation us
 storage for its candidate and search result to avoid overflowing the small app stack during
 ephemeris calculations.
 
-The app stack on the 64 KB watches is about 2 KB (Basalt with SDK 4.44: 0x20018020–0x20018800,
-below the app image), and firmware calls such as `resource_load_byte_range` and text drawing
-run on it. A single `astro_ephemeris_position` frame held every body kind's buffers and
-temporaries (about 600 B) and stayed live through each VSOP read. After a clock change the
-minute tick recalculated the position uncached, the firmware read path ran below it, and the
-process stack overflowed into the stack guard, which the firmware reported as a fault during a
-context switch ([#71](https://github.com/ewsandor/Pebble-PushTo-Tool/issues/71)). Each body kind
-now computes in its own non-inlined frame (`ASTRO_NOINLINE`), Pluto reads two terms per batch,
-and the horizontal, elevation-filter, fixed-object and step-speed helpers keep their locals off
-that path. App frames down to the resource read fell from 1,208 B to 792 B for the minute tick
-and from 1,432 B to 864 B for a button step (release Basalt, static analysis of the linked ELF).
-On the Basalt emulator, a stack painted before live clock changes and a walk through every Solar
-System object kept at least 360 B unused; its deepest point is now firmware text drawing for the
-coordinates, not the ephemeris path. The change
-costs about 400 B of code on each 64 KB platform.
+PebbleOS gives a native app only a 2,048 B task stack (including the MPU guard), and syscalls such
+as `resource_load_byte_range` run privileged on that same stack. An overflow inside a syscall is a
+kernel fault that reboots the whole watch rather than ending the app (issue #66). The ephemeris
+reads were the deepest path: a release stack high-water probe (firmware painted below `main`)
+measured 1,872 B on basalt and 1,840 B on emery while scrolling the Sol System list after a
+location update; padding the read by 192 B made the basalt emulator hard-fault and reboot. To keep
+frames small, `astro_ephemeris_position` is split into `noinline` per-body helpers, the Pluto read
+buffer holds 2 terms, `step_may_be_slow` and `init` are `noinline`, and the draw scratch buffers
+in `main_window.c` are static. Static worst-case depth down to the read call dropped from 1,416 B
+to 944 B from the navigation handler (basalt); measured peaks fell to 1,672 B (basalt) and 1,704 B
+(emery), and a 320 B pad on the read no longer reboots (peak 1,984 B). Release `.text` grew by
+704 B (flint, +56 B `.bss`). Keep new frames on these paths small and re-measure after changes.
+
+The same overflow made a running app stop answering, or the watch reset, after a live UTC change
+([#71](https://github.com/ewsandor/Pebble-PushTo-Tool/issues/71)): the minute tick then
+recalculates the position uncached, and the firmware read ran into the stack guard (on Basalt,
+the stack is 0x20018020–0x20018800, just below the app image; the fault was reported while
+saving the app's context). On top of the changes above, the horizontal-coordinate,
+elevation-filter and fixed-object helpers are `noinline`, so their locals are not live during the
+reads. That lowers static depth to the read by another 88–112 B (release basalt: minute tick
+912 B to 800 B, navigation 968 B to 880 B) for about 100 B of `.text`. The `live-clock-change`
+emulator case is no longer quarantined on any platform or mode.
 
 Pebble SDK 4.44 linked `.text` sizes after this change were 58,904 B (basalt), 58,584 B
 (chalk), 58,904 B (diorite), 59,056 B (emery), 59,008 B (flint), and 59,016 B (gabbro).

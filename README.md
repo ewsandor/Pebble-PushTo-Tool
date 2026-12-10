@@ -481,8 +481,8 @@ flag, no persistent buffers or heap
 allocations, and no capture logging during normal operation. Errors retain an
 `ASTRO_ERROR` marker in both modes so the CLI cannot hide their severity.
 Code also occupies RAM on the smaller watches: current release builds use about
-59 KB of their 64 KB budget (roughly 6 KB heap available), versus about 54 KB
-before capture/error logging. Debug Flint has roughly 2.8 KB of heap available.
+59 KB of their 64 KB budget (roughly 5.8 KB heap available), versus about 54 KB
+before capture/error logging. Debug Flint has roughly 2.2 KB of heap available.
 Check the SDK's per-platform memory report when changing instrumentation.
 The runner fails on app errors, missing responses, wrong selections, malformed
 coordinates, pointing outside tolerance, blank coordinate regions, overlapping

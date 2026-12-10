@@ -16,7 +16,7 @@
 #define MOON_LATITUDE_SIZE 8u
 #define PLUTO_TERM_SIZE 52u
 #define READ_TERMS 4u  // Limit stack use on 64 KB color watches.
-#define PLUTO_READ_TERMS 2u  // Pluto terms are larger; keep its buffer near the others.
+#define PLUTO_READ_TERMS 2u  // Pluto terms are 52 B each; see issue #66.
 
 typedef struct {
   double x, y, z;
@@ -27,6 +27,11 @@ typedef struct {
 } Spherical;
 
 #define wrap astro_wrap
+
+/* PebbleOS gives native apps a 2 KB stack, and the resource reads here run as privileged
+ * syscalls: overflowing during one reboots the watch (issue #66). Body-specific work is kept
+ * out of line so that only a small frame sits under those reads. */
+#define EPHEMERIS_NOINLINE __attribute__((noinline))
 
 static double clamp_unit(double value) {
   return fmax(-1.0, fmin(1.0, value));
@@ -77,8 +82,8 @@ bool astro_ephemeris_init(AstroEphemeris *ephemeris, AstroResourceRead read,
   return isfinite(ephemeris->first_epoch);
 }
 
-static ASTRO_NOINLINE bool vsop(const AstroEphemeris *ephemeris, unsigned planet,
-                                double jd_tt, Spherical *result) {
+static bool vsop(const AstroEphemeris *ephemeris, unsigned planet, double jd_tt,
+                 Spherical *result) {
   if (!ephemeris || !ephemeris->read || planet >= 8 || !isfinite(jd_tt)) {
     return false;
   }
@@ -159,7 +164,7 @@ static Vector equatorial_ecliptic(AstroEquatorial position, double obliquity) {
                   -y * sin(obliquity) + z * cos(obliquity)};
 }
 
-static Vector earth_j2000(Spherical earth, double jd_tt) {
+static EPHEMERIS_NOINLINE Vector earth_j2000(Spherical earth, double jd_tt) {
   double dpsi, deps, epsilon;
   astro_nutation(jd_tt, &dpsi, &deps, &epsilon);
   AstroEquatorial equatorial = ecliptic_equatorial(earth, epsilon);
@@ -187,9 +192,8 @@ static double moon_eccentricity_factor(int8_t m, double e) {
   return m == 0 ? 1 : (m == 1 || m == -1 ? e : e * e);
 }
 
-ASTRO_NOINLINE bool astro_moon_ecliptic(const AstroEphemeris *ephemeris, double jd_tt,
-                                        double *longitude, double *latitude,
-                                        double *distance_km) {
+bool astro_moon_ecliptic(const AstroEphemeris *ephemeris, double jd_tt, double *longitude,
+                         double *latitude, double *distance_km) {
   // Meeus chapter 47; tables 47.A/47.B are streamed from the ephemeris resource
   // (coefficients via Sonia Keys' MIT-licensed meeus package).
   if (!ephemeris || !ephemeris->read || !isfinite(jd_tt)) {
@@ -255,8 +259,8 @@ ASTRO_NOINLINE bool astro_moon_ecliptic(const AstroEphemeris *ephemeris, double 
   return isfinite(*longitude) && isfinite(*latitude) && isfinite(*distance_km);
 }
 
-static ASTRO_NOINLINE bool pluto_heliocentric(const AstroEphemeris *ephemeris,
-                                              double jd_tt, Spherical *result) {
+static EPHEMERIS_NOINLINE bool pluto_heliocentric(const AstroEphemeris *ephemeris,
+                                                  double jd_tt, Spherical *result) {
   // Meeus chapter 37; table 37.A is streamed from the ephemeris resource
   // (coefficients via Sonia Keys' MIT-licensed meeus package).
   double t = (jd_tt - 2451545.0) / 36525.0;
@@ -291,8 +295,8 @@ static ASTRO_NOINLINE bool pluto_heliocentric(const AstroEphemeris *ephemeris,
   return isfinite(radius) && radius > 0;
 }
 
-static ASTRO_NOINLINE bool minor_elements(const AstroEphemeris *ephemeris, unsigned body,
-                                          double jd_tt, double elements[7], bool *outside) {
+static EPHEMERIS_NOINLINE bool minor_elements(const AstroEphemeris *ephemeris, unsigned body,
+                                              double jd_tt, double elements[7], bool *outside) {
   if (body >= 4) {
     return false;
   }
@@ -319,8 +323,8 @@ static ASTRO_NOINLINE bool minor_elements(const AstroEphemeris *ephemeris, unsig
   return elements[1] > 0 && elements[2] >= 0 && elements[2] < 1;
 }
 
-static ASTRO_NOINLINE bool minor_heliocentric(const double elements[7], double jd_tt,
-                                              Vector *vector) {
+static EPHEMERIS_NOINLINE bool minor_heliocentric(const double elements[7], double jd_tt,
+                                                  Vector *vector) {
   // Meeus chapters 30 and 33; heliocentric osculating elements in J2000.
   double a = elements[1], e = elements[2];
   double mean = wrap(elements[6] * ASTRO_DEG +
@@ -398,20 +402,18 @@ static double minor_magnitude(unsigned body, double r, double delta, double phas
          2.5 * log10((1 - g[body]) * phi1 + g[body] * phi2);
 }
 
-/* Each body kind computes in its own frame. A single function holding every kind's
- * buffers and temporaries needed about 600 bytes of stack, which stayed live through
- * the firmware resource reads below it and overflowed the app stack on 64 KB watches. */
-static ASTRO_NOINLINE void sun_position(const Spherical *earth, double jd_tt,
-                                        AstroBodyPosition *result) {
-  Spherical sun = {wrap(earth->longitude + ASTRO_PI), -earth->latitude, earth->radius};
+static EPHEMERIS_NOINLINE void sun_position(Spherical earth, double jd_tt,
+                                            AstroBodyPosition *result) {
+  Spherical sun = {wrap(earth.longitude + ASTRO_PI), -earth.latitude, earth.radius};
   ecliptic_fk5(&sun, jd_tt);
   astro_apply_ecliptic_aberration(jd_tt, &sun.longitude, &sun.latitude, sun.radius, true);
   result->equatorial = apparent_ecliptic(sun, jd_tt);
-  result->magnitude = -26.74 + 5 * log10(earth->radius);
+  result->magnitude = -26.74 + 5 * log10(earth.radius);
 }
 
-static void moon_apparent(Spherical moon, double distance_km, const Spherical *earth,
-                          double jd_tt, AstroBodyPosition *result) {
+static EPHEMERIS_NOINLINE void moon_finish(Spherical moon, double distance_km,
+                                           const Spherical *earth, double jd_tt,
+                                           AstroBodyPosition *result) {
   result->equatorial = apparent_ecliptic(moon, jd_tt);
   Vector moon_vector = spherical_vector(moon);
   Vector earth_vector = spherical_vector(*earth);
@@ -425,9 +427,9 @@ static void moon_apparent(Spherical moon, double distance_km, const Spherical *e
                       5 * log10(r * distance_km / 384400.0);
 }
 
-static ASTRO_NOINLINE bool moon_position(const AstroEphemeris *ephemeris,
-                                         const Spherical *earth, double jd_tt,
-                                         AstroBodyPosition *result) {
+static EPHEMERIS_NOINLINE bool moon_position(const AstroEphemeris *ephemeris,
+                                             const Spherical *earth, double jd_tt,
+                                             AstroBodyPosition *result) {
   double distance_km;
   Spherical moon;
   if (!astro_moon_ecliptic(ephemeris, jd_tt, &moon.longitude, &moon.latitude,
@@ -435,14 +437,30 @@ static ASTRO_NOINLINE bool moon_position(const AstroEphemeris *ephemeris,
     return false;
   }
   moon.radius = distance_km / AU_KM;
-  moon_apparent(moon, distance_km, earth, jd_tt, result);
+  moon_finish(moon, distance_km, earth, jd_tt, result);
   return true;
 }
 
-static void planet_apparent(unsigned index, double heliocentric_radius,
-                            const Vector *geocentric, const Spherical *earth, double jd_tt,
-                            AstroBodyPosition *result) {
-  Spherical apparent = vector_spherical(*geocentric);
+// Light-time iteration; keeps only what the VSOP reads need on the stack.
+static EPHEMERIS_NOINLINE bool planet_geocentric(const AstroEphemeris *ephemeris, unsigned index,
+                                                 double jd_tt, const Vector *earth_vector,
+                                                 Spherical *planet, Vector *geocentric) {
+  double light_time = 0;
+  for (unsigned iteration = 0; iteration < 3; ++iteration) {
+    if (!vsop(ephemeris, index, jd_tt - light_time, planet)) {
+      return false;
+    }
+    Vector heliocentric = spherical_vector(*planet);
+    *geocentric = subtract(heliocentric, *earth_vector);
+    light_time = length(*geocentric) * LIGHT_DAYS_PER_AU;
+  }
+  return true;
+}
+
+static EPHEMERIS_NOINLINE void planet_finish(unsigned index, double heliocentric_radius,
+                                             Vector geocentric, const Spherical *earth,
+                                             double jd_tt, AstroBodyPosition *result) {
+  Spherical apparent = vector_spherical(geocentric);
   astro_apply_ecliptic_aberration(jd_tt, &apparent.longitude, &apparent.latitude,
                                   apparent.radius, false);
   ecliptic_fk5(&apparent, jd_tt);
@@ -453,29 +471,24 @@ static void planet_apparent(unsigned index, double heliocentric_radius,
   if (index == 5) result->magnitude += saturn_ring_correction(apparent, jd_tt);
 }
 
-static ASTRO_NOINLINE bool planet_position(const AstroEphemeris *ephemeris, unsigned index,
-                                           const Spherical *earth, double jd_tt,
-                                           AstroBodyPosition *result) {
+static EPHEMERIS_NOINLINE bool planet_position(const AstroEphemeris *ephemeris, unsigned index,
+                                               const Spherical *earth, double jd_tt,
+                                               AstroBodyPosition *result) {
+  Vector earth_vector = spherical_vector(*earth);
   Spherical planet;
   Vector geocentric;
-  Vector earth_vector = spherical_vector(*earth);
-  double light_time = 0;
-  for (unsigned iteration = 0; iteration < 3; ++iteration) {
-    if (!vsop(ephemeris, index, jd_tt - light_time, &planet)) {
-      return false;
-    }
-    geocentric = subtract(spherical_vector(planet), earth_vector);
-    light_time = length(geocentric) * LIGHT_DAYS_PER_AU;
+  if (!planet_geocentric(ephemeris, index, jd_tt, &earth_vector, &planet, &geocentric)) {
+    return false;
   }
-  planet_apparent(index, planet.radius, &geocentric, earth, jd_tt, result);
+  planet_finish(index, planet.radius, geocentric, earth, jd_tt, result);
   return true;
 }
 
-static void outer_apparent(AstroBodyKind kind, unsigned index, const Vector *body,
-                           const Vector *geocentric, const Spherical *earth, double jd_tt,
-                           AstroBodyPosition *result) {
-  double heliocentric_radius = length(*body);
-  Spherical astrometric = vector_spherical(*geocentric);
+static EPHEMERIS_NOINLINE void small_body_finish(AstroBodyKind kind, unsigned index,
+                                                 double heliocentric_radius, Vector geocentric,
+                                                 const Spherical *earth, double jd_tt,
+                                                 AstroBodyPosition *result) {
+  Spherical astrometric = vector_spherical(geocentric);
   result->equatorial = ecliptic_equatorial(astrometric, 23.4392911111 * ASTRO_DEG);
   astro_precess_j2000(jd_tt, &result->equatorial);
   astro_apply_apparent_corrections(jd_tt, &result->equatorial);
@@ -488,39 +501,54 @@ static void outer_apparent(AstroBodyKind kind, unsigned index, const Vector *bod
   }
 }
 
-static bool pluto_vector(const AstroEphemeris *ephemeris, double jd_tt, Vector *vector) {
-  Spherical pluto;
-  if (!pluto_heliocentric(ephemeris, jd_tt, &pluto)) {
-    return false;
+static EPHEMERIS_NOINLINE bool pluto_geocentric(const AstroEphemeris *ephemeris, double jd_tt,
+                                                const Vector *earth_vector, Vector *body,
+                                                Vector *geocentric) {
+  double light_time = 0;
+  for (unsigned iteration = 0; iteration < 3; ++iteration) {
+    Spherical pluto;
+    if (!pluto_heliocentric(ephemeris, jd_tt - light_time, &pluto)) {
+      return false;
+    }
+    *body = spherical_vector(pluto);
+    *geocentric = subtract(*body, *earth_vector);
+    light_time = length(*geocentric) * LIGHT_DAYS_PER_AU;
   }
-  *vector = spherical_vector(pluto);
   return true;
 }
 
-static ASTRO_NOINLINE bool outer_position(const AstroEphemeris *ephemeris, AstroBodyKind kind,
-                                          unsigned index, const Spherical *earth,
-                                          double jd_tt, AstroBodyPosition *result) {
-  Vector earth_vector = earth_j2000(*earth, jd_tt);
-  Vector body = {0, 0, 0};
-  Vector geocentric;
+static EPHEMERIS_NOINLINE bool minor_geocentric(const AstroEphemeris *ephemeris, unsigned index,
+                                                double jd_tt, const Vector *earth_vector,
+                                                Vector *body, Vector *geocentric,
+                                                bool *outside_epochs) {
   double elements[7] = {0};
-  if (kind == ASTRO_MINOR &&
-      !minor_elements(ephemeris, index, jd_tt, elements, &result->outside_minor_epochs)) {
+  if (!minor_elements(ephemeris, index, jd_tt, elements, outside_epochs)) {
     return false;
   }
   double light_time = 0;
   for (unsigned iteration = 0; iteration < 3; ++iteration) {
-    if (kind == ASTRO_PLUTO) {
-      if (!pluto_vector(ephemeris, jd_tt - light_time, &body)) {
-        return false;
-      }
-    } else if (!minor_heliocentric(elements, jd_tt - light_time, &body)) {
+    if (!minor_heliocentric(elements, jd_tt - light_time, body)) {
       return false;
     }
-    geocentric = subtract(body, earth_vector);
-    light_time = length(geocentric) * LIGHT_DAYS_PER_AU;
+    *geocentric = subtract(*body, *earth_vector);
+    light_time = length(*geocentric) * LIGHT_DAYS_PER_AU;
   }
-  outer_apparent(kind, index, &body, &geocentric, earth, jd_tt, result);
+  return true;
+}
+
+static EPHEMERIS_NOINLINE bool small_body_position(const AstroEphemeris *ephemeris,
+                                                   AstroBodyKind kind, unsigned index,
+                                                   const Spherical *earth, double jd_tt,
+                                                   AstroBodyPosition *result) {
+  Vector earth_vector = earth_j2000(*earth, jd_tt);
+  Vector body = {0, 0, 0};
+  Vector geocentric;
+  bool ok = kind == ASTRO_PLUTO ?
+    pluto_geocentric(ephemeris, jd_tt, &earth_vector, &body, &geocentric) :
+    minor_geocentric(ephemeris, index, jd_tt, &earth_vector, &body, &geocentric,
+                     &result->outside_minor_epochs);
+  if (!ok) return false;
+  small_body_finish(kind, index, length(body), geocentric, earth, jd_tt, result);
   return true;
 }
 
@@ -539,18 +567,16 @@ bool astro_ephemeris_position(const AstroEphemeris *ephemeris, AstroBodyKind kin
   result->outside_minor_epochs = false;
   result->magnitude_known = true;
   if (kind == ASTRO_SUN) {
-    sun_position(&earth, jd_tt, result);
+    sun_position(earth, jd_tt, result);
     return true;
   }
   if (kind == ASTRO_MOON) {
     return moon_position(ephemeris, &earth, jd_tt, result);
   }
-  bool valid = kind == ASTRO_PLANET ?
+  bool ok = kind == ASTRO_PLANET ?
     planet_position(ephemeris, index, &earth, jd_tt, result) :
-    outer_position(ephemeris, kind, index, &earth, jd_tt, result);
-  if (!valid) {
-    return false;
-  }
+    small_body_position(ephemeris, kind, index, &earth, jd_tt, result);
+  if (!ok) return false;
   result->magnitude_known = isfinite(result->magnitude);
   return true;
 }
