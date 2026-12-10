@@ -153,7 +153,7 @@ def generate(platform, pbw, output):
     emulator.env["TZ"] = "UTC"
     try:
         wait_for_watch(emulator)
-        emulator.start()
+        run.start_with_retry(emulator, platform)
         emulator.run("emu-time-format", "--format", "12h")
         for name, catalog, obj_name, banner, inverted in SCENES:
             if name == "red-backlight" and platform != "emery":
