@@ -21,8 +21,11 @@ class ParallelTests(unittest.TestCase):
         self.assertIn("--ro-bind", command)
         self.assertEqual(command[-4:], ["--case", "horizons-00?", "--group", "weather"])
         self.assertIn("/tmp/workspace/build/parallel-packages/debug.pbw", command)
-        self.assertIn("AppRunStateRequest", " ".join(command))
-        self.assertNotIn("pebble ping", " ".join(command))
+        script = " ".join(command)
+        self.assertIn("test/emulator/warmup.py", script)
+        self.assertIn("--pbw /tmp/workspace/build/parallel-packages/debug.pbw", script)
+        self.assertIn("--report /tmp/results/warmup.json", script)
+        self.assertNotIn("AppRunStateRequest", script)
 
     def test_worker_requires_a_successful_summary(self):
         args = argparse.Namespace(tier="sanity", case=[], group=[])
