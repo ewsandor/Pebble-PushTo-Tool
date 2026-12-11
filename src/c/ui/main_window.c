@@ -484,8 +484,16 @@ static void draw_banner(GContext *context, GRect bounds, const Layout *item) {
   const char *primary_fonts[] = {FONT_KEY_BITHAM_42_BOLD, FONT_KEY_BITHAM_30_BLACK,
                                  FONT_KEY_GOTHIC_28_BOLD, FONT_KEY_GOTHIC_24_BOLD,
                                  FONT_KEY_GOTHIC_18_BOLD};
-  const char *primary_font = fit_font(primary, width - 2 * side,
-                                     primary_fonts, ARRAY_LENGTH(primary_fonts));
+  // Visible height of each primary font, and the padding above its capitals.
+  static const uint8_t primary_heights[] = {48, 36, 32, 28, 22};
+  static const uint8_t primary_pads[] = {8, 6, 6, 5, 4};
+  unsigned primary_step = 0;
+  while (primary_step + 1 < ARRAY_LENGTH(primary_fonts) &&
+         text_width(primary, primary_fonts[primary_step]) > width - 2 * side) {
+    ++primary_step;
+  }
+  const char *primary_font = primary_fonts[primary_step];
+  int primary_h = primary_heights[primary_step];
   const char *name_fonts[] = {FONT_KEY_GOTHIC_28_BOLD, FONT_KEY_GOTHIC_24_BOLD,
                               FONT_KEY_GOTHIC_18_BOLD};
   const unsigned name_first = large ? 0 : 1;
@@ -500,7 +508,7 @@ static void draw_banner(GContext *context, GRect bounds, const Layout *item) {
     name_h = secondary[0] ? graphics_text_layout_get_content_size(secondary,
         fonts_get_system_font(name_fonts[name_step]), GRect(0, 0, width - 2 * side, 1000),
         GTextOverflowModeWordWrap, GTextAlignmentCenter).h + 6 : 0;
-    stack_h = 48 + name_h + type_h + (tail_h ? tail_h + 6 : 0);
+    stack_h = primary_h + name_h + type_h + (tail_h ? tail_h + 6 : 0);
     if (stack_h <= region_h) break;
     if (name_step == name_first) {  // One step smaller before dropping anything.
       ++name_step;
@@ -514,11 +522,10 @@ static void draw_banner(GContext *context, GRect bounds, const Layout *item) {
   }
   int y = region_top + (region_h - stack_h) / 2;
   if (y < region_top) y = region_top;
-  // Bitham's line box has about 10 px above the capitals; pull it up so the
-  // visible stack is centered.
   draw_text(context, primary, primary_font,
-            GRect(side, y - 8, width - 2 * side, 50), GTextAlignmentCenter);
-  y += 48;
+            GRect(side, y - primary_pads[primary_step], width - 2 * side, 50),
+            GTextAlignmentCenter);
+  y += primary_h;
   if (name_h) {
     graphics_draw_text(context, secondary, fonts_get_system_font(name_fonts[name_step]),
       GRect(side, y - 6, width - 2 * side, name_h),
