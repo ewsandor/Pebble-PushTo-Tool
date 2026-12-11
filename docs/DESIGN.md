@@ -265,7 +265,8 @@ change the required emery, flint or gabbro targets.
     opens it with `Pebble.openURL(clay.generateUrl())`, then reads the response on `webviewclosed`.
     The page has a **Save** action. PKJS validates and stores values in `localStorage`, sends
     watch-relevant settings over AppMessage, and responds to manual-location changes. Help text
-    explains non-obvious controls, including refraction.
+    appears only where a control's behavior is not obvious from its label or visible on the watch
+    (for example the magnitude scale, the Down long-press, refraction and the weather source).
     Sections, in order: Catalogs, Filters, Display, Backlight, Location (GPS or manual
     coordinates, then local weather, which shares the Location permission), Advanced, **Save**,
     then About with the catalog sources and terms collapsed in a `<details>` block. Items that
@@ -1508,15 +1509,15 @@ remain in `localStorage`; watch-relevant settings are also persisted by the C ap
 | | Show name banner when switching | toggle | on |
 | | Colors | select: Black on white / White on black | Black on white |
 | **Backlight** | Tint (emery only; hidden on other models) | select: Red / System | Red |
-| | Flashlight on long-press Select | toggle (a note on non-emery models: "White light — may affect night vision") | **on (emery) / off (others)** |
+| | Flashlight on long-press Select | toggle | **on (emery) / off (others)** |
 | | Flashlight duration (long-press Select again to turn off early; hidden while the flashlight is off) | select: 1 / 2 / 5 / 10 min | 5 min |
 | **Location** | Use phone GPS (phone-only key `USE_GPS`, the stored `manual` flag inverted; off reveals the four items below and hides the GPS note) | toggle | **on** |
-| | (help text, GPS only) "Long-press Down on the watch to refresh location…" | text | — |
+| | (help text, GPS only) "Long-press Down on the watch to refresh the location." | text | — |
 | | Latitude (°, +N) | number | **51.4778** |
 | | Longitude (°, +E) | number | **−0.0015** |
 | | Elevation (m) | number | **46** |
 | | "Use last phone GPS fix" | button: asks PKJS for its last fix and fills the three fields | — |
-| | (help text, manual only) "Elevation is copied only when that fix has a GPS altitude." | text | — |
+| | (note, shown only after copying a fix without altitude, until GPS is turned on) "That fix has no altitude; elevation was not changed." | text | — |
 | | Use local weather (temperature in the status bar, also used for refraction; here because it shares the Location permission) | toggle. Requires the weather plugin and an available Location permission; denied permission, unavailable or expired data falls back to 10 °C for refraction, and the settings page warns when Location is denied. Uses the first weather location for now (#111). | on |
 | **Advanced** | Show advanced settings (phone-only key `ADVANCED`; reveals the items below, so the section starts collapsed) | toggle | off |
 | | Coordinate precision (the number of decimals shown; when the estimated error is larger than the last digit, it is shown next to AZ or EL, e.g. `AZ (±0.025)`; omitted on the 64 KB platforms, which use 0.1°) | select: 0.1° / 0.01° | 0.1° |

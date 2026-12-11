@@ -370,7 +370,7 @@ function settingsPageScript() {
       {toggle: 'CFG_FLASHLIGHT_ENABLED', ids: ['flashlight-duration']},
       {toggle: 'USE_GPS', ids: ['gps-note']},
       {toggle: 'USE_GPS', off: true, ids: ['manual-latitude', 'manual-longitude',
-                                           'manual-elevation', 'last-fix', 'last-fix-note']}
+                                           'manual-elevation', 'last-fix']}
     ];
     REVEALED_BY.forEach(function(rule) {
       var toggle = clayConfig.getItemByMessageKey(rule.toggle);
@@ -411,6 +411,10 @@ function settingsPageScript() {
   clayConfig.on(clayConfig.EVENTS.AFTER_BUILD, function() {
     var fix = clayConfig.meta.userData.lastFix;
     var button = clayConfig.getItemById('last-fix');
+    // Shown only after copying a fix without altitude, until GPS is turned back on.
+    var altitudeNote = clayConfig.getItemById('last-fix-note');
+    altitudeNote.hide();
+    clayConfig.getItemByMessageKey('USE_GPS').on('change', function() { altitudeNote.hide(); });
     if (!fix) {
       button.disable();
       return;
@@ -420,10 +424,9 @@ function settingsPageScript() {
       clayConfig.getItemByMessageKey('LONGITUDE').set(String(fix.longitude));
       if (fix.altitudeKnown) {
         clayConfig.getItemByMessageKey('ELEVATION').set(String(Math.round(fix.elevation)));
+        altitudeNote.hide();
       } else {
-        clayConfig.getItemById('last-fix-note')
-          .set('<span class="description" style="padding:0">GPS altitude unavailable; ' +
-               'elevation was not changed.</span>');
+        altitudeNote.show();
       }
     });
   });

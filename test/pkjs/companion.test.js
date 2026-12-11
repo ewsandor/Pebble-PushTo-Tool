@@ -102,7 +102,7 @@ function fakePage(shownCatalogs, advanced) {
     getItemById(id) { return items[id]; },
     getItemByMessageKey(key) { return items[key]; }
   };
-  return {items, config, build() { afterBuild.forEach(fn => fn()); }};
+  return {items, config, Item, build() { afterBuild.forEach(fn => fn()); }};
 }
 
 async function main() {
@@ -224,8 +224,8 @@ async function main() {
   assert.match(configText, /<strong>Algorithms and code<\/strong>/);
   assert.match(configText, /<strong>Catalog sources and terms<\/strong>/);
   assert.match(configText, /personal and scientific use only/);
-  assert.match(configText, /bending of light by the atmosphere/);
-  assert.match(configText, /larger numbers are dimmer/);
+  assert.match(configText, /bending of light near the horizon/);
+  assert.match(configText, /Larger magnitudes are dimmer/);
   assert.match(configText, /Coordinate precision/);
   assert.match(configText, /it is shown next to AZ or EL, for example AZ \(±0\.025\)/);
 
@@ -448,20 +448,41 @@ async function main() {
 
   // Filter sliders, flashlight duration and manual location follow their toggles.
   const visible = ids => ids.map(id => clayPage.items[id].visible);
-  const manualIds = ['manual-latitude', 'manual-longitude', 'manual-elevation', 'last-fix',
-                     'last-fix-note'];
+  const manualIds = ['manual-latitude', 'manual-longitude', 'manual-elevation', 'last-fix'];
   assert.deepEqual(visible(['min-elevation', 'max-magnitude', 'flashlight-duration']),
                    [true, false, false]);
-  assert.deepEqual(visible(['gps-note', ...manualIds]), [true, false, false, false, false, false]);
+  assert.deepEqual(visible(['gps-note', ...manualIds]), [true, false, false, false, false]);
   clayPage.items.CFG_MIN_ELEV_ENABLED.set(false);
   clayPage.items.CFG_MAX_MAG_ENABLED.set(true);
   clayPage.items.CFG_FLASHLIGHT_ENABLED.set(true);
   assert.deepEqual(visible(['min-elevation', 'max-magnitude', 'flashlight-duration']),
                    [false, true, true]);
   clayPage.items.USE_GPS.set(false);
-  assert.deepEqual(visible(['gps-note', ...manualIds]), [false, true, true, true, true, true]);
+  assert.deepEqual(visible(['gps-note', ...manualIds]), [false, true, true, true, true]);
   clayPage.items.USE_GPS.set(true);
-  assert.deepEqual(visible(['gps-note', ...manualIds]), [true, false, false, false, false, false]);
+  assert.deepEqual(visible(['gps-note', ...manualIds]), [true, false, false, false, false]);
+  assert.equal(clayPage.items['last-fix-note'].visible, false);
+  assert.equal(clayPage.items['last-fix'].disabled, true);
+
+  // Copying a fix without altitude keeps the elevation and shows a note until GPS is back on.
+  const fixPage = fakePage([true, true, true], false);
+  fixPage.config.meta.userData.lastFix = {latitude: 1.5, longitude: 2.5, elevation: 0,
+                                          altitudeKnown: false};
+  fixPage.items.LATITUDE = new fixPage.Item('0');
+  fixPage.items.LONGITUDE = new fixPage.Item('0');
+  fixPage.items.ELEVATION = new fixPage.Item('46');
+  fresh.fakes.clay.customFn.call(fixPage.config);
+  fixPage.build();
+  const altitudeNote = fixPage.items['last-fix-note'];
+  assert.equal(altitudeNote.visible, false);
+  fixPage.items.USE_GPS.set(false);
+  assert.equal(altitudeNote.visible, false);
+  fixPage.items['last-fix'].handlers.click.forEach(fn => fn());
+  assert.deepEqual([fixPage.items.LATITUDE.get(), fixPage.items.LONGITUDE.get(),
+                    fixPage.items.ELEVATION.get()], ['1.5', '2.5', '46']);
+  assert.equal(altitudeNote.visible, true);
+  fixPage.items.USE_GPS.set(true);
+  assert.equal(altitudeNote.visible, false);
 
   // The last catalog cannot be unchecked: the box is restored and a note appears.
   const boxes = clayPage.items.CATALOGS;
