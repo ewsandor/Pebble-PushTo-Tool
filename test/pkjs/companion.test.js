@@ -4,6 +4,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const os = require('node:os');
+const childProcess = require('node:child_process');
 
 const TEST_CREDITS = [
   {id: 100, title: 'Test catalog', short_title: 'Test', default_shown: true,
@@ -339,7 +341,15 @@ async function main() {
   fresh.page({CATALOGS: [true, false, true]});
   assert.equal(fresh.storage[SETTINGS_KEY], undefined);
   // The real pack: Finest NGC and Constellations are hidden on a new install, all else shown.
-  const realCredits = require('../../resources/generated/catalog_credits.json');
+  // Built here: CI runs these tests without a pebble build, so resources/generated may be absent.
+  const creditsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pushto-credits-'));
+  const creditsPath = path.join(creditsDir, 'catalog_credits.json');
+  childProcess.execFileSync('python3', [
+    path.join(__dirname, '../../tools/build_catalogs.py'),
+    '--output', path.join(creditsDir, 'catalogs.bin'), '--credits-json', creditsPath
+  ], {stdio: 'pipe'});
+  const realCredits = JSON.parse(fs.readFileSync(creditsPath, 'utf8'));
+  fs.rmSync(creditsDir, {recursive: true, force: true});
   fresh = startCompanion({}, realCredits);
   const bytes = Array.from(fresh.sent[1].CFG_HIDDEN_CATALOGS);
   const hiddenIds = [];
