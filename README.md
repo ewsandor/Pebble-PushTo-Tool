@@ -17,7 +17,7 @@ See [limitations](#limitations-and-open-issues) before using it.
   digit, it is shown next to AZ or EL, for example `AZ (±0.025)`, and the
   refresh interval follows from it.
 - On-watch catalogs for the Sun, Moon, planets and selected minor planets; the
-  100 brightest stars; 110 Messier objects; the 110 RASC Finest NGC objects;
+  100 brightest stars; 110 Messier objects; the 110 RASC Finest NGC objects; the 109 Caldwell objects;
   and the centers of the 88 IAU constellations. M102 is represented by NGC 5866.
 - Phone GPS at startup and hourly, with manual coordinates as an alternative
   and a persisted last fix. Astronomy calculations run on the watch without
@@ -54,8 +54,9 @@ System positions can take a moment on older watches; the banner then shows
 
 Open the app's settings from its gear icon in the Pebble mobile app. The first
 section, **Catalogs**, chooses which catalogs Select cycles
-through (at least one stays on); RASC Finest NGC and IAU Constellations start
-off on a new install, and upgrading keeps every catalog on. Coordinate
+through (at least one stays on); RASC Finest NGC, Caldwell and IAU Constellations
+start off on a new install, and upgrading keeps the catalogs of earlier
+releases on (Caldwell stays off until you turn it on). Coordinate
 precision and atmospheric refraction are under **Advanced**, behind the
 **Show advanced settings** toggle. Settings that depend on a toggle (filter
 limits, flashlight duration, manual coordinates) appear only while it allows

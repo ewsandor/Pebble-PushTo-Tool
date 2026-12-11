@@ -124,13 +124,25 @@ function validCatalogChoices(value) {
   });
 }
 
+/* Catalog IDs of the v0.6.1 registry, the only catalogs that existed before catalogs could be
+ * hidden. Fixed forever, like s_legacy_ids in src/c/services/selection.c (both are checked
+ * against tools/build_catalogs.py by test/tools/test_build_catalogs.py). */
+var LEGACY_CATALOG_IDS = [
+  0x7db1,  // sol_system
+  0x6431,  // brightest_stars
+  0x26c5,  // messier
+  0x2a1b,  // rasc_finest_ngc
+  0x3391   // constellations
+];
+
 function loadSettings() {
   var result = defaults();
   var stored = readMigratedStorage(SETTINGS_KEY, LEGACY_SETTINGS_KEY);
   if (stored && typeof stored === 'object') {
-    // Settings saved before catalogs could be hidden: keep every catalog the user had.
+    // Settings saved before catalogs could be hidden: keep every catalog the user had. Catalogs
+    // added since follow their header default.
     if (!Object.prototype.hasOwnProperty.call(stored, 'catalogs')) {
-      catalogCredits.forEach(function(credit) { result.catalogs[credit.id] = 1; });
+      LEGACY_CATALOG_IDS.forEach(function(id) { result.catalogs[id] = 1; });
       localStorage.setItem(SETTINGS_KEY, JSON.stringify(result));
     } else if (validCatalogChoices(stored.catalogs)) {
       result.catalogs = stored.catalogs;
