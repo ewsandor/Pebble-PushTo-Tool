@@ -177,7 +177,7 @@ class CatalogIdTests(unittest.TestCase):
         hidden = {builder._read_catalog(ROOT / "catalogs" / name)[0]["id"]
                   for name in registry["catalogs"]
                   if builder._read_catalog(ROOT / "catalogs" / name)[0].get("default") == "hidden"}
-        self.assertEqual(hidden, {"rasc_finest_ngc", "constellations"})
+        self.assertEqual(hidden, {"rasc_finest_ngc", "caldwell", "constellations"})
 
     def test_rejects_missing_invalid_and_duplicate_ids(self):
         (self.root / "none.csv").write_text(
@@ -216,6 +216,13 @@ class CatalogIdTests(unittest.TestCase):
         source = (ROOT / "src/c/services/selection.c").read_text(encoding="utf-8")
         table = re.search(r"s_legacy_ids\[\] = \{(.*?)\};", source, re.S).group(1)
         entries = re.findall(r"(0x[0-9a-fA-F]+),\s*// (\w+)", table)
+        self.assertEqual([slug for _, slug in entries], legacy)
+        self.assertEqual([int(value, 16) for value, _ in entries],
+                         [builder.catalog_id(slug) for slug in legacy])
+        # The phone keeps the same five catalogs shown when it upgrades legacy settings.
+        script = (ROOT / "src/pkjs/index.js").read_text(encoding="utf-8")
+        table = re.search(r"LEGACY_CATALOG_IDS = \[(.*?)\];", script, re.S).group(1)
+        entries = re.findall(r"(0x[0-9a-fA-F]+),?\s*// (\w+)", table)
         self.assertEqual([slug for _, slug in entries], legacy)
         self.assertEqual([int(value, 16) for value, _ in entries],
                          [builder.catalog_id(slug) for slug in legacy])

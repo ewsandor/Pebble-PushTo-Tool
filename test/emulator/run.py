@@ -157,7 +157,9 @@ def reference_cases(tier, objects):
                                                   (69.65, 18.9553, 30))):
             # Extend the independent vectors with CPU-parity checks for every
             # solar-system entry and representative extended/deep-sky objects.
-            for cat, indices in ((0, range(len(objects[0]))), (2, (0, 30, 41, 101))):
+            # Caldwell (catalog 4): C1 far north and C80 Omega Centauri.
+            for cat, indices in ((0, range(len(objects[0]))), (2, (0, 30, 41, 101)),
+                                 (4, (0, 79))):
                 for obj in indices:
                     baselines.append(Case(f"host-{site}-{cat}-{obj}", cat, obj,
                                           2461041.5, lat, lon, height, False, ()))
@@ -685,18 +687,18 @@ print("TEST_INTERACTIONS_COMPLETE")
     def check_catalog_visibility(self, objects):
         """Hidden catalogs are skipped by Select both ways and keep their saved object."""
         ids = catalog_ids()
-        if len(ids) < 5:
-            raise AssertionError("Expected at least five catalogs")
-        sol, stars, messier, finest, constellations = range(5)
+        if len(ids) < 6:
+            raise AssertionError("Expected at least six catalogs")
+        sol, stars, messier, finest, caldwell, constellations = range(6)
         saved_object = 5
         self.navigate(messier, saved_object, objects)
         # Hiding the catalog on screen does not move away from it.
-        self.capture({"CFG_HIDDEN_CATALOGS": hidden_list(ids[messier], ids[constellations])})
+        self.capture({"CFG_HIDDEN_CATALOGS": hidden_list(ids[messier], ids[caldwell], ids[constellations])})
         if self.selection != (messier, saved_object):
             raise AssertionError(f"Hiding the active catalog changed the selection: {self.selection}")
         forward = [capture[1][0] for capture in self.quick_interactions(
-            [action for _ in ids for action in (("click", "select", 0.1), ("capture",))])]
-        # Messier is skipped on the way in, then Messier and Constellations on every pass.
+            [action for _ in range(5) for action in (("click", "select", 0.1), ("capture",))])]
+        # Messier is skipped on the way in, then Messier, Caldwell and Constellations on every pass.
         if forward != [finest, sol, stars, finest, sol]:
             raise AssertionError(f"Select visited {forward}, expected Finest NGC, Sol System, "
                                  "Stars, Finest NGC, Sol System")
@@ -712,7 +714,7 @@ print("TEST_INTERACTIONS_COMPLETE")
             raise AssertionError(f"Long Select on the banner visited {backward}, expected "
                                  "Stars, Sol System, Finest NGC, Stars")
         # Showing Messier again brings back its saved object.
-        self.capture({"CFG_HIDDEN_CATALOGS": hidden_list(ids[constellations])})
+        self.capture({"CFG_HIDDEN_CATALOGS": hidden_list(ids[caldwell], ids[constellations])})
         _, (catalog, obj, _), _, _, _ = self.quick_interactions([
             ("click", "select", 0.1), ("capture",)])[0]
         if (catalog, obj) != (messier, saved_object):
@@ -720,7 +722,7 @@ print("TEST_INTERACTIONS_COMPLETE")
                                  f"object {saved_object}")
         # Relaunch with the active catalog hidden: the next shown catalog opens, and the
         # list survived the restart.
-        self.capture({"CFG_HIDDEN_CATALOGS": hidden_list(ids[messier], ids[finest])})
+        self.capture({"CFG_HIDDEN_CATALOGS": hidden_list(ids[messier], ids[finest], ids[caldwell])})
         self.set_app_running(False)
         self.set_app_running(True)
         time.sleep(1)

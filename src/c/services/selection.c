@@ -18,6 +18,13 @@ static const uint16_t s_legacy_ids[] = {
   0x3391,  // constellations
 };
 
+bool selection_is_legacy(uint16_t catalog_id) {
+  for (uint32_t i = 0; i < ARRAY_LENGTH(s_legacy_ids); ++i) {
+    if (s_legacy_ids[i] == catalog_id) return true;
+  }
+  return false;
+}
+
 // A key that cannot be written now stays in place, and the move is tried again at next launch.
 static void move_key(uint32_t from, uint32_t to, int32_t value) {
   if (persist_exists(from) && (persist_exists(to) || persist_write_int(to, value) >= 0)) {

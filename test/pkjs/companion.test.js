@@ -168,9 +168,11 @@ async function main() {
   assert.equal(sent[1].CFG_REFRACTION, 1);
   assert.equal(sent[1].CFG_FLASHLIGHT_ENABLED, 1);
   assert.equal(sent[1].CFG_ANIMATIONS, 1);
-  // Legacy settings from before catalogs could be hidden: every catalog stays shown.
-  assert.deepEqual(Array.from(sent[1].CFG_HIDDEN_CATALOGS), [0, 0]);
-  assert.deepEqual(JSON.parse(storage[SETTINGS_KEY]).catalogs, {100: 1, 4660: 1, 300: 1});
+  // Legacy settings from before catalogs could be hidden: only the v0.6.1 catalogs are kept
+  // shown, so the test pack's other catalogs follow their defaults.
+  assert.deepEqual(Array.from(sent[1].CFG_HIDDEN_CATALOGS), [0x34, 0x12]);
+  assert.deepEqual(JSON.parse(storage[SETTINGS_KEY]).catalogs,
+                   {0x7db1: 1, 0x6431: 1, 0x26c5: 1, 0x2a1b: 1, 0x3391: 1});
   listeners.appmessage({payload: {REQ_LOCATION: 2}});
   assert.equal(gps[0].options.maximumAge, 0);
   gps[0].success({coords: {latitude: 51.5, longitude: -0.1, altitude: null, accuracy: 5}});
@@ -203,7 +205,7 @@ async function main() {
   assert.equal(shown.settings.CFG_REFRACTION, true);
   assert.equal(shown.settings.CFG_LABEL_MODE, '2');
   assert.equal(shown.settings.LATITUDE, '51.4778');
-  assert.deepEqual(Array.from(shown.settings.CATALOGS), [true, true, true]);
+  assert.deepEqual(Array.from(shown.settings.CATALOGS), [true, false, true]);
   assert.equal(shown.settings.ADVANCED, false);
   assert.equal(shown.meta.userData.lastFix.latitude, 51.5);
   const configText = JSON.stringify(shown.config);
@@ -307,6 +309,10 @@ async function main() {
 
   // Hiding catalogs from the page sends the hidden IDs as little-endian uint16 bytes.
   count = sent.length;
+  await page({CATALOGS: [true, true, true]});
+  assert.deepEqual(Array.from(sent.at(-1).CFG_HIDDEN_CATALOGS), [0, 0]);
+  assert.equal(sent.length, count + 1);
+  count = sent.length;
   await page({CATALOGS: [true, false, true]});
   assert.deepEqual(Array.from(sent.at(-1).CFG_HIDDEN_CATALOGS), [0x34, 0x12]);
   assert.equal(sent.length, count + 1);
@@ -340,7 +346,7 @@ async function main() {
   // Saving the page unchanged keeps following the defaults.
   fresh.page({CATALOGS: [true, false, true]});
   assert.equal(fresh.storage[SETTINGS_KEY], undefined);
-  // The real pack: Finest NGC and Constellations are hidden on a new install, all else shown.
+  // The real pack: Finest NGC, Caldwell and Constellations are hidden on a new install, all else shown.
   // Built here: CI runs these tests without a pebble build, so resources/generated may be absent.
   const creditsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pushto-credits-'));
   const creditsPath = path.join(creditsDir, 'catalog_credits.json');
@@ -355,16 +361,25 @@ async function main() {
   const hiddenIds = [];
   for (let i = 0; i < bytes.length; i += 2) hiddenIds.push(bytes[i] | (bytes[i + 1] << 8));
   assert.deepEqual(hiddenIds.sort(), realCredits
-    .filter(c => ['Finest NGC', 'Constellations'].includes(c.short_title))
+    .filter(c => ['Finest NGC', 'Caldwell', 'Constellations'].includes(c.short_title))
     .map(c => c.id).sort());
-  assert.equal(hiddenIds.length, 2);
+  assert.equal(hiddenIds.length, 3);
 
-  // Upgrade from the current key and from the legacy key shows every catalog.
+  // Upgrade from the current key and from the legacy key keeps the v0.6.1 catalogs shown
+  // (even the two hidden by default on a new install); a later catalog follows its default.
+  const LEGACY = [0x7db1, 0x6431, 0x26c5, 0x2a1b, 0x3391];
+  const upgradePack = LEGACY.map((id, i) => ({
+    id, title: 'Legacy ' + i, short_title: 'L' + i, source: 'Test source', license: 'CC0-1.0',
+    default_shown: i < 3
+  })).concat([{id: 0x5555, title: 'New hidden', short_title: 'New', default_shown: false,
+               source: 'Test source', license: 'CC0-1.0'}]);
   for (const key of [SETTINGS_KEY, 'astroslop.settings.v1']) {
-    const upgraded = startCompanion({[key]: JSON.stringify({labelMode: 1})}, TEST_CREDITS);
-    assert.deepEqual(Array.from(upgraded.sent[1].CFG_HIDDEN_CATALOGS), [0, 0]);
+    const upgraded = startCompanion({[key]: JSON.stringify({labelMode: 1})}, upgradePack);
+    assert.deepEqual(Array.from(upgraded.sent[1].CFG_HIDDEN_CATALOGS), [0x55, 0x55]);
     assert.deepEqual(JSON.parse(upgraded.storage[SETTINGS_KEY]).catalogs,
-                     {100: 1, 4660: 1, 300: 1});
+                     {0x7db1: 1, 0x6431: 1, 0x26c5: 1, 0x2a1b: 1, 0x3391: 1});
+    assert.deepEqual(Array.from((await upgraded.open()).settings.CATALOGS),
+                     [true, true, true, true, true, false]);
   }
   // A catalog with no stored choice (added by a later release) uses its default.
   const later = startCompanion({[SETTINGS_KEY]: JSON.stringify({catalogs: {100: 1}})},

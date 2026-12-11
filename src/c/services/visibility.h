@@ -5,8 +5,9 @@
 // Which catalogs Select cycles through (DESIGN §8.7). The phone sends the hidden catalog IDs.
 #define VISIBILITY_MAX_HIDDEN 16
 
-// Call after catalog_init. Reads the saved list; without one, an upgrade shows every catalog
-// and a new install hides the catalogs flagged hidden by default.
+// Call after catalog_init. Reads the saved list; without one, a new install hides the catalogs
+// flagged hidden by default, and an upgrade does the same except for the v0.6.1 catalogs
+// (selection_is_legacy), which it keeps shown.
 void visibility_load(bool settings_existed);
 // Applies CFG_HIDDEN_CATALOGS if the message has it; true if the list changed.
 bool visibility_apply(DictionaryIterator *iterator);

@@ -130,6 +130,14 @@ int main(void) {
   selection_migrate();
   check(!persist_exists(10) && !selection_active(&id), "unknown legacy position is ignored");
 
+  // An upgrade keeps only the v0.6.1 catalogs shown (visibility_load); any other catalog,
+  // such as one added later, follows its header default.
+  check(selection_is_legacy(SOL_SYSTEM) && selection_is_legacy(MESSIER) &&
+        selection_is_legacy(0x6431) && selection_is_legacy(0x2a1b) &&
+        selection_is_legacy(CONSTELLATIONS), "the five v0.6.1 catalogs are legacy");
+  check(!selection_is_legacy(0) && !selection_is_legacy(0x1234) && !selection_is_legacy(0xffff),
+        "other catalogs are not legacy");
+
   if (s_failures) return EXIT_FAILURE;
   printf("Selection tests passed\n");
   return EXIT_SUCCESS;

@@ -1026,15 +1026,15 @@ and the last digit may change within it.
    columns:
 
    ```csv
-   # id: caldwell
-   # title: Caldwell
-   # short_title: Caldwell
+   # id: my_catalog
+   # title: My catalog
+   # short_title: Mine
    # default: shown
    # provider: fixed
    # source: <citation / URL>
    # license: <catalog metadata>
    id,name,ra_deg,dec_deg,pm_ra_mas_yr,pm_dec_mas_yr,mag,type
-   C1,,11.0,85.33,,,8.1,open_cluster
+   X1,,11.0,85.33,,,8.1,open_cluster
    ```
 
    `id` is the catalog's permanent slug: 1–32 characters of `a-z`, `0-9` and `_`, starting with
@@ -1110,7 +1110,7 @@ They change together: the decoder accepts only its own version, so an app never 
 from another version. The builder rejects a duplicate slug and two slugs whose IDs collide; the
 hash algorithm is fixed by a test, because changing it would orphan every saved selection.
 Version 2 added `catalog_id` (in the former `reserved` field) and the flags; the sizes are
-unchanged. The current catalog pack is **14,665 bytes**.
+unchanged. The current catalog pack is **18,892 bytes**.
 
 The ephemeris pack is version 2, little-endian. Its 44-byte header stores the magic/version,
 planet/axis/power counts, minor-body count and epoch metadata, VSOP directory offset, minor-body
@@ -1145,13 +1145,19 @@ refactor, not a current extension API.
 | **Sol System** | Sun, Mercury, Venus, **Moon** (in Earth's place), Mars, Jupiter, Saturn, Uranus, Neptune, Pluto, then the minor planets by semi-major axis: **Vesta (2.36 AU), Juno (2.67), Ceres (2.77), Pallas (2.77)** | name; computed position and magnitude | VSOP87 (IMCCE, via CDS), Meeus, NASA/JPL Horizons and SBDB |
 | **Brightest Stars** | The 100 brightest stars by apparent V magnitude, excluding the Sun, **sorted brightest to dimmest** (Sirius first). Components the eye cannot separate (closer than 1′, e.g. α Cen A+B, α Cru A+B) are **merged into one entry with the combined magnitude**, at the brighter component's position. | ID = Bayer/Flamsteed in ASCII (`alf CMa`); name = IAU proper name if any; J2000 position, proper motion, V | **Yale Bright Star Catalogue, 5th ed.** (Hoffleit & Warren 1991, Yale University Observatory), from **NASA HEASARC** (table BSC5P, also CDS V/50); names from the **IAU** WGSN |
 | **Messier** | M1…M110 | ID `M31`; common name or object-type display label; J2000 position; V magnitude; type | **NASA HEASARC** Messier table (from *Sky Catalogue 2000.0*). HEASARC lists 109 objects and omits M102; the usual identification, **M102 = NGC 5866**, is added from the HEASARC NGC 2000.0 table and noted in the CSV. Common names from **OpenNGC** and the **Wikipedia Messier object articles** (CC-BY-SA-4.0); cross-checked with SIMBAD (CDS). |
-| **RASC Finest NGC** | The 110 objects from the RASC Finest NGC visual observing program, in the official FNGC checklist order | ID `NGC 7331`; common name or object-type display label; J2000 position; V magnitude; type | **Royal Astronomical Society of Canada** Finest NGC checklist, with positions and magnitudes cross-checked against **NASA HEASARC NGC 2000.0** and common names from the checklist and **OpenNGC** (CC-BY-SA-4.0). |
+| **RASC Finest NGC** | The 110 objects from the RASC Finest NGC visual observing program, in the official FNGC checklist order | ID `NGC 7331`; common name or object-type display label; J2000 position; V magnitude; type | **Royal Astronomical Society of Canada** Finest NGC checklist, with positions from **NASA HEASARC NGC 2000.0**. Magnitude: the NGC 2000.0 visual magnitude; where that is photographic (flag `p`) or missing, **OpenNGC** v20260501's V magnitude; otherwise unknown (B magnitudes and SIMBAD fluxes are never used). Names are those of the RASC checklist, kept in the committed CSV (the tool preserves them). |
+| **Caldwell** | C1…C109 in Caldwell order (slug `caldwell`, hidden by default). The Caldwell number is not stored. | ID = parent-catalog designation without zero padding (`NGC 188`, `IC 342`); name = the RASC Finest NGC name if the object is in that list, else the common name from the **Wikipedia** article "Caldwell catalogue" (revision 1383500944, CC-BY-SA-4.0, converted to ASCII), else the object-type label; three Wikipedia names are replaced in `CALDWELL_NAMES` (Double Cluster, R Coronae Australis Nebula, Southern Pleiades) because the originals join several names or contain abbreviations; J2000 position; V magnitude; type. **Four objects are not in NGC/IC**: C9 `Sh2-155` Cave Nebula, C14 `NGC 869/884` Double Cluster (the mean direction of the two clusters), C41 `Mel 25` Hyades and C99 `C99` Coalsack Nebula; their positions come from SIMBAD (CDS; its CfA mirror when CDS is down), the magnitude from the OpenNGC addendum where present (otherwise unknown). **C37 is NGC 6885**, **C49 is NGC 2237** (Rosette Nebula) and **C50 is NGC 2244** (the cluster in it), as in Moore's list; OpenNGC tags NGC 6882 (the same cluster complex), NGC 2238 and NGC 2239 (a duplicate of NGC 2244). | The C-number list from **OpenNGC** v20260501 (CC-BY-SA-4.0), pinned and cross-checked against the hard-coded table in `tools/fetch_catalogs.py`, which fails on any mismatch. Wikipedia's C-number list is also checked against the table and agrees for all 109. Positions, magnitudes and types of NGC/IC objects use the same rules and sources as RASC Finest NGC (**NASA HEASARC NGC 2000.0**, magnitude falling back to OpenNGC V), so objects in both catalogs are identical. Every position is also checked against SIMBAD (CDS, via its CfA mirror when CDS is down) and OpenNGC; the tool fails if one is more than 1° from SIMBAD. |
 | **IAU Constellations** | All 88, alphabetical by Latin name | ID = IAU 3-letter abbreviation; name = Latin name; center | **IAU** official boundaries (Delporte 1930), as digitized by Davenhall & Leggett (1989), CDS VizieR VI/49. The center is the **area centroid on the sphere of the J2000 boundary polygon**, computed by the tool. **Serpens** uses the centroid of **Serpens Caput**, the larger part (ID `Ser`, 88 entries in total). |
 
 Position precision of these sources is ample for the display. BSC5 J2000 positions are given to
 0.1 s in RA and 1″ in Dec (≤ 0.0005°). The HEASARC Messier positions are rounded to about 1′
 (≈ 0.02°), which is smaller than most of the objects themselves. If finer centers are wanted for
 the 0.01° mode, `tools/fetch` can take them from SIMBAD (CDS).
+
+HEASARC renamed the NGC 2000.0 `object_type` column to `source_type` (codes such as `Gx`, `OC`,
+`Pl`, `C+N`); `tools/fetch_catalogs.py` maps them in one helper, with per-object type overrides
+for the `C+N` objects. HEASARC's table has since been revised (corrected positions; its
+magnitudes mix visual and photographic values), which is why the magnitude rule above exists.
 
 The `tools/fetch/` scripts document exactly how each CSV was derived (queries, filters, merges), so
 the data is reproducible and can be refreshed. The generated CSVs are committed, so a normal build
@@ -1199,7 +1205,10 @@ is persisted under key 13 (§10.3), apart from `Settings`, and is replaced by th
 (`CFG_HIDDEN_CATALOGS`, §10.2). At load:
 
 * key 13 present: use it;
-* absent, and the settings key exists (an upgrade): nothing is hidden;
+* absent, and the settings key exists (an upgrade from a release that predates catalog
+  visibility): hide the `HIDDEN_BY_DEFAULT` catalogs except the five of the v0.6.1 registry
+  (`selection_is_legacy()`, the fixed ID table in `selection.c`), which stay shown so an upgrade
+  keeps what the user had; a catalog added since follows its header default;
 * absent, and no settings (a new install): hide the catalogs with the `HIDDEN_BY_DEFAULT` flag.
 
 A received list must be an even number of bytes, at most 32. A list that would hide every catalog
@@ -1490,7 +1499,7 @@ remain in `localStorage`; watch-relevant settings are also persisted by the C ap
 
 | Section | Setting | Type | Default |
 |---|---|---|---|
-| **Catalogs shown on watch** (first section) | One checkbox per catalog, in pack order, labelled with its title. Unchecked catalogs are skipped by Select. At least one stays checked: the page script restores the last box and shows a note, PKJS ignores a submission that hides every catalog, and the watch ignores such a list. Phone key `CATALOGS` (an array of booleans, not a watch key) | checkbox group | per catalog: its `# default:` header (§8.2); RASC Finest NGC and IAU Constellations are off |
+| **Catalogs shown on watch** (first section) | One checkbox per catalog, in pack order, labelled with its title. Unchecked catalogs are skipped by Select. At least one stays checked: the page script restores the last box and shows a note, PKJS ignores a submission that hides every catalog, and the watch ignores such a list. Phone key `CATALOGS` (an array of booleans, not a watch key) | checkbox group | per catalog: its `# default:` header (§8.2); RASC Finest NGC, Caldwell and IAU Constellations are off |
 | **Filters** | Skip objects below elevation | toggle + slider −10…60° | **on, 0° (horizon)** |
 | | Faintest magnitude | toggle + slider −2…15 | off (8.0) |
 | **Display** | Object label | select: ID / Name / ID + Name | ID + Name |
@@ -1524,8 +1533,11 @@ values.
 **Catalog choices.** PKJS stores `catalogs: {"<id>": 0|1}` in its settings, keyed by catalog ID. A
 catalog without a choice uses `default_shown` from `catalog_credits.json`, so a catalog added by a
 later release follows its header default. When saved settings exist (the current key or the legacy
-`astroslop.settings.v1`) but have no `catalogs` field, PKJS records every catalog currently in the
-pack as shown and saves, so an upgrade keeps everything. A new install uses the header defaults.
+`astroslop.settings.v1`) but have no `catalogs` field, PKJS records only the five catalogs of the
+v0.6.1 registry (`LEGACY_CATALOG_IDS` in `src/pkjs/index.js`, the same fixed IDs as
+`s_legacy_ids` on the watch; a test checks both against the builder) as shown and saves. Any
+other catalog, such as Caldwell, follows its header default. A new install uses the header
+defaults.
 PKJS sends the hidden IDs (`CFG_HIDDEN_CATALOGS`) with the settings when the watch app starts and
 when a save changes the choices.
 
@@ -1692,9 +1704,9 @@ firmware-specific. The 64 KB targets have a tight heap budget; further growth re
 
 | Resources | Measured size |
 |---|---|
-| `catalogs.bin` | 9,785 B |
+| `catalogs.bin` | 18,892 B |
 | `ephemeris.bin` (VSOP87D + Moon/Pluto coefficients + 4 × 68 minor-body records) | 109,120 B |
-| `app_resources.pbpack` (all registered app resources, including icons; Pebble SDK 4.44) | 123,995 B |
+| `app_resources.pbpack` (all registered app resources, including icons; Pebble SDK 4.44) | 133,102 B |
 | Pebble resource limit | 256 KB |
 
 Libm-free `exp`/`log`/`log10` on the 64 KB targets: under `ASTRO_LOW_MEMORY`, `astro_exp`,
@@ -1798,6 +1810,8 @@ application has no third-party runtime library.
 | Minor-planet elements and H/G values | NASA/JPL Horizons and Small-Body Database |
 | Bright stars | Yale Bright Star Catalogue, 5th revised edition, via NASA HEASARC; names from the IAU Working Group on Star Names |
 | Messier objects | NASA HEASARC Messier and NGC 2000.0 tables |
+| Caldwell objects | Caldwell list (P. Moore, 1995) from OpenNGC v20260501; common names from Wikipedia ("Caldwell catalogue", CC-BY-SA-4.0); positions from NASA HEASARC NGC 2000.0, and from SIMBAD at CDS for Sh2-155, the Double Cluster, Hyades and Coalsack |
+| RASC Finest NGC | RASC checklist; positions and magnitudes from NASA HEASARC NGC 2000.0, with OpenNGC V magnitudes where the NGC 2000.0 value is photographic or missing |
 | Constellation centers | IAU boundaries, digitized by Davenhall & Leggett, CDS VizieR VI/49 |
 | Cross-checks | SIMBAD at CDS; NASA/JPL Horizons test vectors |
 | Time | IERS leap-second notices; Espenak–Meeus ΔT polynomial |

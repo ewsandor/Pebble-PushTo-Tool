@@ -2,6 +2,7 @@
 
 #include "../catalog/catalog.h"
 #include "../logging.h"
+#include "selection.h"
 
 #include <string.h>
 
@@ -43,11 +44,12 @@ void visibility_load(bool settings_existed) {
       return;
     }
     ASTRO_LOG(APP_LOG_LEVEL_WARNING, "Invalid saved hidden catalogs; showing all");
-  } else if (!settings_existed) {
+  } else {
     for (uint8_t i = 0; i < catalog_count() && s_hidden_count < VISIBILITY_MAX_HIDDEN; ++i) {
       uint16_t id;
       uint8_t flags;
-      if (catalog_entry(i, &id, &flags) && (flags & CATALOG_FLAG_HIDDEN_BY_DEFAULT)) {
+      if (catalog_entry(i, &id, &flags) && (flags & CATALOG_FLAG_HIDDEN_BY_DEFAULT) &&
+          !(settings_existed && selection_is_legacy(id))) {
         s_hidden[s_hidden_count++] = id;
       }
     }
