@@ -36,7 +36,7 @@ typedef struct {
 // Watch clock (1 s) plus neglected DUT1 (0.9 s).
 #define ASTRO_CLOCK_ERROR_S 1.9
 // Minor-planet element drift: error_deg = ASTRO_ELEMENT_DRIFT_DEG_PER_DAY2 * age_days^2.
-#define ASTRO_ELEMENT_DRIFT_DEG_PER_DAY2 6.8e-7
+#define ASTRO_ELEMENT_DRIFT_DEG_PER_DAY2 6.1e-7
 
 // Algorithm error constant for a path (degrees of sky angle) for this build.
 double astro_error_algorithm_deg(AstroPath path);

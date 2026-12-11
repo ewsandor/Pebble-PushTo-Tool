@@ -16,7 +16,9 @@
  * Full build: 1.5 times the largest error measured against JPL Horizons. Sun, Moon, planets and
  * minor planets use the 66 vectors in test/astro/test_horizons.c (max of el error and az error *
  * cos(el)), which asserts them in both builds. Pluto uses the single Horizons vector in
- * test_ephemeris.c (0.0002 deg); fixed objects use the 2" bound in docs/DESIGN.md section 7.9.
+ * test_ephemeris.c (0.00046 deg); fixed objects use the 2" bound in docs/DESIGN.md section 7.9.
+ * The measured errors include the truncated, compact ephemeris (issue #116), whose share is
+ * at most 0.002 deg per body (guaranteed bound; test_vsop_truncation measures 0.0004 deg).
  * Low-memory build (no nutation or aberration): 1.1 times the sampled low-vs-full maximum of
  * test_accuracy.py (Sun 0.009872, planets 0.009757, minor 0.010179, Pluto 0.009480, fixed
  * 0.010370, Moon 0.004859 deg) plus the full-build constant for the path. The omitted terms are
@@ -24,18 +26,18 @@
  * the sum is a strict bound on the error against the truth. */
 #if defined(ASTRO_LOW_MEMORY)
 #define ALGO_FIXED 0.01225
-#define ALGO_SUN 0.01169
-#define ALGO_PLANET 0.01165
+#define ALGO_SUN 0.0117
+#define ALGO_PLANET 0.01169
 #define ALGO_MOON 0.00778
-#define ALGO_PLUTO 0.01073
-#define ALGO_MINOR 0.01222
+#define ALGO_PLUTO 0.01113
+#define ALGO_MINOR 0.0122
 #else
 #define ALGO_FIXED 0.00084
-#define ALGO_SUN 0.00083
-#define ALGO_PLANET 0.00091
+#define ALGO_SUN 0.00084
+#define ALGO_PLANET 0.00095
 #define ALGO_MOON 0.00243
-#define ALGO_PLUTO 0.0003
-#define ALGO_MINOR 0.00102
+#define ALGO_PLUTO 0.0007
+#define ALGO_MINOR 0.001
 #endif
 
 
@@ -64,11 +66,13 @@ static double prv_nonnegative(double value) {
 
 /* Error terms, summed linearly (an upper bound):
  *  - algorithm: constant per path (above);
- *  - minor-planet element age: k * age^2 with k = 6.8e-7 deg/day^2. Fitted offline on the
- *    shipped table (68 sets, 60-day spacing, 4 bodies): set N propagated two-body to the epoch
- *    of set N+j (j = 1..3, ages 60/120/180 d, both directions) against set N+j itself.
- *    The worst err/age^2 was 5.4e-7 (x1.25 margin); the error grows as age^2 (60 d: 0.0017
- *    deg, 120 d: 0.0070, 180 d: 0.0176 worst case), so the quadratic shape holds;
+ *  - minor-planet element age: k * age^2 with k = 6.1e-7 deg/day^2. Fitted offline on the
+ *    shipped table (46 sets, 90-day spacing, 4 bodies, 2026-2036): each set propagated
+ *    two-body to the epochs of JPL Horizons element sets 5 to 45 days away (5-day steps, both
+ *    directions), against the position from that Horizons set (geocentric angle). The worst
+ *    err/age^2 was 4.84e-7 (Ceres, x1.25 margin); it is 4.3e-7 at 5 d and 4.8e-7 at 45 d
+ *    (0.00098 deg), so the quadratic shape holds. The same method over 60/120/180 d reproduces
+ *    the earlier 60-day fit (5.4e-7);
  *  - location: tilt of the local vertical, acc/R_earth rad, plus parallax acc/distance rad;
  *  - refraction (elevation only): 10% of the Saemundsson value plus 0.003 deg;
  *  - time: ASTRO_CLOCK_ERROR_S times the axis rate.

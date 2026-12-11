@@ -829,11 +829,11 @@ Annual parallax (< 1″) and light deflection by the Sun are ignored.
 
 | Body | Method | Reference | Expected accuracy |
 |---|---|---|---|
-| **Sun** | Earth's heliocentric L, B, R from VSOP87D, inverted, then FK5 correction, nutation and aberration (−20.4898″/R) | [Meeus Ch. 25 "higher accuracy", Ch. 32] | ~1″ |
-| **Mercury … Neptune** | VSOP87D heliocentric L, B, R for the planet and for Earth → geocentric rectangular, with **light-time iteration**, FK5 correction, nutation and aberration | [Meeus Ch. 32, 33]; Bretagnon & Francou (1988) | ≤ 5″ (truncation target 1″ heliocentric) |
+| **Sun** | Earth's heliocentric L, B, R from VSOP87D, inverted, then FK5 correction, nutation and aberration (−20.4898″/R) | [Meeus Ch. 25 "higher accuracy", Ch. 32] | ~1″; truncation and storage add at most 0.002° (bound), measured 0.00003° |
+| **Mercury … Neptune** | VSOP87D heliocentric L, B, R for the planet and for Earth → geocentric rectangular, with **light-time iteration**, FK5 correction, nutation and aberration | [Meeus Ch. 32, 33]; Bretagnon & Francou (1988) | ≤ 5″; truncation and storage add at most 0.002° (bound), measured ≤ 0.00012° |
 | **Moon** | Meeus Ch. 47: the first 54 of 60 longitude/radius terms and 54 of 60 latitude terms, plus A1–A3 additive terms and the E eccentricity factor; the coefficient tables are stored in `ephemeris.bin` and streamed in batches of at most four | [Meeus Ch. 47]; coefficient transcription from Sonia Keys' MIT-licensed `meeus` implementation | ~10″ in longitude, ~4″ in latitude; truncation adds less than 0.002° in apparent position |
-| **Pluto** | 43-term periodic series, heliocentric J2000 → geocentric with light-time, then precession to the date; coefficients are stored in `ephemeris.bin` and streamed in batches of at most four | [Meeus Ch. 37]; coefficient transcription from Sonia Keys' MIT-licensed `meeus` implementation | ~1″. **Valid 1885–2099 only**; outside that range calculation returns unavailable. |
-| **Vesta, Juno, Ceres, Pallas** | Two-body Kepler orbit from **JPL Horizons osculating elements** (epoch, a, e, i, Ω, ω, M), taken from a compile-time table with one element set **every 60 days for ~10 years** (2026–2036; the spacing is a build parameter). The set with the nearest epoch is used. Kepler's equation is solved by Newton iteration [Meeus Ch. 30], then J2000 ecliptic → equatorial, light-time, precession and nutation. | [Meeus Ch. 30, 33] | With at most 30 days from the epoch: about 1″–10″ (to be measured against Horizons). After the table ends, accuracy decays (see below). |
+| **Pluto** | Periodic series (21 of the 43 rows, float32 coefficients), heliocentric J2000 → geocentric with light-time, then precession to the date; coefficients are stored in `ephemeris.bin` and streamed in batches of at most three | [Meeus Ch. 37]; coefficient transcription from Sonia Keys' MIT-licensed `meeus` implementation | ~1″; the dropped rows add at most 0.0018° (bound), measured 0.00035°. **Valid 1885–2099 only**; outside that range calculation returns unavailable. |
+| **Vesta, Juno, Ceres, Pallas** | Two-body Kepler orbit from **JPL Horizons osculating elements** (a, e, i, Ω, ω, M as float32; the epoch follows from the table start and spacing), taken from a compile-time table with one element set **every 90 days for ~10 years** (2026–2036; the spacing is a build parameter). The set with the nearest epoch is used. Kepler's equation is solved by Newton iteration [Meeus Ch. 30], then J2000 ecliptic → equatorial, light-time, precession and nutation. | [Meeus Ch. 30, 33] | With at most 45 days from the epoch: 0.1″–0.6″ at the Horizons test dates; the element age adds up to 0.0012° (§7.9). After the table ends, accuracy decays (see below). |
 
 `ASTRO_LOW_MEMORY` also omits nutation and annual aberration for solar-system apparent places;
 mean obliquity remains in use. In the host comparison grid the maximum observed differences were
@@ -845,11 +845,16 @@ date or position. The sampled rise/set events changed by at most 42.19 seconds.
 **Minor-planet element table.** Osculating elements describe the two-body orbit at one instant;
 planetary perturbations (mainly Jupiter) make the real orbit drift from it, reaching about 0.1°
 within months. `tools/fetch_ephemeris.py` takes element sets from JPL Horizons at a fixed spacing, and
-`build_ephemeris.py` stores them in `ephemeris.bin` (four bodies × 68 epochs × 56 bytes = 15,232
-bytes in the current build). The fetch script accepts `--epoch-step-days` (default **60**) and
-`--end-year` (default 2036). The spacing and epoch count are stored in the resource header, so the
-watch does not need code changes when the table is rebuilt. The table stays in resource flash.
-When a minor planet is selected, only the nearest 56-byte record is read with
+`build_ephemeris.py` stores them in `ephemeris.bin` as six float32 values (a, e, i, Ω, ω, M; four
+bodies × 46 epochs × 24 bytes = 4,416 bytes in the current build). The epoch is not stored: it is
+the first epoch plus the index times the spacing. The fetch script accepts `--epoch-step-days`
+(default **90**) and `--end-year` (default 2036). The spacing and epoch count are stored in the
+resource header, so the watch does not need code changes when the table is rebuilt. 90 days keeps
+the element-age error at half the spacing (45 days) at 0.0012°, so the static error stays below
+`res/3` at 0.01° and no error label appears (§7.9); 120 days would save about 0.9 KB more and show
+the label. float32 storage moves a position by at most 0.0003° (the builder checks every record at
+its epoch and up to 45 days away, at the closest possible distance from Earth). The table stays in
+resource flash. When a minor planet is selected, only the nearest 24-byte record is read with
 `resource_load_byte_range`. Outside the table's epochs, the nearest endpoint is used and the
 calculation is flagged/logged; the phone settings About page reports the nominal 2026–2036
 coverage.
@@ -859,16 +864,72 @@ coverage.
 mainly for the **Moon (up to ~1°)**. For the Sun and planets it is below 9″, but it is applied for
 consistency.
 
-**VSOP87 truncation.** `tools/build_ephemeris.py` reads the official VSOP87D files (VizieR VI/81)
-and drops terms below an amplitude threshold set per series. The goal is ≤ 1″ heliocentric over
-1900–2100. The tool reports the resulting term counts and the maximum error compared with the full
-series. The estimate is about 1,000–1,500 terms in total, which is about 24–36 KB as `double`
-triples (A, B, C) in `resources/ephemeris.bin`. terms are **streamed** from the resource in batches of four into a stack buffer, so RAM use does
-not depend on series length. The current ephemeris resource also contains Moon and Pluto terms.
-Its exact format and size are documented in §8.3.
+**VSOP87 truncation and storage (issue #116).** `tools/build_ephemeris.py` reads the official
+VSOP87D files (VizieR VI/81) and keeps only the terms that can change a displayed value, against
+the 0.002° share of §7.9. For a planet the share is split into 0.001° for its own series and
+0.001° for Earth's, and each half includes the float32 storage error (0.0001° of it):
+
+* A dropped term moves the heliocentric position by at most `|A|·τmax^n` in L, B or R
+  (`|τ| ≤ 0.1` Julian millennia covers 1900–2100). L and B errors become a position error through
+  an upper bound on the heliocentric distance r, and every error is divided by the body's
+  smallest distance from Earth: Mercury 0.55, Venus 0.26, Mars 0.37, Jupiter 3.9, Saturn 8.0,
+  Uranus 17.3, Neptune 28.8 AU. Earth's series is judged at 0.26 AU (Venus, its closest user),
+  which also covers the Sun at 0.98 AU.
+* The bound is guaranteed: the sum of `|A|·τmax^n` of the dropped terms per axis, combined over
+  the three orthogonal axes as a root-sum-square, as for the Moon. The builder drops the terms
+  with the smallest bound first, over every axis and power of a body, until the bound reaches
+  0.0009°. It then stores as doubles ("wide") the terms whose float32 rounding of A, B and C·τmax
+  would move the position most, until the remaining float32 terms fit 0.0001°.
+* It checks the whole stored series against the full series at 401 dates (sampled, reported
+  next to the bound) and prints the counts, the bound and the sampled maximum per planet.
+  `--full-vsop` keeps every term as doubles (and every Pluto row) for the host reference resource.
+
+| Body | Terms (before) | Wide | Guaranteed bound | Sampled maximum (builder) | Daily maximum, 1900–2100 |
+|---|---:|---:|---:|---:|---:|
+| Mercury | 168 (237) | 8 | 0.000974° | 0.000208° | 0.000197° |
+| Venus | 151 (149) | 3 | 0.000941° | 0.000155° | 0.000201° |
+| Earth | 278 (176) | 2 | 0.000956° | 0.000112° | 0.000167° |
+| Mars | 1,026 (436) | 5 | 0.000984° | 0.000112° | 0.000114° |
+| Jupiter | 443 (506) | 0 | 0.000961° | 0.000121° | 0.000114° |
+| Saturn | 824 (875) | 0 | 0.000923° | 0.000064° | 0.000062° |
+| Uranus | 649 (951) | 0 | 0.000925° | 0.000060° | 0.000059° |
+| Neptune | 130 (394) | 0 | 0.000900° | 0.000129° | 0.000129° |
+| **Total** | **3,669 (3,724)** | **18** | | | |
+
+The previous builder kept terms by a sampled 1″ heliocentric error with one amplitude cutoff per
+planet; the guaranteed bound keeps more terms for Mars and Earth and fewer for the outer planets.
+The bound is about 5–10 times the measured error, because the dropped terms do not reach their
+peaks together. Most of the saving comes from the 12-byte float32 terms: the wide terms are the
+L0 constant, the L1 mean motion and the large fast Mercury terms (wide terms only for Mercury,
+Venus, Earth and Mars). Terms are **streamed** from the resource into a 96-byte stack buffer (four
+wide or eight float32 terms per read), so RAM use does not depend on series length. The format
+is in §8.3.
+
+**Pluto rows.** The same rule applies to Meeus table 37.A: each row adds `A sin + B cos` to
+longitude, latitude and radius, so `hypot(A, B)` bounds it exactly. With r ≤ 49.5 AU and a
+distance of at least 28.6 AU over 1885–2099, 22 of the 43 rows can be dropped within the share
+(bound 0.0018°, plus 0.00001° for Earth). The 21 kept rows are stored as float32 (28 bytes).
+
+The host regression `test/astro/test_vsop_truncation.c` compares the shipped resource with the
+`--full-vsop` reference: daily heliocentric samples over 1900–2100 for every planet (the Sun is
+Earth inverted), daily apparent and topocentric samples over 2026–2036 at Greenwich and in Chile
+for the Sun, the planets and Pluto, and the next rise or set every 30 days at both sites. It
+asserts 0.001° per heliocentric series and 0.002° per body. Max/RMS absolute differences:
+
+| Body | Apparent and topocentric maximum | RMS | Rise/set maximum |
+|---|---:|---:|---:|
+| Sun | 0.000029° | 0.000011° | 0.01 s |
+| Mercury | 0.000114° | 0.000029° | 0.03 s |
+| Venus | 0.000108° | 0.000026° | 0.03 s |
+| Mars | 0.000049° | 0.000014° | 0.01 s |
+| Jupiter | 0.000029° | 0.000018° | 0.01 s |
+| Saturn | 0.000030° | 0.000019° | 0.01 s |
+| Uranus | 0.000053° | 0.000034° | 0.02 s |
+| Neptune | 0.000111° | 0.000087° | 0.04 s |
+| Pluto | 0.000354° | 0.000182° | 0.13 s |
 
 **Moon-series truncation.** The same generator retains the first 54 rows of each Meeus Ch. 47
-Moon table on every platform; the version-2 resource header carries the resulting counts, which
+Moon table on every platform; the resource header carries the resulting counts, which
 the runtime already uses for its streaming loops. The six-row suffix is omitted from both tables.
 Across 1900–2100, the omitted absolute coefficient sums are bounded by 0.001578° in longitude
 and 0.000805° in latitude after allowing for the largest E factor in that interval. Their
@@ -988,7 +1049,7 @@ Az    = sky / max(cos El, cos 89°) + 1.9 s · rate_az
 | Term | Value | Notes |
 |---|---|---|
 | Algorithm, per path | Constants below | 1.5 × the largest error measured against JPL Horizons (full build) |
-| Minor-planet element age | `k·age²`, k = 6.8·10⁻⁷ °/day² | Age is `\|t − element epoch\|` in days, from the 60-day table (§7.5). Fitted on the shipped table (worst case 5.4·10⁻⁷ with ×1.25 margin); the error grows as age², so a body at the middle of a 60-day span adds up to 0.0006° |
+| Minor-planet element age | `k·age²`, k = 6.1·10⁻⁷ °/day² | Age is `\|t − element epoch\|` in days, from the 90-day table (§7.5). Fitted on the shipped table against JPL Horizons element sets 5–45 days from each epoch (worst case 4.84·10⁻⁷, Ceres, with ×1.25 margin); the error grows as age², so a body at the middle of a 90-day span adds up to 0.0012° |
 | Location | `acc/R_earth + acc/distance` (rad) | `acc` is the fix accuracy in metres (the phone sends 0 for a manual location, which counts as 30 m; clamped to 100 km): tilt of the local vertical plus topocentric parallax. The parallax term is zero for fixed objects |
 | Refraction (El only) | 10% of the Saemundsson value + 0.003° | Only with the refraction correction on |
 | Time (per axis) | 1.9 s × the axis rate | Watch clock 1 s plus neglected DUT1 0.9 s |
@@ -999,21 +1060,39 @@ Algorithm constants (degrees):
 | Path | Full build | Low-memory build |
 |---|---:|---:|
 | Fixed objects | 0.00084 | 0.01225 |
-| Sun | 0.00083 | 0.01169 |
-| Planets | 0.00091 | 0.01165 |
+| Sun | 0.00084 | 0.0117 |
+| Planets | 0.00095 | 0.01169 |
 | Moon | 0.00243 | 0.00778 |
-| Pluto | 0.0003 | 0.01073 |
-| Minor planets | 0.00102 | 0.01222 |
+| Pluto | 0.0007 | 0.01113 |
+| Minor planets | 0.001 | 0.0122 |
+
+Since the truncated, compact ephemeris (issue #116) the measured maxima behind the full-build
+constants are Sun 0.000554°, planets 0.000629°, Pluto 0.000461° (Horizons RA/Dec in
+`test_horizons`, up from 0.0002°) and minor planets 0.000662° (before: 0.000552°, 0.000604°,
+0.0002° and 0.000676°). The low-versus-full maxima of `test_accuracy.py` did not change.
 
 The low-memory build (flint, basalt, chalk, diorite) omits nutation and aberration. Its constant is
 1.1 × the sampled low-versus-full maximum (`test_accuracy.py`) plus the full-build constant, so it
 bounds the error against the truth. The Horizons and ERFA tests assert the constants in both builds.
 
+**Display resolution is the accuracy threshold.** The finest display resolution, 0.01°, is the
+accuracy target for the algorithms and the data, not a scientific reference: a term or digit of
+precision that cannot change a displayed value is dropped (issue #116). Dropped terms add up, so a
+cut is budgeted as a total against this section, not per term. Truncation plus compact storage of
+the ephemeris may move each solar-system body's topocentric position by at most **0.002°**
+(Sun, planets, Pluto and minor planets by a guaranteed bound, §7.5; the Moon's 54-row tables by
+0.00184°). That share would use 40% of the half digit at 0.01°. If it were all added to the static
+error, at 0.01° a planet would refresh about every 1 s instead of every 2–3 s, and at 0.1° about
+4% more often, with no error label and no change to the digits. The constants above are measured
+rather than the bound, and they grew by at most 0.0004° (Pluto), so the refresh intervals of
+§6.2 are unchanged in practice (host check: planet path at 45°, 30 m location, rates
+0.001–0.004°/s give the same intervals before and after).
+
 Reference figures: the measured set is **max Az 0.00199°, max El 0.00140° across 66 cases**
 (JPL Horizons test vectors, `test_horizons`); it is not a guarantee for every date or site, or for
 real atmospheric conditions. The sources behind the constants are a star apparent place under 2″,
-truncated VSOP87 planets under 5″, the Moon (Ch. 47) about 10″ with parallax corrected, and minor
-planets 1″–10″ within the table's range (§7.5).
+truncated VSOP87 planets under 5″ (truncation and storage under 0.002°), the Moon (Ch. 47) about
+10″ with parallax corrected, and minor planets 1″–10″ within the table's range (§7.5).
 
 The displayed digits always have the resolution the user chose (§9.6); the budget does not change
 them. It decides how often the position is recomputed (§6.2) and when the error is shown next to
@@ -1187,7 +1266,7 @@ BodyRecord (16 bytes)             — provider = SOLAR_SYSTEM
   uint8  kind            SUN | MOON | VSOP87_PLANET | PLUTO | KEPLER
   uint8  index           VSOP87 planet index, or index into Kepler element table
   uint16 id_str, name_str
-  … + KeplerElements table in ephemeris.bin: header (first_epoch_jde, step_days, count); per body, count × (epoch_jde, a, e, i, Ω, ω, M); H, G once
+  … + KeplerElements table in ephemeris.bin: header (first_epoch_jde, step_days, count); per body, count × (a, e, i, Ω, ω, M) as float32, epoch = first + index × step
 ```
 
 The catalog layout is implemented in `tools/build_catalogs.py` and decoded in
@@ -1198,22 +1277,49 @@ hash algorithm is fixed by a test, because changing it would orphan every saved 
 Version 2 added `catalog_id` (in the former `reserved` field) and the flags; the sizes are
 unchanged. The current catalog pack is **18,892 bytes**.
 
-The ephemeris pack is version 2, little-endian. Its 44-byte header stores the magic/version,
-planet/axis/power counts, minor-body count and epoch metadata, VSOP directory offset, minor-body
-offset, Meeus-table offset, and the Moon-longitude, Moon-latitude and Pluto term counts. It is
-followed by 144 eight-byte VSOP directory entries, streamed 24-byte `(A,B,C)` terms, 56-byte
-seven-double minor-body element records, then:
+The ephemeris pack is **version 3**, little-endian (issue #116; version 2 stored every value
+as a double). The decoder accepts only its own version, as the catalog pack does. Its 44-byte
+header stores the magic/version, planet/axis/power counts, minor-body count and epoch metadata
+(epoch count, spacing in days, first epoch), VSOP directory offset, minor-body offset,
+Meeus-table offset, and the Moon-longitude, Moon-latitude and Pluto term counts. It is followed by:
 
-| Table | Encoding | Rows | Bytes |
-|---|---|---:|---:|
-| Moon longitude and radius | `<bbbbii` | 54 | 648 |
-| Moon latitude | `<bbbbi` | 54 | 432 |
-| Pluto | `<bbbx6d` (3 integer multipliers, padding, 6 doubles) | 43 | 2,236 |
+```
+VsopDirEntry   { uint32 offset; uint16 count; uint16 wide; }  × 144 (8 planets × L, B, R × T^0..T^5)
+VSOP series    wide × <ddd> (A, B, C as doubles, 24 B), then (count − wide) × <fff> (floats, 12 B)
+Minor elements 4 bodies × epoch_count × <6f> (a, e, i, Ω, ω, M; 24 B), body-major
+Moon tables    <bbbbii> longitude/radius rows, then <bbbbi> latitude rows
+Pluto table    <bbbx6f> (3 integer multipliers, padding, 6 floats; 28 B)
+```
 
-Moon and Pluto rows are read four at a time. The complete generated ephemeris resource is
-**109,120 bytes** in the current build, 120 bytes smaller than the full Moon-series resource;
-the four minor-body tables occupy 15,232 bytes. Both packs
-are read from Pebble resources on demand rather than copied wholesale into RAM.
+`wide` was the reserved field of version 2. The builder puts each series' wide terms first
+(§7.5). The minor-element epoch is `first_epoch + index × step`.
+
+| Part | Encoding | Rows | Version 2 bytes | Version 3 bytes |
+|---|---|---:|---:|---:|
+| Header and VSOP directory | | 144 | 1,196 | 1,196 |
+| VSOP87D terms | `<ddd>` / `<fff>` | 3,724 / 3,669 (18 wide) | 89,376 | 44,244 |
+| Minor-planet elements | `<7d>` / `<6f>` | 4 × 68 / 4 × 46 | 15,232 | 4,416 |
+| Moon longitude and radius | `<bbbbii>` | 54 | 648 | 648 |
+| Moon latitude | `<bbbbi>` | 54 | 432 | 432 |
+| Pluto | `<bbbx6d>` / `<bbbx6f>` | 43 / 21 | 2,236 | 588 |
+| **`ephemeris.bin`** | | | **109,120** | **51,524** |
+
+Moon rows are read four at a time, Pluto rows three at a time (84 B, within the former two-row
+buffer) and VSOP terms four wide or eight float32 at a time. The `--full-moon-series` and
+`--full-vsop` host reference resources are 109,240 B (version 2) and 765,744 B. Both packs are
+read from Pebble resources on demand rather than copied wholesale into RAM.
+
+The ephemeris is the same on every platform. What the watch receives on install (Pebble SDK
+4.44, release):
+
+| Platform | `app_resources.pbpack` before | after | `pebble-app.bin` before | after | Install total before | after |
+|---|---:|---:|---:|---:|---:|---:|
+| basalt | 133,104 B | 75,508 B | 53,872 B | 54,080 B | 186,976 B | 129,588 B |
+| chalk | 133,104 B | 75,508 B | 53,496 B | 53,704 B | 186,600 B | 129,212 B |
+| diorite | 133,104 B | 75,508 B | 53,872 B | 54,080 B | 186,976 B | 129,588 B |
+| emery | 133,104 B | 75,508 B | 59,680 B | 59,888 B | 192,784 B | 135,396 B |
+| flint | 133,104 B | 75,508 B | 53,976 B | 54,184 B | 187,080 B | 129,692 B |
+| gabbro | 133,104 B | 75,508 B | 59,520 B | 59,728 B | 192,624 B | 135,236 B |
 
 ### 8.4 Provider interface
 
@@ -1700,7 +1806,7 @@ replace testing on physical watches.
 |---|---|---|---|
 | Fast path (GAST, equ→hor, parallax, refraction) | ~15 | < 1 ms | every refresh (1–60 s) |
 | Star apparent place | ~40 | ~2 ms | hourly or on change |
-| Planet (Earth + planet VSOP87, light-time ×2) | ~600–800 | 30–40 ms | every 60 s or on change |
+| Planet (Earth + planet VSOP87, light-time ×2) | 130 (Neptune) to 3,100 (Mars) terms | 30–40 ms | every 60 s or on change |
 | Moon (Ch. 47) | ~170 | ~8 ms | every 10 s |
 | Rise/set (moving body, iterative refinement or sampled fallback) | varies | not yet characterized on physical watches | on selection/location/settings change and at 10-minute intervals |
 
@@ -1710,6 +1816,16 @@ while a screen transition animation is active (they re-arm a 40 ms timer until i
 a planet sample of 30-40 ms inside a 200-250 ms transition drops frames (issue #94). Rise/set also
 waits while a banner covers the main screen, so it never competes with banner scrolling.
 Physical-watch latency and battery impact remain to be measured.
+
+The truncated ephemeris (issue #116) evaluates one Earth series plus three planet series per
+planet position: Mercury 278 + 3 × 168 = 782 terms (before 176 + 3 × 237 = 887), Jupiter 1,607
+(1,694), Saturn 2,750 (2,801), Neptune 668 (1,358), Mars 3,356 (1,484), the Sun 278 (176). Host
+timing of `astro_ephemeris_position` (x86-64, `-O2`, hardware floating point, resource in memory,
+2,000 calls; indicative of the ratio only, not of watch time) before and after: Sun 3.8 to
+4.1 µs, Mercury 18.7 to 10.6 µs, Jupiter 34.6 to 19.3 µs, Saturn 59.5 to 32.7 µs, Pluto 11.3
+to 6.4 µs, Vesta 5.6 to 5.5 µs; the fast path (`astro_horizontal`) 0.39 to 0.37 µs. Decoding a
+float32 term costs less than the byte-wise double decoding, so the slow path got faster even where
+the term count barely changed.
 
 ### 12.2 Memory (flint, the tightest required platform: 64 KB code + heap)
 
@@ -1793,8 +1909,8 @@ firmware-specific. The 64 KB targets have a tight heap budget; further growth re
 | Resources | Measured size |
 |---|---|
 | `catalogs.bin` | 18,892 B |
-| `ephemeris.bin` (VSOP87D + Moon/Pluto coefficients + 4 × 68 minor-body records) | 109,120 B |
-| `app_resources.pbpack` (all registered app resources, including icons; Pebble SDK 4.44) | 133,102 B |
+| `ephemeris.bin` (VSOP87D + Moon/Pluto coefficients + 4 × 46 minor-body records, version 3) | 51,524 B (109,120 B before #116) |
+| `app_resources.pbpack` (all registered app resources, including icons; Pebble SDK 4.44) | 75,508 B (133,104 B before #116) |
 | Pebble resource limit | 256 KB |
 
 Libm-free `exp`/`log`/`log10` on the 64 KB targets: under `ASTRO_LOW_MEMORY`, `astro_exp`,
@@ -1888,6 +2004,31 @@ elements, `time_ms`, 1 ms resolution, emulator timing is indicative only): flint
 ephemeris reads (`tick` 304 B, ephemeris chain 1,064 B against 776 B now); the ephemeris chains
 are otherwise unchanged (776 B from `tick`, 992 B from `main`, flint).
 
+**Truncated, compact ephemeris (issue #116).** Measured against `main` 972b374 (release, LTO,
+SDK 4.44). The resource shrinks from 109,120 B to 51,524 B and `app_resources.pbpack` from
+133,104 B to 75,508 B on every platform (§8.3). The float32 decoding (`f32()`, `vsop_batch()`,
+`__aeabi_f2d`, 66 B) adds 208 B of `.text` on every platform; `.data` and `.bss` are unchanged:
+
+| Platform | `.text` before | after | `.data` | `.bss` | Free heap at load before | after |
+|---|---:|---:|---:|---:|---:|---:|
+| flint | 53,232 B | 53,440 B | 528 B | 4,016 B | 7,760 B | 7,552 B |
+| emery | 58,928 B | 59,136 B | 520 B | 4,008 B | 67,616 B | 67,408 B |
+| basalt, diorite | 53,128 B | 53,336 B | 528 B | 4,012 B | 7,868 B | 7,660 B |
+| chalk | 52,752 B | 52,960 B | 528 B | 4,020 B | 8,236 B | 8,028 B |
+| gabbro | 58,768 B | 58,976 B | 520 B | 4,048 B | 67,736 B | 67,528 B |
+
+`tools/check_heap.py` passes on flint, 4,384 B above the 3,168 B gate. The debug flint build has
+2,660 B free at load (2,860 B before). Stack (`-fstack-usage`, release LTO, flint, emery and
+basalt): `vsop` 232 B to 224 B (the term loop moved to the `noinline` `vsop_batch`, 48 B, which
+runs between reads, not under them; the read buffer stays 96 B), `pluto_heliocentric` 224 B to
+208 B (three 28-byte rows in an 84-byte buffer), `minor_elements` 96 B to 72 B; `f32` is a
+`noinline` 8 B leaf called between reads (it saves 48 B of `.text` against inlining).
+`astro_ephemeris_position` stays 88 B; from it down to `catalog_resource_read` the deepest chain
+falls from 608 B to 592 B, and the deepest chain to the read (`__indirect_call`) from 856 B to
+840 B from `navigation_pressed` (976 B from `main`); the planet (`vsop`) and Pluto chains now
+tie at that depth. The deepest chain overall (Moon
+apparent place, 1,016 B on flint, 1,040 B on emery) is unchanged.
+
 ### 12.3 Power
 
 * The app invalidates a custom canvas when its screen state changes; actual drawing cost has not
@@ -1895,6 +2036,11 @@ are otherwise unchanged (776 B from `tick`, 992 B from `main`, flint).
 * The app subscribes to `MINUTE_UNIT` only. Position updates use a single `app_timer` whose interval
   adapts to the object's motion and the display precision (§6.2), typically about 12 s at 0.1°
   and 1 s at 0.01° or near the zenith, instead of waking every second.
+* Accuracy and refresh are linked: a larger static error leaves less of the half digit for drift,
+  so the timer fires more often. The 0.002° ephemeris share (§7.9) would at most bring planets to
+  1 s refreshes at 0.01° and about 4% more refreshes at 0.1°; with the measured constants the
+  intervals are unchanged. 0.01° is expected to be used rarely and to cost battery anyway. A
+  refresh runs only the fast path (< 1 ms) and a redraw; the slow path stays at 60 s.
 * No background worker. Bluetooth is used about once an hour for location, plus for configuration
   and, when enabled, a message when the local temperature changes.
 * Location requests use `maximumAge` of 60 s, except forced (long-press Down) refreshes.
