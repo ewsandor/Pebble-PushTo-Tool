@@ -34,6 +34,8 @@ typedef struct {
   const char *banner_catalog;
   const char *banner_id;
   const char *banner_name;
+  // Object type label (a static l10n string); empty or NULL for none.
+  const char *banner_type;
   char banner_coordinates[40];
   uint16_t banner_index;
   uint16_t banner_count;

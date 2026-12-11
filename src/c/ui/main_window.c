@@ -475,34 +475,71 @@ static void draw_banner(GContext *context, GRect bounds, const Layout *item) {
   draw_text(context, index, item->round ? FONT_KEY_GOTHIC_14_BOLD : FONT_KEY_GOTHIC_18_BOLD,
             separate_index ? GRect(0, top + 18, width, 22) : GRect(0, top, width - 4, 22),
             separate_index ? GTextAlignmentCenter : GTextAlignmentRight);
-  int id_y = item->round && small ? 58 : height / 2 - (small ? 44 : 50);
+  // ID, common name, object type and (on emery and gabbro) the AZ/EL preview are
+  // stacked and centered between the title and the bottom edge.
+  bool large = width >= 200 && height >= 220;
   const char *primary = s_screen->banner_id[0] ? s_screen->banner_id : s_screen->banner_name;
   const char *secondary = s_screen->banner_id[0] ? s_screen->banner_name : "";
+  const char *type = s_screen->banner_type ? s_screen->banner_type : "";
   const char *primary_fonts[] = {FONT_KEY_BITHAM_42_BOLD, FONT_KEY_BITHAM_30_BLACK,
                                  FONT_KEY_GOTHIC_28_BOLD, FONT_KEY_GOTHIC_24_BOLD,
                                  FONT_KEY_GOTHIC_18_BOLD};
   const char *primary_font = fit_font(primary, width - 2 * side,
                                      primary_fonts, ARRAY_LENGTH(primary_fonts));
+  const char *name_fonts[] = {FONT_KEY_GOTHIC_28_BOLD, FONT_KEY_GOTHIC_24_BOLD,
+                              FONT_KEY_GOTHIC_18_BOLD};
+  const unsigned name_first = large ? 0 : 1;
+  unsigned name_step = name_first;
+  int name_h = 0;
+  int type_h = type[0] ? (large ? 26 : 20) : 0;
+  int tail_h = s_screen->working ? 34 : large && s_screen->banner_coordinates[0] ? 26 : 0;
+  int region_top = top + (separate_index ? 40 : 22);
+  int region_h = height - (item->round ? (small ? 14 : 30) : 4) - region_top;
+  int stack_h;
+  for (;;) {
+    name_h = secondary[0] ? graphics_text_layout_get_content_size(secondary,
+        fonts_get_system_font(name_fonts[name_step]), GRect(0, 0, width - 2 * side, 1000),
+        GTextOverflowModeWordWrap, GTextAlignmentCenter).h + 6 : 0;
+    stack_h = 48 + name_h + type_h + (tail_h ? tail_h + 6 : 0);
+    if (stack_h <= region_h) break;
+    if (name_step == name_first) {  // One step smaller before dropping anything.
+      ++name_step;
+    } else {
+      if (type_h) {  // Too tall even with the smaller name: drop the type line.
+        stack_h -= type_h;
+        type_h = 0;
+      }
+      break;
+    }
+  }
+  int y = region_top + (region_h - stack_h) / 2;
+  if (y < region_top) y = region_top;
+  // Bitham's line box has about 10 px above the capitals; pull it up so the
+  // visible stack is centered.
   draw_text(context, primary, primary_font,
-            GRect(side, id_y, width - 2 * side, 50), GTextAlignmentCenter);
-  if (item->round && small) id_y -= 4;
-  int secondary_y = id_y + 52;
-  graphics_draw_text(context, secondary,
-    fonts_get_system_font(width >= 200 ? FONT_KEY_GOTHIC_28_BOLD : FONT_KEY_GOTHIC_24_BOLD),
-    GRect(side, secondary_y, width - 2 * side, 70),
-    GTextOverflowModeWordWrap, GTextAlignmentCenter, NULL);
+            GRect(side, y - 8, width - 2 * side, 50), GTextAlignmentCenter);
+  y += 48;
+  if (name_h) {
+    graphics_draw_text(context, secondary, fonts_get_system_font(name_fonts[name_step]),
+      GRect(side, y - 6, width - 2 * side, name_h),
+      GTextOverflowModeWordWrap, GTextAlignmentCenter, NULL);
+    y += name_h;
+  }
+  if (type_h) {
+    draw_text(context, type, large ? FONT_KEY_GOTHIC_24 : FONT_KEY_GOTHIC_18,
+              GRect(side, y - (large ? 6 : 4), width - 2 * side, type_h + 6),
+              GTextAlignmentCenter);
+    y += type_h;
+  }
   if (s_screen->working) {
-    int working_y = width >= 200 && height >= 220 ? secondary_y + 64 :
-                    height - (item->round ? 48 : 34);
     draw_text(context, "...", FONT_KEY_GOTHIC_28_BOLD,
-              GRect(side, working_y, width - 2 * side, 34), GTextAlignmentCenter);
-  } else if (width >= 200 && height >= 220 && s_screen->banner_coordinates[0]) {
+              GRect(side, y, width - 2 * side, 34), GTextAlignmentCenter);
+  } else if (tail_h) {
     const char *preview_fonts[] = {FONT_KEY_GOTHIC_18, FONT_KEY_GOTHIC_14};
     const char *preview_font = fit_font(s_screen->banner_coordinates, width - 2 * side,
                                         preview_fonts, ARRAY_LENGTH(preview_fonts));
     draw_text(context, s_screen->banner_coordinates, preview_font,
-              GRect(side, secondary_y + 72, width - 2 * side, 30),
-              GTextAlignmentCenter);
+              GRect(side, y + 2, width - 2 * side, 26), GTextAlignmentCenter);
   }
 }
 
