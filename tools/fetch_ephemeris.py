@@ -64,7 +64,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--start-year", type=int, default=2026)
     parser.add_argument("--end-year", type=int, default=2036)
-    parser.add_argument("--epoch-step-days", type=int, default=60)
+    parser.add_argument("--epoch-step-days", type=int, default=90)
     args = parser.parse_args()
     if args.end_year < args.start_year or args.epoch_step_days < 1:
         parser.error("end year must not precede start year and step must be positive")

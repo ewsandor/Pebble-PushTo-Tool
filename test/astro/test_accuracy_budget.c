@@ -58,9 +58,20 @@ static void test_element_age(void) {
   AstroErrorInput in = input(ASTRO_PATH_MINOR);
   double base = astro_error_algorithm_deg(ASTRO_PATH_MINOR);
   in.element_age_days = 30;
-  near(estimate(&in).el_deg, base + 6.8e-7 * 900, 1e-12, "30-day element age");
+  near(estimate(&in).el_deg, base + 6.1e-7 * 900, 1e-12, "30-day element age");
   in.element_age_days = 120;
-  near(estimate(&in).el_deg, base + 6.8e-7 * 14400, 1e-12, "120-day element age");
+  near(estimate(&in).el_deg, base + 6.1e-7 * 14400, 1e-12, "120-day element age");
+#if !defined(ASTRO_LOW_MEMORY)
+  // Half the 90-day element spacing with a manual (30 m) location keeps the static error
+  // under res/3 at 0.01 degrees, so no error label is shown (docs/DESIGN.md section 7.9).
+  in.element_age_days = 45;
+  in.location_accuracy_m = 30;
+  in.distance_au = 1;
+  check(estimate(&in).el_deg < 0.01 / 3 && estimate(&in).az_deg < 0.01 / 3,
+        "45-day element age stays under res/3 at 0.01 degrees");
+  in.location_accuracy_m = 0;
+  in.distance_au = 0;
+#endif
   in.element_age_days = 65535;  // Saturated age: large but finite.
   check(isfinite(estimate(&in).el_deg), "saturated age is finite");
   in.element_age_days = -5;

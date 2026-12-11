@@ -7,6 +7,7 @@ SOURCE := $(ROOT)/src/c/astro
 OUT := $(ROOT)/build/host-tests
 EPHEMERIS := $(ROOT)/resources/generated/ephemeris.bin
 FULL_EPHEMERIS := $(OUT)/ephemeris-full-moon.bin
+FULL_VSOP_EPHEMERIS := $(OUT)/ephemeris-full-vsop.bin
 EPHEMERIS_INPUTS := $(ROOT)/ephemeris/minor_planets.csv \
                     $(wildcard $(ROOT)/ephemeris/meeus/*.csv) \
                     $(wildcard $(ROOT)/ephemeris/vsop87d/VSOP87D.*.gz)
@@ -20,9 +21,10 @@ test: $(OUT)/test_core $(OUT)/test_ephemeris $(OUT)/test_horizons $(OUT)/test_ho
       $(OUT)/test_accuracy_budget_full $(OUT)/test_accuracy_budget_low \
       $(OUT)/test_accuracy_full $(OUT)/test_accuracy_low \
       $(OUT)/test_math_full $(OUT)/test_math_low \
-      $(OUT)/test_moon_truncation $(OUT)/test_log_release $(OUT)/test_log_debug \
+      $(OUT)/test_moon_truncation $(OUT)/test_vsop_truncation \
+      $(OUT)/test_log_release $(OUT)/test_log_debug \
       $(OUT)/test_selection $(OUT)/test_sgp4_full $(OUT)/test_sgp4_low $(OUT)/test_sgp4_off \
-      $(EPHEMERIS) $(FULL_EPHEMERIS)
+      $(EPHEMERIS) $(FULL_EPHEMERIS) $(FULL_VSOP_EPHEMERIS)
 	$(OUT)/test_core
 	$(OUT)/test_ephemeris $(EPHEMERIS) $(FULL_EPHEMERIS)
 	$(OUT)/test_horizons $(EPHEMERIS)
@@ -33,6 +35,7 @@ test: $(OUT)/test_core $(OUT)/test_ephemeris $(OUT)/test_horizons $(OUT)/test_ho
 	$(OUT)/test_math_full
 	$(OUT)/test_math_low
 	$(OUT)/test_moon_truncation $(EPHEMERIS) $(FULL_EPHEMERIS)
+	$(OUT)/test_vsop_truncation $(EPHEMERIS) $(FULL_VSOP_EPHEMERIS)
 	$(OUT)/test_log_release
 	$(OUT)/test_log_debug
 	$(OUT)/test_selection
@@ -78,6 +81,10 @@ $(OUT)/test_math_low: test_math.c $(SOURCE)/astro.c $(SOURCE)/astro.h | $(OUT)
 $(OUT)/test_moon_truncation: test_moon_truncation.c $(SOURCE)/astro.c $(SOURCE)/events.c $(SOURCE)/ephemeris.c $(SOURCE)/astro.h $(SOURCE)/events.h $(SOURCE)/ephemeris.h | $(OUT)
 	$(CC) $(CFLAGS) $(filter %.c,$^) $(LDLIBS) -o $@
 
+# Includes ephemeris.c to reach the static VSOP87 decoder.
+$(OUT)/test_vsop_truncation: test_vsop_truncation.c $(SOURCE)/astro.c $(SOURCE)/events.c $(SOURCE)/ephemeris.c $(SOURCE)/astro.h $(SOURCE)/events.h $(SOURCE)/ephemeris.h | $(OUT)
+	$(CC) $(CFLAGS) test_vsop_truncation.c $(SOURCE)/astro.c $(SOURCE)/events.c $(LDLIBS) -o $@
+
 $(OUT)/pointing_reference: pointing_reference.c $(SOURCE)/astro.c $(SOURCE)/ephemeris.c $(SOURCE)/astro.h $(SOURCE)/ephemeris.h | $(OUT)
 	$(CC) $(CFLAGS) $(filter %.c,$^) $(LDLIBS) -o $@
 
@@ -92,6 +99,9 @@ $(EPHEMERIS): $(ROOT)/tools/build_ephemeris.py $(EPHEMERIS_INPUTS)
 
 $(FULL_EPHEMERIS): $(ROOT)/tools/build_ephemeris.py $(EPHEMERIS_INPUTS) | $(OUT)
 	python3 $< --output $@ --full-moon-series
+
+$(FULL_VSOP_EPHEMERIS): $(ROOT)/tools/build_ephemeris.py $(EPHEMERIS_INPUTS) | $(OUT)
+	python3 $< --output $@ --full-vsop
 
 $(OUT)/test_selection: test_selection.c $(ROOT)/src/c/services/selection.c $(ROOT)/src/c/services/selection.h stub/pebble.h | $(OUT)
 	$(CC) $(CFLAGS) -Istub $(filter %.c,$^) -o $@

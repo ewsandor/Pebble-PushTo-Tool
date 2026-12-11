@@ -135,8 +135,8 @@ These worked in #66:
 - **Move one-off locals out of the event loop.** Make `init` and helpers with
   large structs (`step_may_be_slow`'s `CatalogObject`) `noinline` so their
   frames are gone before the deep call.
-- **Use smaller read buffers.** The Pluto buffer holds 2 terms (52 B each). The
-  trade-off is more syscalls.
+- **Use smaller read buffers.** The Pluto buffer holds 3 rows (28 B each;
+  2 × 52 B before #116). The trade-off is more syscalls.
 - **Use static scratch buffers** for non-reentrant code, such as the drawing
   text buffers in `main_window.c`.
 
