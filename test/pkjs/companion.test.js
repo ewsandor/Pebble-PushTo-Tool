@@ -17,11 +17,28 @@ const TEST_CREDITS = [
 ];
 const SETTINGS_KEY = 'pebble-pushto-tool.settings.v1';
 
+/* preferences/weather_location instances: the current-location entry and a saved place. */
+function CURRENT(id) {
+  return {instanceId: id, properties: {current: {boolean: {value: true}}}};
+}
+function PLACE(id, latitude, longitude) {
+  return {instanceId: id, properties: {
+    latitude: {numericValue: {value: latitude}}, longitude: {numericValue: {value: longitude}},
+    current: {boolean: {value: false}}
+  }};
+}
+/* A weather/location update with one Celsius reading per [instanceId, temperature]. */
+function READINGS(pairs) {
+  return {validUntilMs: Date.now() + 3600000, instances: pairs.map(([id, celsius]) => ({
+    instanceId: id, properties: {temperature: {numericValue: {value: celsius, unit: '\u00b0C'}}}
+  }))};
+}
+
 /* A companion with its own storage; returns what the tests need to drive it. */
-function startCompanion(storage, credits) {
+function startCompanion(storage, credits, withPlugins) {
   const listeners = {};
   const sent = [];
-  const fakes = {};
+  const fakes = {subscriptions: [], gps: []};
   class FakeClay {
     constructor(config, customFn) {
       this.config = config; this.customFn = customFn; this.meta = {userData: {}}; fakes.clay = this;
@@ -50,6 +67,17 @@ function startCompanion(storage, credits) {
       sendAppMessage(message, success) { sent.push(message); success(); }
     }
   };
+  if (withPlugins) {
+    context.navigator.geolocation = {
+      getCurrentPosition(success, failure, options) { fakes.gps.push({success, failure, options}); }
+    };
+    context.Pebble.permissions = {query() { return Promise.resolve('granted'); }};
+    context.Pebble.subscribeToSource = options => {
+      const sub = {options, unsubscribed: false, unsubscribe() { this.unsubscribed = true; }};
+      fakes.subscriptions.push(sub);
+      return sub;
+    };
+  }
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../src/pkjs/index.js'), 'utf8'),
                      context);
   listeners.ready({});
@@ -63,7 +91,96 @@ function startCompanion(storage, credits) {
     await new Promise(resolve => setTimeout(resolve, 10));
     return fakes.clay;
   };
-  return {listeners, sent, fakes, storage, page, open};
+  const latest = (category, item) => fakes.subscriptions.filter(sub =>
+    sub.options.category === category && sub.options.item === item && !sub.unsubscribed).at(-1);
+  return {listeners, sent, fakes, storage, page, open, latest};
+}
+
+const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+
+/* Which weather location's reading is used (#111). */
+async function weatherSelectionTests() {
+  const lastTemp = sent => {
+    const last = sent.filter(m => 'WX_TEMP_DC' in m || 'WX_CLEAR' in m).at(-1);
+    return last && 'WX_TEMP_DC' in last ? last.WX_TEMP_DC : 'clear';
+  };
+  // Near and far from the Greenwich default: Croydon is ~17 km away, Oxford ~80 km.
+  const croydon = PLACE('croydon', 51.3762, -0.0982);
+  const oxford = PLACE('oxford', 51.752, -1.2577);
+  const london = PLACE('london', 51.5072, -0.1276);
+
+  // GPS mode: the current-location entry is used even when it is not first.
+  let c = startCompanion({}, TEST_CREDITS, true);
+  await tick();
+  c.latest('weather', 'location').options.onData(
+    READINGS([['oxford', 1], ['here', 2], ['croydon', 3]]));
+  c.latest('preferences', 'weather_location').options.onData(
+    {instances: [oxford, CURRENT('here'), croydon]});
+  assert.equal(lastTemp(c.sent), 20);
+  // A reading for the chosen place that is missing clears the weather.
+  c.latest('weather', 'location').options.onData(READINGS([['oxford', 1]]));
+  assert.equal(lastTemp(c.sent), 'clear');
+
+  // GPS mode without a current-location entry: the saved place nearest the last fix.
+  c = startCompanion({}, TEST_CREDITS, true);
+  await tick();
+  c.latest('preferences', 'weather_location').options.onData({instances: [oxford, croydon]});
+  c.latest('weather', 'location').options.onData(READINGS([['oxford', 1], ['croydon', 3]]));
+  assert.equal(lastTemp(c.sent), 'clear');  // no fix yet
+  c.listeners.appmessage({payload: {REQ_LOCATION: 1}});
+  await tick();
+  c.latest('preferences', 'weather_location').options.onData({instances: [oxford, croydon]});
+  c.latest('weather', 'location').options.onData(READINGS([['oxford', 1], ['croydon', 3]]));
+  assert.equal(lastTemp(c.sent), 'clear');
+  // A fix after both updates chooses again without a new subscription.
+  const subs = c.fakes.subscriptions.length;
+  c.fakes.gps.at(-1).success({coords: {latitude: 51.75, longitude: -1.25, altitude: 60, accuracy: 5}});
+  assert.equal(lastTemp(c.sent), 10);
+  assert.equal(c.fakes.subscriptions.length, subs);
+
+  // Manual mode: the nearest saved place within 50 km; the current entry is ignored.
+  c = startCompanion({}, TEST_CREDITS, true);
+  await tick();
+  c.page({USE_GPS: false, LATITUDE: '51.4778', LONGITUDE: '-0.0015', ELEVATION: '46'});
+  await tick();
+  c.latest('weather', 'location').options.onData(
+    READINGS([['here', 2], ['london', 4], ['croydon', 3], ['oxford', 1]]));
+  c.latest('preferences', 'weather_location').options.onData(
+    {instances: [CURRENT('here'), london, croydon, oxford]});
+  assert.equal(lastTemp(c.sent), 40);  // London ~9 km, Croydon ~17 km
+  // Editing the coordinates chooses again from what was received, without resubscribing.
+  const manualSubs = c.fakes.subscriptions.length;
+  c.page({LATITUDE: '51.38', LONGITUDE: '-0.1'});
+  assert.equal(lastTemp(c.sent), 30);
+  c.page({LATITUDE: '40', LONGITUDE: '-74'});
+  assert.equal(lastTemp(c.sent), 'clear');
+  assert.equal(c.fakes.subscriptions.length, manualSubs);
+  // A saved place without usable coordinates is skipped.
+  c.page({LATITUDE: '51.75', LONGITUDE: '-1.25'});
+  assert.equal(lastTemp(c.sent), 10);
+  c.latest('preferences', 'weather_location').options.onData({instances: [
+    {instanceId: 'oxford', properties: {latitude: {numericValue: {value: 'x'}},
+                                        longitude: {numericValue: {value: -1.25}}}}
+  ]});
+  assert.equal(lastTemp(c.sent), 'clear');
+
+  // Switching to GPS resubscribes and then uses the current-location entry.
+  c.page({USE_GPS: true});
+  await tick();
+  assert.equal(c.fakes.subscriptions.length, manualSubs + 2);
+  c.latest('preferences', 'weather_location').options.onData(
+    {instances: [oxford, CURRENT('here')]});
+  c.latest('weather', 'location').options.onData(READINGS([['oxford', 1], ['here', 2]]));
+  assert.equal(lastTemp(c.sent), 20);
+  // An error from the locations source clears the weather, and so does the next update
+  // until the locations arrive again.
+  c.latest('preferences', 'weather_location').options.onError({code: 'PLUGIN_UNAVAILABLE'});
+  assert.equal(lastTemp(c.sent), 'clear');
+  const count = c.sent.length;
+  c.latest('weather', 'location').options.onData(READINGS([['here', 2]]));
+  assert.equal(c.sent.length, count);
+  c.latest('preferences', 'weather_location').options.onData({instances: [CURRENT('here')]});
+  assert.equal(lastTemp(c.sent), 20);
 }
 
 /* Stand-in for the Clay page's config object and items. */
@@ -86,7 +203,13 @@ function fakePage(shownCatalogs, advanced) {
   const items = {
     ADVANCED: new Item(advanced), CATALOGS: new Item(shownCatalogs),
     'advanced-precision': new Item('0'), 'advanced-refraction': new Item(true),
-    'catalogs-note': new Item(''), 'last-fix': new Item(null)
+    'catalogs-note': new Item(''), 'last-fix': new Item(null),
+    CFG_MIN_ELEV_ENABLED: new Item(true), 'min-elevation': new Item(0),
+    CFG_MAX_MAG_ENABLED: new Item(false), 'max-magnitude': new Item(8),
+    CFG_FLASHLIGHT_ENABLED: new Item(false), 'flashlight-duration': new Item('5'),
+    USE_GPS: new Item(true), 'gps-note': new Item(''),
+    'manual-latitude': new Item('0'), 'manual-longitude': new Item('0'),
+    'manual-elevation': new Item('0'), 'last-fix-note': new Item('')
   };
   const afterBuild = [];
   const config = {
@@ -96,7 +219,7 @@ function fakePage(shownCatalogs, advanced) {
     getItemById(id) { return items[id]; },
     getItemByMessageKey(key) { return items[key]; }
   };
-  return {items, config, build() { afterBuild.forEach(fn => fn()); }};
+  return {items, config, Item, build() { afterBuild.forEach(fn => fn()); }};
 }
 
 async function main() {
@@ -186,6 +309,10 @@ async function main() {
   await new Promise(resolve => setTimeout(resolve, 0));
   assert.equal(sent.at(-1).LOC_ERROR, 3);
 
+  function latest(category, item) {
+    return subscriptions.filter(sub => sub.options.category === category &&
+                                       sub.options.item === item).at(-1);
+  }
   function page(values) {
     const response = {};
     Object.keys(values).forEach(key => { response[key] = {value: values[key]}; });
@@ -207,6 +334,8 @@ async function main() {
   assert.equal(shown.settings.LATITUDE, '51.4778');
   assert.deepEqual(Array.from(shown.settings.CATALOGS), [true, false, true]);
   assert.equal(shown.settings.ADVANCED, false);
+  assert.equal(shown.settings.USE_GPS, true);
+  assert.equal('MANUAL' in shown.settings, false);
   assert.equal(shown.meta.userData.lastFix.latitude, 51.5);
   const configText = JSON.stringify(shown.config);
   const { pebble, version } = require('../../package.json');
@@ -218,8 +347,8 @@ async function main() {
   assert.match(configText, /<strong>Algorithms and code<\/strong>/);
   assert.match(configText, /<strong>Catalog sources and terms<\/strong>/);
   assert.match(configText, /personal and scientific use only/);
-  assert.match(configText, /bending of light by the atmosphere/);
-  assert.match(configText, /larger numbers are dimmer/);
+  assert.match(configText, /bending of light near the horizon/);
+  assert.match(configText, /Larger magnitudes are dimmer/);
   assert.match(configText, /Coordinate precision/);
   assert.match(configText, /it is shown next to AZ or EL, for example AZ \(±0\.025\)/);
 
@@ -247,26 +376,32 @@ async function main() {
 
   await page({CFG_USE_WEATHER: true});
   let weatherSubs = subscriptions.length;
-  assert.ok(weatherSubs >= 1);
+  assert.ok(weatherSubs >= 2);
   const expiry = Date.now() + 1800000;
-  subscriptions.at(-1).options.onData({
+  // Nothing is sent until both the readings and the locations have arrived.
+  count = sent.length;
+  latest('weather', 'location').options.onData({
     validUntilMs: expiry,
-    instances: [{properties: {temperature: {numericValue: {value: 68, unit: '\u00b0F'}}}}]
+    instances: [{instanceId: 'a', properties: {temperature: {numericValue: {value: 68, unit: '\u00b0F'}}}}]
   });
+  assert.equal(sent.length, count);
+  latest('preferences', 'weather_location').options.onData({instances: [CURRENT('a')]});
   let weather = sent.at(-1);
   assert.equal(weather.WX_TEMP_DC, 200);
   assert.equal(weather.WX_TEMP_UNIT, 1);
   assert.equal(weather.WX_EXPIRES, Math.floor(expiry / 1000));
   listeners.appmessage({payload: {REQ_LOCATION: 1}});
   assert.equal(subscriptions.at(-1).unsubscribed, true);
+  assert.equal(subscriptions.at(-2).unsubscribed, true);
   await new Promise(resolve => setTimeout(resolve, 0));
-  assert.equal(subscriptions.length, weatherSubs + 1);
-  subscriptions.at(-1).options.onData({
-    instances: [{properties: {temperature: {numericValue: {value: 10, unit: '\u00b0C'}}}}]
+  assert.equal(subscriptions.length, weatherSubs + 2);
+  latest('preferences', 'weather_location').options.onData({instances: [CURRENT('a')]});
+  latest('weather', 'location').options.onData({
+    instances: [{instanceId: 'a', properties: {temperature: {numericValue: {value: 10, unit: '\u00b0C'}}}}]
   });
   weather = sent.at(-1);
   assert.ok(weather.WX_EXPIRES >= Math.floor(Date.now() / 1000) + 10799);
-  subscriptions.at(-1).options.onError(undefined);
+  latest('weather', 'location').options.onError(undefined);
   assert.equal(sent.at(-1).WX_CLEAR, 1);
 
   await page({CFG_USE_WEATHER: false});
@@ -293,9 +428,9 @@ async function main() {
   await page({CFG_USE_WEATHER: true});
   assert.equal(sent.at(-1).CFG_USE_WEATHER, 1);
   await new Promise(resolve => setTimeout(resolve, 0));
-  assert.equal(subscriptions.length, weatherSubs + 1);
+  assert.equal(subscriptions.length, weatherSubs + 2);
 
-  await page({MANUAL: true, LATITUDE: '10.5', LONGITUDE: '-20.25', ELEVATION: '100'});
+  await page({USE_GPS: false, LATITUDE: '10.5', LONGITUDE: '-20.25', ELEVATION: '100'});
   fix = sent.at(-1);
   assert.equal(fix.LOC_SOURCE, 1);
   assert.equal(fix.LOC_LAT_E6, 10500000);
@@ -306,6 +441,14 @@ async function main() {
   assert.equal(sent.at(-1).LOC_SOURCE, 1);
   await page({ELEVATION: '200'});
   assert.equal(sent.at(-1).LOC_ALT_M, 200);
+  // "Use phone GPS" is the stored manual flag, inverted.
+  assert.equal(JSON.parse(storage['pebble-pushto-tool.settings.v1']).manual, 1);
+  assert.equal((await open()).settings.USE_GPS, false);
+  await page({USE_GPS: true});
+  assert.equal(JSON.parse(storage['pebble-pushto-tool.settings.v1']).manual, 0);
+  assert.equal((await open()).settings.USE_GPS, true);
+  await page({USE_GPS: false});
+  assert.equal(sent.at(-1).LOC_SOURCE, 1);
 
   // Hiding catalogs from the page sends the hidden IDs as little-endian uint16 bytes.
   count = sent.length;
@@ -397,10 +540,15 @@ async function main() {
   const layout = buildConfig({platform: 'emery', catalogCredits: TEST_CREDITS});
   const headings = layout.filter(item => item.type === 'section')
     .map(section => section.items[0].defaultValue);
-  assert.deepEqual(headings, ['Catalogs shown on watch', 'Filters', 'Display', 'Backlight',
+  assert.deepEqual(headings, ['Catalogs', 'Filters', 'Display', 'Backlight',
                               'Location', 'Advanced', 'About']);
+  // Save comes before About; the catalog credits are collapsed.
+  const order = layout.map(item => item.type === 'section' ? item.items[0].defaultValue : item.type);
+  assert.deepEqual(order.slice(-3), ['Advanced', 'submit', 'About']);
+  assert.match(JSON.stringify(layout), /<details><summary><strong>Catalog sources and terms<\/strong><\/summary>/);
   const list = JSON.stringify(layout).match(/"type":"checkboxgroup"[^}]*}/)[0];
   assert.match(list, /"messageKey":"CATALOGS"/);
+  assert.match(list, /"label":"Enabled catalogs"/);
   assert.match(list, /"options":\["Test catalog","Hidden by default","Another"\]/);
   assert.match(list, /"defaultValue":\[true,false,true\]/);
   const sections = layout.filter(item => item.type === 'section');
@@ -410,7 +558,9 @@ async function main() {
   assert.match(keysIn('Advanced'), /CFG_PRECISION/);
   assert.match(keysIn('Advanced'), /CFG_REFRACTION/);
   assert.doesNotMatch(keysIn('Display'), /CFG_PRECISION|CFG_REFRACTION/);
-  assert.match(keysIn('Display'), /CFG_USE_WEATHER/);
+  assert.doesNotMatch(keysIn('Display'), /CFG_USE_WEATHER/);
+  assert.match(keysIn('Location'), /USE_GPS[\s\S]*LATITUDE[\s\S]*CFG_USE_WEATHER/);
+  assert.doesNotMatch(keysIn('Location'), /MANUAL/);
   const lowMemory = buildConfig({platform: 'flint', catalogCredits: TEST_CREDITS});
   assert.doesNotMatch(JSON.stringify(lowMemory), /CFG_PRECISION/);
   assert.match(JSON.stringify(lowMemory), /CFG_REFRACTION/);
@@ -438,6 +588,44 @@ async function main() {
   noPrecision.build();
   assert.equal(noPrecision.items['advanced-refraction'].visible, false);
 
+  // Filter sliders, flashlight duration and manual location follow their toggles.
+  const visible = ids => ids.map(id => clayPage.items[id].visible);
+  const manualIds = ['manual-latitude', 'manual-longitude', 'manual-elevation', 'last-fix'];
+  assert.deepEqual(visible(['min-elevation', 'max-magnitude', 'flashlight-duration']),
+                   [true, false, false]);
+  assert.deepEqual(visible(['gps-note', ...manualIds]), [true, false, false, false, false]);
+  clayPage.items.CFG_MIN_ELEV_ENABLED.set(false);
+  clayPage.items.CFG_MAX_MAG_ENABLED.set(true);
+  clayPage.items.CFG_FLASHLIGHT_ENABLED.set(true);
+  assert.deepEqual(visible(['min-elevation', 'max-magnitude', 'flashlight-duration']),
+                   [false, true, true]);
+  clayPage.items.USE_GPS.set(false);
+  assert.deepEqual(visible(['gps-note', ...manualIds]), [false, true, true, true, true]);
+  clayPage.items.USE_GPS.set(true);
+  assert.deepEqual(visible(['gps-note', ...manualIds]), [true, false, false, false, false]);
+  assert.equal(clayPage.items['last-fix-note'].visible, false);
+  assert.equal(clayPage.items['last-fix'].disabled, true);
+
+  // Copying a fix without altitude keeps the elevation and shows a note until GPS is back on.
+  const fixPage = fakePage([true, true, true], false);
+  fixPage.config.meta.userData.lastFix = {latitude: 1.5, longitude: 2.5, elevation: 0,
+                                          altitudeKnown: false};
+  fixPage.items.LATITUDE = new fixPage.Item('0');
+  fixPage.items.LONGITUDE = new fixPage.Item('0');
+  fixPage.items.ELEVATION = new fixPage.Item('46');
+  fresh.fakes.clay.customFn.call(fixPage.config);
+  fixPage.build();
+  const altitudeNote = fixPage.items['last-fix-note'];
+  assert.equal(altitudeNote.visible, false);
+  fixPage.items.USE_GPS.set(false);
+  assert.equal(altitudeNote.visible, false);
+  fixPage.items['last-fix'].handlers.click.forEach(fn => fn());
+  assert.deepEqual([fixPage.items.LATITUDE.get(), fixPage.items.LONGITUDE.get(),
+                    fixPage.items.ELEVATION.get()], ['1.5', '2.5', '46']);
+  assert.equal(altitudeNote.visible, true);
+  fixPage.items.USE_GPS.set(true);
+  assert.equal(altitudeNote.visible, false);
+
   // The last catalog cannot be unchecked: the box is restored and a note appears.
   const boxes = clayPage.items.CATALOGS;
   const note = clayPage.items['catalogs-note'];
@@ -452,6 +640,7 @@ async function main() {
   assert.deepEqual(boxes.get(), [false, true, true]);
   assert.equal(note.visible, false);
 
+  await weatherSelectionTests();
   console.log('PebbleKit JS companion tests passed');
 }
 

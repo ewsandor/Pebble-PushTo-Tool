@@ -20,9 +20,14 @@ var WATCH_KEYS = {
   flashlightEnabled: 'CFG_FLASHLIGHT_ENABLED', flashlightMinutes: 'CFG_FLASHLIGHT_MIN',
   animations: 'CFG_ANIMATIONS'
 };
-var PHONE_KEYS = {manual: 'MANUAL', latitude: 'LATITUDE', longitude: 'LONGITUDE', elevation: 'ELEVATION',
+/* The page shows 'manual' inverted, as "Use phone GPS"; storage keeps 'manual'. */
+var PHONE_KEYS = {manual: 'USE_GPS', latitude: 'LATITUDE', longitude: 'LONGITUDE', elevation: 'ELEVATION',
                   advanced: 'ADVANCED'};
+var INVERTED_ON_PAGE = ['manual'];
 var MAX_HIDDEN_CATALOGS = 16;
+/* Farthest a saved weather location may be from the observer and still be used. */
+var WEATHER_MATCH_KM = 50;
+var EARTH_RADIUS_KM = 6371;
 var LOCATION_SETTINGS = ['latitude', 'longitude', 'elevation'];
 var BOOLEAN_SETTINGS = [
   'showTime', 'showEvent', 'showMagnitude', 'useWeather', 'precision', 'banner',
@@ -39,7 +44,10 @@ var RANGES = {
 var settings;
 var lastFix = null;
 var platform = '';
-var subscription = null;
+var weatherSub = null;
+var placesSub = null;
+var weatherUpdate = null;
+var places = null;
 var weatherGeneration = 0;
 var requestGeneration = 0;
 var queue = [];
@@ -211,10 +219,12 @@ function errorDescription(error) {
 }
 
 function unsubscribeWeather() {
-  if (subscription) {
-    subscription.unsubscribe();
-    subscription = null;
-  }
+  if (weatherSub) weatherSub.unsubscribe();
+  if (placesSub) placesSub.unsubscribe();
+  weatherSub = null;
+  placesSub = null;
+  weatherUpdate = null;
+  places = null;
 }
 
 function subscribeWeather() {
@@ -241,45 +251,143 @@ function subscribeWeather() {
   });
 }
 
+/* Both sources share instanceIds: weather/location has the readings and
+ * preferences/weather_location says where each one is. */
 function startWeather() {
-  subscription = Pebble.subscribeToSource({
+  weatherSub = Pebble.subscribeToSource({
     category: 'weather',
     item: 'location',
     properties: ['temperature'],
     onData: function(update) {
-      var first = update.instances && update.instances[0];
-      var reading = first && first.properties && first.properties.temperature &&
-        first.properties.temperature.numericValue;
-      if (!reading || typeof reading.value !== 'number' || !isFinite(reading.value) ||
-          (reading.unit !== '\u00b0C' && reading.unit !== '\u00b0F')) {
-        console.log('Weather update has no usable temperature');
-        clearWeather();
-        return;
-      }
-      var fahrenheit = reading.unit === '\u00b0F';
-      var celsius = fahrenheit ? (reading.value - 32) * 5 / 9 : reading.value;
-      if (celsius < -100 || celsius > 80) {
-        console.log('Weather temperature is outside supported range');
-        clearWeather();
-        return;
-      }
-      var expires = typeof update.validUntilMs === 'number' &&
-        isFinite(update.validUntilMs) ? update.validUntilMs : Date.now() + 3 * 60 * 60 * 1000;
-      if (expires <= Date.now()) {
-        console.log('Weather update has already expired');
-        clearWeather();
-        return;
-      }
-      send({
-        WX_TEMP_DC: Math.round(celsius * 10),
-        WX_TEMP_UNIT: fahrenheit ? 1 : 0,
-        WX_EXPIRES: Math.floor(expires / 1000)
-      });
+      weatherUpdate = update || null;
+      selectWeather();
     },
     onError: function(error) {
       console.log('Weather unavailable: ' + errorDescription(error));
+      weatherUpdate = null;
       clearWeather();
     }
+  });
+  placesSub = Pebble.subscribeToSource({
+    category: 'preferences',
+    item: 'weather_location',
+    properties: ['latitude', 'longitude', 'current'],
+    onData: function(update) {
+      places = update && Array.isArray(update.instances) ? update.instances : [];
+      selectWeather();
+    },
+    onError: function(error) {
+      console.log('Weather locations unavailable: ' + errorDescription(error));
+      places = null;
+      clearWeather();
+    }
+  });
+}
+
+function numberProperty(properties, name) {
+  var value = properties[name] && properties[name].numericValue &&
+    properties[name].numericValue.value;
+  return typeof value === 'number' && isFinite(value) ? value : null;
+}
+
+/* {id, current, latitude, longitude} for a weather location, or null if it can't be used. */
+function parsePlace(instance) {
+  if (!instance || instance.instanceId === undefined || instance.instanceId === null) return null;
+  var properties = instance.properties || {};
+  var current = !!(properties.current && properties.current.boolean &&
+                   properties.current.boolean.value === true);
+  var latitude = numberProperty(properties, 'latitude');
+  var longitude = numberProperty(properties, 'longitude');
+  if (latitude === null || longitude === null || latitude < -90 || latitude > 90 ||
+      longitude < -180 || longitude > 180) {
+    latitude = null;
+    longitude = null;
+  }
+  return {id: String(instance.instanceId), current: current, latitude: latitude, longitude: longitude};
+}
+
+/* Great-circle distance on a sphere (haversine formula). */
+function distanceKm(lat1, lon1, lat2, lon2) {
+  var rad = Math.PI / 180;
+  var dLat = (lat2 - lat1) * rad;
+  var dLon = (lon2 - lon1) * rad;
+  var a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(lat1 * rad) * Math.cos(lat2 * rad) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+  return 2 * EARTH_RADIUS_KM * Math.asin(Math.min(1, Math.sqrt(a)));
+}
+
+/* The saved location nearest the point within WEATHER_MATCH_KM, as {place, km}, or null.
+ * The current-location entry is never a saved location. */
+function nearestPlace(list, latitude, longitude) {
+  var best = null;
+  list.forEach(function(place) {
+    if (place.current || place.latitude === null) return;
+    var km = distanceKm(latitude, longitude, place.latitude, place.longitude);
+    if (km <= WEATHER_MATCH_KM && (!best || km < best.km)) best = {place: place, km: km};
+  });
+  return best;
+}
+
+/* Chooses the weather location for the observer: GPS mode takes the current-location entry,
+ * else (and in manual mode) the nearest saved location within WEATHER_MATCH_KM. Sends its
+ * reading, or WX_CLEAR when nothing matches. Waits until both sources have answered. */
+function selectWeather() {
+  if (!settings.useWeather || !weatherUpdate || !places) return;
+  var list = places.map(parsePlace).filter(function(place) { return place; });
+  var chosen = null;
+  if (!settings.manual) {
+    chosen = list.filter(function(place) { return place.current; })[0] || null;
+    if (chosen) console.log('Weather from the current location');
+  }
+  if (!chosen) {
+    var observer = settings.manual ? {latitude: settings.latitude, longitude: settings.longitude}
+                                   : lastFix;
+    var nearest = observer ? nearestPlace(list, observer.latitude, observer.longitude) : null;
+    if (nearest) {
+      chosen = nearest.place;
+      console.log('Weather from a saved location ' + Math.round(nearest.km) + ' km away');
+    }
+  }
+  if (!chosen) {
+    console.log('No weather location within ' + WEATHER_MATCH_KM + ' km of the observer');
+    clearWeather();
+    return;
+  }
+  var instances = Array.isArray(weatherUpdate.instances) ? weatherUpdate.instances : [];
+  var instance = instances.filter(function(item) {
+    return item && item.instanceId !== undefined && item.instanceId !== null &&
+      String(item.instanceId) === chosen.id;
+  })[0];
+  sendReading(weatherUpdate, instance);
+}
+
+function sendReading(update, instance) {
+  var reading = instance && instance.properties && instance.properties.temperature &&
+    instance.properties.temperature.numericValue;
+  if (!reading || typeof reading.value !== 'number' || !isFinite(reading.value) ||
+      (reading.unit !== '\u00b0C' && reading.unit !== '\u00b0F')) {
+    console.log('Weather update has no usable temperature');
+    clearWeather();
+    return;
+  }
+  var fahrenheit = reading.unit === '\u00b0F';
+  var celsius = fahrenheit ? (reading.value - 32) * 5 / 9 : reading.value;
+  if (celsius < -100 || celsius > 80) {
+    console.log('Weather temperature is outside supported range');
+    clearWeather();
+    return;
+  }
+  var expires = typeof update.validUntilMs === 'number' &&
+    isFinite(update.validUntilMs) ? update.validUntilMs : Date.now() + 3 * 60 * 60 * 1000;
+  if (expires <= Date.now()) {
+    console.log('Weather update has already expired');
+    clearWeather();
+    return;
+  }
+  send({
+    WX_TEMP_DC: Math.round(celsius * 10),
+    WX_TEMP_UNIT: fahrenheit ? 1 : 0,
+    WX_EXPIRES: Math.floor(expires / 1000)
   });
 }
 
@@ -338,6 +446,7 @@ function requestLocation(forced) {
     lastFix = fix;
     localStorage.setItem(LAST_FIX_KEY, JSON.stringify(fix));
     sendFix(fix, 0);
+    selectWeather();
   }, function(error) {
     if (generation !== requestGeneration) return;
     console.log('Phone geolocation failed: ' + errorDescription(error));
@@ -355,6 +464,7 @@ function pageKey(name) {
 /* Clay toggles hold booleans, selects and inputs hold strings, sliders hold numbers. */
 function toPage(name) {
   var value = settings[name];
+  if (INVERTED_ON_PAGE.indexOf(name) !== -1) return value !== 1;
   if (BOOLEAN_SETTINGS.indexOf(name) !== -1 && name !== 'precision') return value === 1;
   if (name === 'minElevation' || name === 'maxMagnitude') return value;
   return String(value);
@@ -370,18 +480,32 @@ function fromPage(value) {
 function settingsPageScript() {
   var clayConfig = this;
   clayConfig.on(clayConfig.EVENTS.AFTER_BUILD, function() {
-    // Advanced items stay in the page, so they are still saved while hidden.
-    var advanced = clayConfig.getItemByMessageKey('ADVANCED');
-    function showAdvanced() {
-      ['advanced-precision', 'advanced-refraction'].forEach(function(id) {
-        var item = clayConfig.getItemById(id);
-        if (!item) return;
-        if (advanced.get()) item.show();
-        else item.hide();
-      });
-    }
-    advanced.on('change', showAdvanced);
-    showAdvanced();
+    // Items shown only while a toggle is on (or, with off: true, off). Hidden items stay in
+    // the page, so their values are still saved and come back when the toggle does.
+    var REVEALED_BY = [
+      {toggle: 'ADVANCED', ids: ['advanced-precision', 'advanced-refraction']},
+      {toggle: 'CFG_MIN_ELEV_ENABLED', ids: ['min-elevation']},
+      {toggle: 'CFG_MAX_MAG_ENABLED', ids: ['max-magnitude']},
+      {toggle: 'CFG_FLASHLIGHT_ENABLED', ids: ['flashlight-duration']},
+      {toggle: 'USE_GPS', ids: ['gps-note']},
+      {toggle: 'USE_GPS', off: true, ids: ['manual-latitude', 'manual-longitude',
+                                           'manual-elevation', 'last-fix']}
+    ];
+    REVEALED_BY.forEach(function(rule) {
+      var toggle = clayConfig.getItemByMessageKey(rule.toggle);
+      if (!toggle) return;
+      function update() {
+        var shown = !toggle.get() === !!rule.off;
+        rule.ids.forEach(function(id) {
+          var item = clayConfig.getItemById(id);
+          if (!item) return;
+          if (shown) item.show();
+          else item.hide();
+        });
+      }
+      toggle.on('change', update);
+      update();
+    });
 
     // At least one catalog stays on: put back the box that was just cleared.
     var catalogs = clayConfig.getItemByMessageKey('CATALOGS');
@@ -406,6 +530,10 @@ function settingsPageScript() {
   clayConfig.on(clayConfig.EVENTS.AFTER_BUILD, function() {
     var fix = clayConfig.meta.userData.lastFix;
     var button = clayConfig.getItemById('last-fix');
+    // Shown only after copying a fix without altitude, until GPS is turned back on.
+    var altitudeNote = clayConfig.getItemById('last-fix-note');
+    altitudeNote.hide();
+    clayConfig.getItemByMessageKey('USE_GPS').on('change', function() { altitudeNote.hide(); });
     if (!fix) {
       button.disable();
       return;
@@ -415,9 +543,9 @@ function settingsPageScript() {
       clayConfig.getItemByMessageKey('LONGITUDE').set(String(fix.longitude));
       if (fix.altitudeKnown) {
         clayConfig.getItemByMessageKey('ELEVATION').set(String(Math.round(fix.elevation)));
+        altitudeNote.hide();
       } else {
-        clayConfig.getItemById('last-fix-note')
-          .set('GPS altitude unavailable; elevation was not changed.');
+        altitudeNote.show();
       }
     });
   });
@@ -474,6 +602,7 @@ function applyChanges(changes) {
       sendFix(manualFix(), 1);
     }
     if (names.indexOf('useWeather') !== -1) subscribeWeather();
+    else if (settings.manual && moved) selectWeather();
   }
 }
 
@@ -513,6 +642,7 @@ function saveSettingsPage(response) {
     var entry = values[pageKey(name)];
     if (!entry || typeof entry !== 'object') return;
     var value = fromPage(entry.value);
+    if (INVERTED_ON_PAGE.indexOf(name) !== -1 && typeof entry.value === 'boolean') value = 1 - value;
     if (!validSetting(name, value)) console.log('Ignoring invalid setting: ' + name);
     else if (value !== settings[name]) changes[name] = value;
   });

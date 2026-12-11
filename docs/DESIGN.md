@@ -96,7 +96,7 @@ design intent is retained where it differs.
 | ID | Requirement | Status | Design ref |
 |---|---|---|---|
 | CAT-1 | Use reliable public data, prefer institutional sources, minimize sources where practical, and use community sources only when institutional data is unavailable; credit all sources | ✅ | §13 |
-| CAT-2 | **Sol System**: the Sun first, then the major planets by distance (the Moon takes Earth's place; Pluto counts as major), then the minor planets by distance | ✅ | §8.5 |
+| CAT-2 | **Solar System**: the Sun first, then the major planets by distance (the Moon takes Earth's place; Pluto counts as major), then the minor planets by distance | ✅ | §8.5 |
 | CAT-3 | **Brightest Stars**: the 100 brightest stars, brightest first | ✅ | §8.5 |
 | CAT-4 | **Messier**: the 110 objects, in order M1…M110 | ✅ | §8.5 |
 | CAT-5 | **IAU Constellations**: the centers of all 88 | ✅ | §8.5 |
@@ -129,7 +129,7 @@ design intent is retained where it differs.
 | LOC-5 | Provide a map/pin picker for manual location if practical | ⚠️ not provided; manual coordinates are available through LOC-4 | §3.5 |
 | LOC-6 | Long-press Down forces a GPS refresh | ✅ | §9.9 |
 | LOC-7 | Keep using the persisted location fix until a fresh fix arrives | ✅ | §6.5 |
-| LOC-8 | When local weather is enabled, honor the plugin's `validUntilMs` or expire the reading after 3 h if absent; resubscribe at each GPS refresh | ✅ | §3.5, §7.7 |
+| LOC-8 | When local weather is enabled, use the weather location for the observer (the current location, else a saved location within 50 km), honor the plugin's `validUntilMs` or expire the reading after 3 h if absent; resubscribe at each GPS refresh | ✅ | §3.5, §7.7 |
 | TIM-1 | Use the watch clock, synchronized by the Pebble mobile app, as observer time | ✅ | §3.4 |
 
 ### 2.6 UX
@@ -249,7 +249,8 @@ change the required emery, flint or gabbro targets.
     as "Location denied" on the watch.
   * Emulator testing: `pebble emu-permission Location --deny/--grant/--reset`.
   * **Weather permission and plugin.** The optional "Use local weather" setting subscribes to
-    `weather/location` through `Pebble.subscribeToSource` (§7.7). This is separate from standard
+    `weather/location` and `preferences/weather_location` through `Pebble.subscribeToSource`
+    and picks the weather location for the observer (§7.7). Both sources need `Location`. This is separate from standard
     phone geolocation and depends on the Plugins preview being available and enabled. If the
     subscription API or permission is unavailable, no temperature is shown and refraction uses
     10 °C. Invalid or expired readings are also discarded. Standard
@@ -257,14 +258,23 @@ change the required emery, flint or gabbro targets.
     availability does not determine whether that API exists.
   * **Manual location (LOC-4, LOC-5).** No map picker is implemented. Editable latitude, longitude
     and elevation are stored in PKJS `localStorage`; a button can copy the last saved phone GPS fix
-    into the fields.
+    into the fields. The page shows the stored `manual` flag inverted, as **Use phone GPS** (page
+    key `USE_GPS`, on by default), so saved settings need no migration.
   * **Settings page (UX-9).** The implementation uses `@rebble/clay` 1.1.0, following the later
     decision to use Clay. `package.json` declares the configurable capability, not a `configPage`.
     `src/pkjs/index.js` handles `showConfiguration`, builds the layout from `src/pkjs/config.js`,
     opens it with `Pebble.openURL(clay.generateUrl())`, then reads the response on `webviewclosed`.
     The page has a **Save** action. PKJS validates and stores values in `localStorage`, sends
     watch-relevant settings over AppMessage, and responds to manual-location changes. Help text
-    explains non-obvious controls, including refraction.
+    appears only where a control's behavior is not obvious from its label or visible on the watch
+    (for example the magnitude scale, the Down long-press, refraction and the weather source).
+    Sections, in order: Catalogs, Filters, Display, Backlight, Location (GPS or manual
+    coordinates, then local weather, which shares the Location permission), Advanced, **Save**,
+    then About with the catalog sources and terms collapsed in a `<details>` block. Items that
+    depend on a toggle carry an `id` and are hidden while it is off (`REVEALED_BY` in the page
+    script): the two filter sliders, flashlight duration, the advanced items, the manual
+    coordinates (shown when GPS is off) and the GPS refresh note (shown when it is on). Clay still
+    saves hidden items, so their values return with the toggle.
 
 ### 3.6 Fonts (UX-3)
 
@@ -597,7 +607,7 @@ sequenceDiagram
     end
     L->>JS: REQ_LOCATION with force flag
     opt Use local weather on
-        JS->>JS: unsubscribe and subscribeToSource weather location again
+        JS->>JS: unsubscribe, then subscribeToSource weather/location and preferences/weather_location again
     end
     alt manual mode
         JS-->>L: LOCATION with manual lat, lon, elevation
@@ -606,6 +616,9 @@ sequenceDiagram
         alt success
             G-->>JS: coords
             JS-->>L: LOCATION with lat, lon, elevation, accuracy
+            opt Use local weather on
+                JS->>JS: pick the weather location again for the new fix
+            end
         else permission pending or denied, or timeout
             JS-->>L: LOC_ERROR with code
         end
@@ -679,6 +692,10 @@ sequenceDiagram
     opt local weather turned on
         PKJS->>PKJS: query Location permission and attempt weather subscription
         PKJS->>Watch: WX_TEMP_DC and WX_EXPIRES if a valid reading arrives
+    end
+    opt manual coordinates changed with local weather on
+        PKJS->>PKJS: pick the weather location again from the last updates
+        PKJS->>Watch: WX_TEMP_DC and WX_EXPIRES, or WX_CLEAR if none within 50 km
     end
 ```
 
@@ -905,10 +922,22 @@ for local conditions by `P/1010 × 283/(273 + T)` [Meeus Ch. 16, p. 107]:
   formula, `P = 1013.25 · (1 − 2.25577·10⁻⁵ · h_m)^5.25588` hPa. At 1500 m this reduces refraction
   by about 16% (≈ 0.09° at the horizon).
 * **Temperature T** is 10 °C unless "Use local weather" is on. Then PKJS subscribes to the Plugins
-  `weather/location` source (`Pebble.subscribeToSource`), reads `temperature` from the first
-  instance, and sends `WX_TEMP_DC` (in °C), `WX_TEMP_UNIT` (the unit the user chose for weather in
-  the Pebble mobile app) and `WX_EXPIRES` with every update. The same reading is shown in the status
-  bar (§9.2).
+  `weather/location` source (`Pebble.subscribeToSource`), reads `temperature` from the instance
+  for the observer's location, and sends `WX_TEMP_DC` (in °C), `WX_TEMP_UNIT` (the unit the user
+  chose for weather in the Pebble mobile app) and `WX_EXPIRES`. The same reading is shown in the
+  status bar (§9.2).
+  * **Which location.** `weather/location` serves one instance per weather location the user saved
+    in the Pebble app, and can't be asked for coordinates. PKJS also subscribes to
+    `preferences/weather_location`, whose instances share `instanceId`s and carry `latitude`,
+    `longitude` (absent for the current-location entry) and `current`. It waits for both, then
+    picks by `instanceId`: in GPS mode the entry with `current` true, else the saved location
+    nearest the last GPS fix; in manual mode the saved location nearest the manual coordinates (the
+    current-location entry is not used). A saved location counts only within 50 km
+    (great-circle, haversine on a 6371 km sphere). With no match, a missing reading or an error
+    from either source, PKJS sends `WX_CLEAR`. It picks again when either source updates, after
+    each GPS fix and when the manual coordinates change; switching between GPS and manual
+    resubscribes. A web weather service for the exact coordinates was not used: it would need an
+    `Internet` permission and a third-party dependency.
   * **Refresh.** The weather plugin decides how often it sends updates (its
     `suggestedRefreshIntervalSec`); the SDK gives the subscriber no interval or force-refresh
     control. PKJS also unsubscribes and subscribes again at every location request (launch, hourly
@@ -1142,7 +1171,7 @@ refactor, not a current extension API.
 
 | Catalog | Contents / order | Fields | Source (§13) |
 |---|---|---|---|
-| **Sol System** | Sun, Mercury, Venus, **Moon** (in Earth's place), Mars, Jupiter, Saturn, Uranus, Neptune, Pluto, then the minor planets by semi-major axis: **Vesta (2.36 AU), Juno (2.67), Ceres (2.77), Pallas (2.77)** | name; computed position and magnitude | VSOP87 (IMCCE, via CDS), Meeus, NASA/JPL Horizons and SBDB |
+| **Solar System** | Sun, Mercury, Venus, **Moon** (in Earth's place), Mars, Jupiter, Saturn, Uranus, Neptune, Pluto, then the minor planets by semi-major axis: **Vesta (2.36 AU), Juno (2.67), Ceres (2.77), Pallas (2.77)** | name; computed position and magnitude | VSOP87 (IMCCE, via CDS), Meeus, NASA/JPL Horizons and SBDB |
 | **Brightest Stars** | The 100 brightest stars by apparent V magnitude, excluding the Sun, **sorted brightest to dimmest** (Sirius first). Components the eye cannot separate (closer than 1′, e.g. α Cen A+B, α Cru A+B) are **merged into one entry with the combined magnitude**, at the brighter component's position. | ID = Bayer/Flamsteed in ASCII (`alf CMa`); name = IAU proper name if any; J2000 position, proper motion, V | **Yale Bright Star Catalogue, 5th ed.** (Hoffleit & Warren 1991, Yale University Observatory), from **NASA HEASARC** (table BSC5P, also CDS V/50); names from the **IAU** WGSN |
 | **Messier** | M1…M110 | ID `M31`; common name or object-type display label; J2000 position; V magnitude; type | **NASA HEASARC** Messier table (from *Sky Catalogue 2000.0*). HEASARC lists 109 objects and omits M102; the usual identification, **M102 = NGC 5866**, is added from the HEASARC NGC 2000.0 table and noted in the CSV. Common names from **OpenNGC** and the **Wikipedia Messier object articles** (CC-BY-SA-4.0); cross-checked with SIMBAD (CDS). |
 | **RASC Finest NGC** | The 110 objects from the RASC Finest NGC visual observing program, in the official FNGC checklist order | ID `NGC 7331`; common name or object-type display label; J2000 position; V magnitude; type | **Royal Astronomical Society of Canada** Finest NGC checklist, with positions from **NASA HEASARC NGC 2000.0**. Magnitude: the NGC 2000.0 visual magnitude; where that is photographic (flag `p`) or missing, **OpenNGC** v20260501's V magnitude; otherwise unknown (B magnitudes and SIMBAD fluxes are never used). Names are those of the RASC checklist, kept in the committed CSV (the tool preserves them). |
@@ -1499,35 +1528,37 @@ remain in `localStorage`; watch-relevant settings are also persisted by the C ap
 
 | Section | Setting | Type | Default |
 |---|---|---|---|
-| **Catalogs shown on watch** (first section) | One checkbox per catalog, in pack order, labelled with its title. Unchecked catalogs are skipped by Select. At least one stays checked: the page script restores the last box and shows a note, PKJS ignores a submission that hides every catalog, and the watch ignores such a list. Phone key `CATALOGS` (an array of booleans, not a watch key) | checkbox group | per catalog: its `# default:` header (§8.2); RASC Finest NGC, Caldwell and IAU Constellations are off |
-| **Filters** | Skip objects below elevation | toggle + slider −10…60° | **on, 0° (horizon)** |
-| | Faintest magnitude | toggle + slider −2…15 | off (8.0) |
+| **Catalogs** (first section) | Enabled catalogs: one checkbox per catalog, in pack order, labelled with its title. Unchecked catalogs are skipped by Select. At least one stays checked: the page script restores the last box and shows a note, PKJS ignores a submission that hides every catalog, and the watch ignores such a list. Phone key `CATALOGS` (an array of booleans, not a watch key) | checkbox group | per catalog: its `# default:` header (§8.2); RASC Finest NGC, Caldwell and IAU Constellations are off |
+| **Filters** | Skip objects below elevation | toggle + slider −10…60° (slider hidden while off) | **on, 0° (horizon)** |
+| | Faintest magnitude | toggle + slider −2…15 (slider hidden while off; its hint says larger magnitudes are dimmer) | off (8.0) |
 | **Display** | Object label | select: ID / Name / ID + Name | ID + Name |
 | | Show local time | toggle | on |
 | | Show next rise/set | toggle | on |
 | | Show magnitude | toggle | on |
-| | Use local weather (temperature in the status bar, also used for refraction) | toggle. Requires the weather plugin and an available Location permission; denied permission, unavailable or expired data falls back to 10 °C for refraction, and the settings page warns when Location is denied. | on |
 | | Show name banner when switching | toggle | on |
 | | Colors | select: Black on white / White on black | Black on white |
 | **Backlight** | Tint (emery only; hidden on other models) | select: Red / System | Red |
-| | Flashlight on long-press Select | toggle (a note on non-emery models: "White light — may affect night vision") | **on (emery) / off (others)** |
-| | Flashlight duration (long-press Select again to turn off early) | select: 1 / 2 / 5 / 10 min | 5 min |
-| **Location** | Use manual location | toggle | **off** (use GPS) |
+| | Flashlight ("Hold Select to toggle the flashlight on and off.") | toggle | **on (emery) / off (others)** |
+| | Flashlight duration (long-press Select again to turn off early; hidden while the flashlight is off) | select: 1 / 2 / 5 / 10 min | 5 min |
+| **Location** | Use phone GPS (phone-only key `USE_GPS`, the stored `manual` flag inverted; off reveals the four items below and hides the GPS note) | toggle | **on** |
+| | (help text, GPS only) "Hold Down to refresh location." | text | — |
 | | Latitude (°, +N) | number | **51.4778** |
 | | Longitude (°, +E) | number | **−0.0015** |
 | | Elevation (m) | number | **46** |
 | | "Use last phone GPS fix" | button: asks PKJS for its last fix and fills the three fields | — |
-| | (help text) "Long-press Down on the watch to refresh GPS." | text | — |
-| **Advanced** | Show advanced settings (phone-only key `ADVANCED`; reveals the items below) | toggle | off |
+| | (note, shown only after copying a fix without altitude, until GPS is turned on) "That fix has no altitude; elevation was not changed." | text | — |
+| | Use local weather (temperature in the status bar, also used for refraction; here because it shares the Location permission) | toggle. Requires the weather plugin and an available Location permission; denied permission, unavailable or expired data falls back to 10 °C for refraction, and the settings page warns when Location is denied. Uses the current location in GPS mode, else the saved weather location nearest the observer within 50 km; none in range clears the weather (§7.7). | on |
+| **Advanced** | Show advanced settings (phone-only key `ADVANCED`; reveals the items below, so the section starts collapsed) | toggle | off |
 | | Coordinate precision (the number of decimals shown; when the estimated error is larger than the last digit, it is shown next to AZ or EL, e.g. `AZ (±0.025)`; omitted on the 64 KB platforms, which use 0.1°) | select: 0.1° / 0.01° | 0.1° |
 | | Atmospheric refraction | toggle | on |
-| **About** | App version, nominal minor-planet date range, data-source acknowledgements and repository link | text | — |
+| **Save** | Submit button, placed before About | submit | — |
+| **About** | App version, nominal minor-planet date range, acknowledgements, catalog sources and terms (collapsed in a `<details>` block) and repository link | text | — |
 
-Section order: Catalogs, Filters, Display, Backlight, Location, Advanced, About. "Use local
-weather" stays in Display. The page script (`settingsPageScript`, which receives its data through
-`clayConfig.meta.userData`) shows or hides the Advanced items by id (`advanced-precision`,
-`advanced-refraction`) with `item.show()` and `item.hide()` after the page is built and whenever
-the toggle changes. Hidden items remain in the page, so Clay still serializes and saves their
+Section order: Catalogs, Filters, Display, Backlight, Location, Advanced, Save, About. The page
+script (`settingsPageScript`, which receives its data through `clayConfig.meta.userData`) shows or
+hides dependent items by id, following the `REVEALED_BY` table (toggle message key, item ids, and
+whether they show while it is on or off), with `item.show()` and `item.hide()` after the page is
+built and whenever a toggle changes. Hidden items remain in the page, so Clay still serializes and saves their
 values.
 
 **Catalog choices.** PKJS stores `catalogs: {"<id>": 0|1}` in its settings, keyed by catalog ID. A
@@ -1673,7 +1704,7 @@ PebbleOS gives a native app only a 2,048 B task stack (including the MPU guard),
 as `resource_load_byte_range` run privileged on that same stack. An overflow inside a syscall is a
 kernel fault that reboots the whole watch rather than ending the app (issue #66). The ephemeris
 reads were the deepest path: a release stack high-water probe (firmware painted below `main`)
-measured 1,872 B on basalt and 1,840 B on emery while scrolling the Sol System list after a
+measured 1,872 B on basalt and 1,840 B on emery while scrolling the Solar System list after a
 location update; padding the read by 192 B made the basalt emulator hard-fault and reboot. To keep
 frames small, `astro_ephemeris_position` is split into `noinline` per-body helpers, the Pluto read
 buffer holds 2 terms, `step_may_be_slow` and `init` are `noinline`, and the draw scratch buffers

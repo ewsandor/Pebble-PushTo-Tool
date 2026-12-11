@@ -11,7 +11,7 @@ apply to third-party data.
 
 | Catalog | Source | Stated terms |
 |---|---|---|
-| Sol System | IMCCE VSOP87D; Meeus, Astronomical Algorithms; NASA/JPL Horizons and Small-Body Database | LicenseRef-Source-Terms |
+| Solar System | IMCCE VSOP87D; Meeus, Astronomical Algorithms; NASA/JPL Horizons and Small-Body Database | LicenseRef-Source-Terms |
 | Brightest Stars | Yale BSC5 via NASA HEASARC; IAU WGSN stellar names | BSC5 research use; IAU names CC BY |
 | Messier | NASA HEASARC Messier and NGC 2000.0 (NGC 5866 for M102); common names from OpenNGC and Wikipedia Messier object articles | NGC 2000.0: Sky Publishing; OpenNGC CC-BY-SA-4.0; Wikipedia CC-BY-SA-4.0; scientific research only |
 | RASC Finest NGC | RASC Finest NGC checklist; NASA HEASARC NGC 2000.0; common names from the RASC checklist and OpenNGC | RASC observing-program list; NGC 2000.0: Sky Publishing; OpenNGC CC-BY-SA-4.0; scientific research only |
