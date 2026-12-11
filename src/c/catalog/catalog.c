@@ -97,6 +97,14 @@ bool catalog_find(uint16_t id, uint8_t *index) {
   return false;
 }
 
+bool catalog_entry(uint8_t index, uint16_t *id, uint8_t *flags) {
+  uint8_t directory[DIRECTORY_ENTRY_SIZE];
+  if (!read_directory(index, directory)) return false;
+  if (id) *id = u16(directory + 10);
+  if (flags) *flags = directory[9];
+  return true;
+}
+
 bool catalog_open(uint8_t index, Catalog *catalog) {
   uint8_t directory[DIRECTORY_ENTRY_SIZE], header[16];
   if (!catalog || !read_directory(index, directory)) {

@@ -1012,6 +1012,9 @@ and the last digit may change within it.
   identifies a catalog wherever it is stored, so saved selections survive catalogs being added,
   hidden or reordered. The position in the pack is only the Select cycling order.
 * **Catalog flags**: per-catalog behavior from the `# flags:` header (§8.3, §8.6).
+* **Hidden catalog**: a catalog the user turned off in the settings. Select skips it (§8.7).
+  Whether a catalog starts shown or hidden comes from its `# default:` header; the user's choice
+  is kept by catalog ID on the phone and a list of hidden IDs is sent to the watch (§10.1, §10.2).
 * **Provider tag**: identifies which of the two implemented calculation paths handles the record:
   fixed objects or solar-system bodies. This is a dispatch tag, not a generic provider interface.
 * **Catalog pack**: a single binary resource (`RESOURCE_ID_CATALOGS`) that holds all built-in
@@ -1026,6 +1029,7 @@ and the last digit may change within it.
    # id: caldwell
    # title: Caldwell
    # short_title: Caldwell
+   # default: shown
    # provider: fixed
    # source: <citation / URL>
    # license: <catalog metadata>
@@ -1036,7 +1040,9 @@ and the last digit may change within it.
    `id` is the catalog's permanent slug: 1–32 characters of `a-z`, `0-9` and `_`, starting with
    a letter. **Never change or reuse it**: the watch stores selections under the ID derived from
    it. The optional `# flags:` line lists catalog flags separated by spaces or commas
-   (`bypass_filters`, `fast_mover`; §8.3).
+   (`bypass_filters`, `fast_mover`; §8.3). The optional `# default:` line is `shown` (the
+   default when absent) or `hidden`: a catalog that is hidden by default is off on a new install
+   until the user turns it on in the settings (§10.1). Any other value fails the build.
 
 2. **Register** it by adding one line to `catalogs/catalogs.json`. The order of this list is the
    order in which Select cycles through catalogs. Reordering it does not affect saved selections:
@@ -1053,7 +1059,9 @@ and the last digit may change within it.
 
 3. Run `pebble build`. `wscript` calls `tools/build_catalogs.py`, which validates the data (ranges,
    duplicates, encoding, required header metadata, unique catalog IDs and known flags) and
-   regenerates `resources/catalogs.bin`.
+   regenerates `resources/catalogs.bin` and `resources/generated/catalog_credits.json`, which
+   lists each catalog's `id`, `title`, `short_title`, `default_shown`, `source` and `license` in
+   pack order for the settings page.
    **No C code changes are needed.** The source metadata also feeds the phone settings About page
    and `CREDITS.md`.
 
@@ -1066,7 +1074,8 @@ CatalogDirEntry  { uint32 offset; uint32 length; uint8 provider; uint8 flags; ui
   flags          bit 0 BYPASS_FILTERS: the elevation and magnitude filters do not apply (§8.6)
                  bit 1 FAST_MOVER: objects can move quickly (satellites); defined for refresh and
                        precision logic, not used by any built-in catalog or code path yet
-                 bits 2–7 reserved, 0
+                 bit 2 HIDDEN_BY_DEFAULT: hidden from Select on a new install (`# default: hidden`, §8.7)
+                 bits 3–7 reserved, 0
   catalog_id     FNV-1a 32-bit hash of the `# id:` slug (ASCII), folded to 15 bits:
                  (h ^ h >> 15 ^ h >> 30) & 0x7FFF. 1…0x7FFF for built-in catalogs; 0 is invalid
                  and 0x8000…0xFFFF are reserved for catalogs created on the phone (#101).
@@ -1182,6 +1191,22 @@ The last object index for **each** catalog, and the active catalog, are persiste
 catalog, also after catalogs are added or reordered. At launch the app opens the saved active
 catalog wherever it now is in the pack; if the pack no longer has it, the first catalog opens.
 A saved object index outside the catalog is ignored.
+
+**Hidden catalogs.** Select, and long-press Select while the banner is open, step to the next
+shown catalog in pack order, wrapping, using `catalog_entry()` (the directory entry only, not
+`catalog_open`). `src/c/services/visibility.c` keeps at most 16 hidden catalog IDs in RAM. The list
+is persisted under key 13 (§10.3), apart from `Settings`, and is replaced by the phone's list
+(`CFG_HIDDEN_CATALOGS`, §10.2). At load:
+
+* key 13 present: use it;
+* absent, and the settings key exists (an upgrade): nothing is hidden;
+* absent, and no settings (a new install): hide the catalogs with the `HIDDEN_BY_DEFAULT` flag.
+
+A received list must be an even number of bytes, at most 32. A list that would hide every catalog
+in the pack is ignored with a warning (nothing hidden). A catalog hidden while it is on screen
+stays on screen until the next Select. If the saved active catalog is hidden at launch, the next
+shown catalog opens. Selection keys are never deleted, so a catalog shown again returns to its last
+object.
 
 Pack format 1 (v0.6.1 and earlier) keyed both by catalog position. At every launch,
 `selection_migrate()` moves any such keys to the IDs of the catalogs at those positions in the
@@ -1465,14 +1490,14 @@ remain in `localStorage`; watch-relevant settings are also persisted by the C ap
 
 | Section | Setting | Type | Default |
 |---|---|---|---|
-| **Filters** (first section) | Skip objects below elevation | toggle + slider −10…60° | **on, 0° (horizon)** |
+| **Catalogs shown on watch** (first section) | One checkbox per catalog, in pack order, labelled with its title. Unchecked catalogs are skipped by Select. At least one stays checked: the page script restores the last box and shows a note, PKJS ignores a submission that hides every catalog, and the watch ignores such a list. Phone key `CATALOGS` (an array of booleans, not a watch key) | checkbox group | per catalog: its `# default:` header (§8.2); RASC Finest NGC and IAU Constellations are off |
+| **Filters** | Skip objects below elevation | toggle + slider −10…60° | **on, 0° (horizon)** |
 | | Faintest magnitude | toggle + slider −2…15 | off (8.0) |
 | **Display** | Object label | select: ID / Name / ID + Name | ID + Name |
 | | Show local time | toggle | on |
 | | Show next rise/set | toggle | on |
 | | Show magnitude | toggle | on |
 | | Use local weather (temperature in the status bar, also used for refraction) | toggle. Requires the weather plugin and an available Location permission; denied permission, unavailable or expired data falls back to 10 °C for refraction, and the settings page warns when Location is denied. | on |
-| | Coordinate precision (the number of decimals shown; when the estimated error is larger than the last digit, it is shown next to AZ or EL, e.g. `AZ (±0.025)`; hidden on the 64 KB platforms, which use 0.1°) | select: 0.1° / 0.01° | 0.1° |
 | | Show name banner when switching | toggle | on |
 | | Colors | select: Black on white / White on black | Black on white |
 | **Backlight** | Tint (emery only; hidden on other models) | select: Red / System | Red |
@@ -1484,8 +1509,25 @@ remain in `localStorage`; watch-relevant settings are also persisted by the C ap
 | | Elevation (m) | number | **46** |
 | | "Use last phone GPS fix" | button: asks PKJS for its last fix and fills the three fields | — |
 | | (help text) "Long-press Down on the watch to refresh GPS." | text | — |
-| **Advanced** | Atmospheric refraction | toggle | on |
+| **Advanced** | Show advanced settings (phone-only key `ADVANCED`; reveals the items below) | toggle | off |
+| | Coordinate precision (the number of decimals shown; when the estimated error is larger than the last digit, it is shown next to AZ or EL, e.g. `AZ (±0.025)`; omitted on the 64 KB platforms, which use 0.1°) | select: 0.1° / 0.01° | 0.1° |
+| | Atmospheric refraction | toggle | on |
 | **About** | App version, nominal minor-planet date range, data-source acknowledgements and repository link | text | — |
+
+Section order: Catalogs, Filters, Display, Backlight, Location, Advanced, About. "Use local
+weather" stays in Display. The page script (`settingsPageScript`, which receives its data through
+`clayConfig.meta.userData`) shows or hides the Advanced items by id (`advanced-precision`,
+`advanced-refraction`) with `item.show()` and `item.hide()` after the page is built and whenever
+the toggle changes. Hidden items remain in the page, so Clay still serializes and saves their
+values.
+
+**Catalog choices.** PKJS stores `catalogs: {"<id>": 0|1}` in its settings, keyed by catalog ID. A
+catalog without a choice uses `default_shown` from `catalog_credits.json`, so a catalog added by a
+later release follows its header default. When saved settings exist (the current key or the legacy
+`astroslop.settings.v1`) but have no `catalogs` field, PKJS records every catalog currently in the
+pack as shown and saves, so an upgrade keeps everything. A new install uses the header defaults.
+PKJS sends the hidden IDs (`CFG_HIDDEN_CATALOGS`) with the settings when the watch app starts and
+when a save changes the choices.
 
 The defaults point at the Royal Observatory Greenwich (Airy Transit Circle). The manual-location
 fields are kept in phone `localStorage`. PKJS turns them into a `LOCATION` message, so the watch
@@ -1512,6 +1554,7 @@ button.
 | | `WX_CLEAR` | uint8 | Clear the current weather reading |
 | phone → watch (settings page via PKJS) | `CFG_*` | ints | One per watch-relevant setting in §10.1 (including `CFG_FLASHLIGHT_ENABLED`, `CFG_FLASHLIGHT_MIN`) |
 | test runner → watch | `TEST_CAPTURE` | uint32 | Log a one-frame renderer report for acceptance checks (README) |
+| | `CFG_HIDDEN_CATALOGS` | byte array | Catalogs hidden from Select: up to 16 little-endian uint16 catalog IDs (§8.7); ID 0 is ignored, and PKJS sends `[0, 0]` alone when nothing is hidden, because a phone may drop an empty array. A catalog not listed is shown |
 | | `TEST_CATALOG_FLAGS` | uint32 | Replace the loaded catalog's flags (§8.3) until a catalog is opened again; for acceptance checks |
 
 The inbox and outbox are opened with 512 and 64 bytes, respectively.
@@ -1522,6 +1565,7 @@ The inbox and outbox are opened with 512 and 64 bytes, respectively.
 |---|---|---|
 | 1 `SETTINGS` | `Settings` struct with version 1 | Invalid size/version/value → log a warning and use defaults (per-platform flashlight default); no migration is implemented |
 | 2 `LOCATION` | lat/lon ×10⁶, alt, source, UTC timestamp of the fix | Used at launch (marked stale until refreshed) |
+| 13 `HIDDEN_CATALOGS` | Hidden catalog count and up to 16 IDs (34 bytes, fixed size) | Separate from `Settings` (no version bump). Missing: see §8.7. Invalid or hiding every catalog: nothing hidden |
 | 11 `FILTER_NOTICE_ACK` | Whether the filter notice (§8.6) was acknowledged | |
 | 12 `ACTIVE_CATALOG_ID` | Catalog ID (§8.3) of the active catalog | Written with the selection |
 | 0x10000 + catalog ID `SELECTION` | Last object index in that catalog | Debounced write after selection change and flush on exit |
@@ -1705,6 +1749,12 @@ in `init()` and `selection.c`, about 56 B the filter bypass, 36 B the test hook.
 analysis (release LTO, basalt and emery) is unchanged: `find_object` keeps its 120 B frame
 because the flag is read where it is tested instead of being kept in a local, so the deepest
 chains stay at 1,016 B (basalt) and 1,040 B (emery), and the chain to the ephemeris read at 856 B.
+
+**Hidden catalogs (issue #102).** The hidden-ID list (`visibility.c`), the directory accessor and
+the Select skipping add **1,000 B** to the release footprint on flint (text +968 B, bss +32 B;
+56,688 B to 57,688 B; diorite and emery grow by the same amount). Its largest locals are two
+34-byte buffers in code reached from `init()` and the AppMessage handler, not from the position or
+text-drawing paths.
 
 ### 12.3 Power
 

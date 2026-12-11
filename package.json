@@ -64,7 +64,8 @@
       "CFG_FLASHLIGHT_MIN",
       "TEST_CAPTURE",
       "CFG_ANIMATIONS",
-      "TEST_CATALOG_FLAGS"
+      "TEST_CATALOG_FLAGS",
+      "CFG_HIDDEN_CATALOGS"
     ],
     "resources": {
       "media": [

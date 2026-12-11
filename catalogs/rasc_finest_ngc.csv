@@ -1,6 +1,7 @@
 # id: rasc_finest_ngc
 # title: RASC Finest NGC
 # short_title: Finest NGC
+# default: hidden
 # provider: fixed
 # source: RASC Finest NGC checklist; NASA HEASARC NGC 2000.0; common names from the RASC checklist and OpenNGC
 # license: RASC observing-program list; NGC 2000.0: Sky Publishing; OpenNGC CC-BY-SA-4.0; scientific research only

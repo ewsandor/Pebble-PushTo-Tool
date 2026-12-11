@@ -1,6 +1,7 @@
 # id: constellations
 # title: IAU Constellations
 # short_title: Constellations
+# default: hidden
 # provider: fixed
 # source: IAU boundaries, Davenhall and Leggett 1989 CDS VI/49; IAU names via Astropy
 # license: CDS distribution; Astropy BSD-3-Clause

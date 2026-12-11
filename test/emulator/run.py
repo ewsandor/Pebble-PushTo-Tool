@@ -4,6 +4,7 @@
 import argparse
 import csv
 import fnmatch
+import importlib.util
 import io
 import json
 import math
@@ -12,6 +13,7 @@ from pathlib import Path
 import re
 import shutil
 import signal
+import struct
 import subprocess
 import time
 import zipfile
@@ -37,11 +39,12 @@ BASE_SETTINGS = {"CFG_LABEL_MODE": 0, "CFG_SHOW_TIME": 0, "CFG_SHOW_EVENT": 0,
                  "CFG_SHOW_MAG": 0, "CFG_USE_WEATHER": 0, "WX_CLEAR": 1,
                  "CFG_PRECISION": 0, "CFG_BANNER": 0, "CFG_INVERT": 0,
                  "CFG_MIN_ELEV_ENABLED": 0, "CFG_MAX_MAG_ENABLED": 0,
-                 "CFG_TINT": 0, "TEST_CATALOG_FLAGS": 0}
+                 "CFG_TINT": 0, "TEST_CATALOG_FLAGS": 0, "CFG_HIDDEN_CATALOGS": b"\x00\x00"}
 INTERACTIONS = {
     "ui-banner": ("navigation", "sanity"),
     "ui-repeat": ("navigation", "sanity"),
     "ui-flashlight": ("navigation", "sanity"),
+    "ui-catalog-visibility": ("navigation", "sanity"),
     "ui-location-refresh": ("navigation", "sanity"),
     "ui-main-layout": ("display", "sanity"),
     "ui-weather": ("weather", "sanity"),
@@ -84,6 +87,22 @@ def catalogs():
     return [list(csv.DictReader(line for line in (ROOT / "catalogs" / name).read_text()
                                .splitlines() if not line.startswith("#")))
             for name in registry["catalogs"]]
+
+
+def catalog_ids():
+    """Permanent catalog IDs in pack order, from the registry's catalog headers."""
+    spec = importlib.util.spec_from_file_location("build_catalogs",
+                                                  ROOT / "tools/build_catalogs.py")
+    builder = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(builder)
+    registry = json.loads((ROOT / "catalogs/catalogs.json").read_text())
+    return [builder.catalog_id(builder._read_catalog(ROOT / "catalogs" / name)[0]["id"])
+            for name in registry["catalogs"]]
+
+
+def hidden_list(*ids):
+    """CFG_HIDDEN_CATALOGS payload: little-endian uint16 catalog IDs."""
+    return b"".join(struct.pack("<H", catalog_id) for catalog_id in ids)
 
 
 def host_positions(cases, objects):
@@ -368,8 +387,13 @@ class Emulator:
             raise RuntimeError(f"screenshot failed; see {self.output / 'commands.log'}")
 
     def message(self, values):
-        self.run("send-app-message", "--app-uuid", self.uuid, "--int",
-                 *(f"{self.keys[key]}={value}" for key, value in values.items()))
+        # Byte-array values (libpebble2 ByteArray) go with --bytes; the rest are integers.
+        ints = [f"{self.keys[key]}={value}" for key, value in values.items()
+                if not isinstance(value, bytes)]
+        blobs = [f"{self.keys[key]}={value.hex()}" for key, value in values.items()
+                 if isinstance(value, bytes)]
+        self.run("send-app-message", "--app-uuid", self.uuid, "--int", *ints,
+                 *(["--bytes", *blobs] if blobs else []))
 
     def logs(self):
         return self.log_path.read_text(errors="replace")
@@ -658,6 +682,62 @@ print("TEST_INTERACTIONS_COMPLETE")
                 "formatted": [az, el], "markers": [az_marker, el_marker], "label": label, "rows": rows,
                 "tolerance": case.tolerance, "timestamp": observed_time}
 
+    def check_catalog_visibility(self, objects):
+        """Hidden catalogs are skipped by Select both ways and keep their saved object."""
+        ids = catalog_ids()
+        if len(ids) < 5:
+            raise AssertionError("Expected at least five catalogs")
+        sol, stars, messier, finest, constellations = range(5)
+        saved_object = 5
+        self.navigate(messier, saved_object, objects)
+        # Hiding the catalog on screen does not move away from it.
+        self.capture({"CFG_HIDDEN_CATALOGS": hidden_list(ids[messier], ids[constellations])})
+        if self.selection != (messier, saved_object):
+            raise AssertionError(f"Hiding the active catalog changed the selection: {self.selection}")
+        forward = [capture[1][0] for capture in self.quick_interactions(
+            [action for _ in ids for action in (("click", "select", 0.1), ("capture",))])]
+        # Messier is skipped on the way in, then Messier and Constellations on every pass.
+        if forward != [finest, sol, stars, finest, sol]:
+            raise AssertionError(f"Select visited {forward}, expected Finest NGC, Sol System, "
+                                 "Stars, Finest NGC, Sol System")
+        self.capture({"CFG_BANNER": 1})
+        captures = self.quick_interactions([
+            ("click", "select", 0.1), ("capture",),
+            ("click", "select", 0.9), ("capture",),
+            ("click", "select", 0.9), ("capture",),
+            ("click", "select", 0.9), ("capture",),
+        ])
+        backward = [capture[1][0] for capture in captures]
+        if backward != [stars, sol, finest, stars]:
+            raise AssertionError(f"Long Select on the banner visited {backward}, expected "
+                                 "Stars, Sol System, Finest NGC, Stars")
+        # Showing Messier again brings back its saved object.
+        self.capture({"CFG_HIDDEN_CATALOGS": hidden_list(ids[constellations])})
+        _, (catalog, obj, _), _, _, _ = self.quick_interactions([
+            ("click", "select", 0.1), ("capture",)])[0]
+        if (catalog, obj) != (messier, saved_object):
+            raise AssertionError(f"Messier opened at {(catalog, obj)}, expected its saved "
+                                 f"object {saved_object}")
+        # Relaunch with the active catalog hidden: the next shown catalog opens, and the
+        # list survived the restart.
+        self.capture({"CFG_HIDDEN_CATALOGS": hidden_list(ids[messier], ids[finest])})
+        self.set_app_running(False)
+        self.set_app_running(True)
+        time.sleep(1)
+        _, (catalog, _, _), _ = self.capture()
+        if catalog != constellations:
+            raise AssertionError(f"Relaunch with Messier hidden opened catalog {catalog}, "
+                                 f"expected Constellations ({constellations})")
+        self.capture(BASE_SETTINGS)
+        self.capture({"CFG_BANNER": 0})
+        # Messier was hidden while saved as active; showing it again returns its object.
+        _, (catalog, obj, _), _, _, _ = self.quick_interactions([
+            ("click", "select", 0.1), ("click", "select", 0.1), ("click", "select", 0.1),
+            ("capture",)])[0]
+        if (catalog, obj) != (messier, saved_object):
+            raise AssertionError(f"Messier opened at {(catalog, obj)} after relaunch, "
+                                 f"expected {saved_object}")
+
     def check_interaction(self, name, reference, objects):
         # Reset settings and location so each named case can be run on its own.
         _, (_, _, now), _ = self.capture(BASE_SETTINGS)
@@ -681,6 +761,8 @@ print("TEST_INTERACTIONS_COMPLETE")
             screen, (catalog, _, _), _, _, _ = captures[3]
             if catalog != (previous + 1) % len(objects) or screen[0] != "1":
                 raise AssertionError("Long Select on the banner did not select the previous catalog")
+        elif name == "ui-catalog-visibility":
+            self.check_catalog_visibility(objects)
         elif name == "ui-repeat":
             self.navigate(1, 0, objects)
             self.capture({"CFG_BANNER": 1})
