@@ -592,6 +592,7 @@ static void update_display(void) {
   if (s_banner_active) {
     s_screen.banner_message = s_banner_message;
     s_screen.banner_catalog = s_catalog.title;
+    s_screen.banner_catalog_short = s_catalog.short_title;
     s_screen.banner_id = s_object.id;
     s_screen.banner_name = s_object.name;
     s_screen.banner_index = s_object_index + 1;

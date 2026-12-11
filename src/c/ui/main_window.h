@@ -32,6 +32,8 @@ typedef struct {
   bool filter_notice;
   const char *banner_message;
   const char *banner_catalog;
+  // Used on rectangular screens when the title and index do not fit on one row.
+  const char *banner_catalog_short;
   const char *banner_id;
   const char *banner_name;
   // Object type label (a static l10n string); empty or NULL for none.
