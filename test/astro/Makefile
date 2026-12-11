@@ -21,7 +21,8 @@ test: $(OUT)/test_core $(OUT)/test_ephemeris $(OUT)/test_horizons $(OUT)/test_ho
       $(OUT)/test_accuracy_full $(OUT)/test_accuracy_low \
       $(OUT)/test_math_full $(OUT)/test_math_low \
       $(OUT)/test_moon_truncation $(OUT)/test_log_release $(OUT)/test_log_debug \
-      $(OUT)/test_selection $(EPHEMERIS) $(FULL_EPHEMERIS)
+      $(OUT)/test_selection $(OUT)/test_sgp4_full $(OUT)/test_sgp4_low $(OUT)/test_sgp4_off \
+      $(EPHEMERIS) $(FULL_EPHEMERIS)
 	$(OUT)/test_core
 	$(OUT)/test_ephemeris $(EPHEMERIS) $(FULL_EPHEMERIS)
 	$(OUT)/test_horizons $(EPHEMERIS)
@@ -35,6 +36,11 @@ test: $(OUT)/test_core $(OUT)/test_ephemeris $(OUT)/test_horizons $(OUT)/test_ho
 	$(OUT)/test_log_release
 	$(OUT)/test_log_debug
 	$(OUT)/test_selection
+	$(OUT)/test_sgp4_full data
+	$(OUT)/test_sgp4_low data
+	$(OUT)/test_sgp4_off
+	python3 test_sgp4_sweep.py $(OUT)/test_sgp4_full
+	python3 test_sgp4_sweep.py $(OUT)/test_sgp4_low
 
 $(OUT):
 	mkdir -p $@
@@ -89,3 +95,15 @@ $(FULL_EPHEMERIS): $(ROOT)/tools/build_ephemeris.py $(EPHEMERIS_INPUTS) | $(OUT)
 
 $(OUT)/test_selection: test_selection.c $(ROOT)/src/c/services/selection.c $(ROOT)/src/c/services/selection.h stub/pebble.h | $(OUT)
 	$(CC) $(CFLAGS) -Istub $(filter %.c,$^) -o $@
+
+SGP4_SOURCES := $(SOURCE)/astro.c $(SOURCE)/sgp4.c $(SOURCE)/astro.h $(SOURCE)/sgp4.h
+
+$(OUT)/test_sgp4_full: test_sgp4.c $(SGP4_SOURCES) | $(OUT)
+	$(CC) $(CFLAGS) -DASTRO_SATELLITES $(filter %.c,$^) $(LDLIBS) -o $@
+
+$(OUT)/test_sgp4_low: test_sgp4.c $(SGP4_SOURCES) | $(OUT)
+	$(CC) $(CFLAGS) -DASTRO_SATELLITES -DASTRO_LOW_MEMORY $(filter %.c,$^) $(LDLIBS) -o $@
+
+# Flag off: sgp4.c compiles to nothing and astro_satellites_supported() is false.
+$(OUT)/test_sgp4_off: test_sgp4_off.c $(SGP4_SOURCES) | $(OUT)
+	$(CC) $(CFLAGS) $(filter %.c,$^) $(LDLIBS) -o $@
