@@ -698,8 +698,8 @@ print("TEST_INTERACTIONS_COMPLETE")
             [action for _ in ids for action in (("click", "select", 0.1), ("capture",))])]
         # Messier is skipped on the way in, then Messier and Constellations on every pass.
         if forward != [finest, sol, stars, finest, sol]:
-            raise AssertionError(f"Select visited {forward}, expected Finest NGC, Sol System, "
-                                 "Stars, Finest NGC, Sol System")
+            raise AssertionError(f"Select visited {forward}, expected Finest NGC, Solar System, "
+                                 "Stars, Finest NGC, Solar System")
         self.capture({"CFG_BANNER": 1})
         captures = self.quick_interactions([
             ("click", "select", 0.1), ("capture",),
@@ -710,7 +710,7 @@ print("TEST_INTERACTIONS_COMPLETE")
         backward = [capture[1][0] for capture in captures]
         if backward != [stars, sol, finest, stars]:
             raise AssertionError(f"Long Select on the banner visited {backward}, expected "
-                                 "Stars, Sol System, Finest NGC, Stars")
+                                 "Stars, Solar System, Finest NGC, Stars")
         # Showing Messier again brings back its saved object.
         self.capture({"CFG_HIDDEN_CATALOGS": hidden_list(ids[constellations])})
         _, (catalog, obj, _), _, _, _ = self.quick_interactions([

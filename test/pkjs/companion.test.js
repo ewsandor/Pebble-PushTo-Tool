@@ -86,7 +86,13 @@ function fakePage(shownCatalogs, advanced) {
   const items = {
     ADVANCED: new Item(advanced), CATALOGS: new Item(shownCatalogs),
     'advanced-precision': new Item('0'), 'advanced-refraction': new Item(true),
-    'catalogs-note': new Item(''), 'last-fix': new Item(null)
+    'catalogs-note': new Item(''), 'last-fix': new Item(null),
+    CFG_MIN_ELEV_ENABLED: new Item(true), 'min-elevation': new Item(0),
+    CFG_MAX_MAG_ENABLED: new Item(false), 'max-magnitude': new Item(8),
+    CFG_FLASHLIGHT_ENABLED: new Item(false), 'flashlight-duration': new Item('5'),
+    USE_GPS: new Item(true), 'gps-note': new Item(''),
+    'manual-latitude': new Item('0'), 'manual-longitude': new Item('0'),
+    'manual-elevation': new Item('0'), 'last-fix-note': new Item('')
   };
   const afterBuild = [];
   const config = {
@@ -96,7 +102,7 @@ function fakePage(shownCatalogs, advanced) {
     getItemById(id) { return items[id]; },
     getItemByMessageKey(key) { return items[key]; }
   };
-  return {items, config, build() { afterBuild.forEach(fn => fn()); }};
+  return {items, config, Item, build() { afterBuild.forEach(fn => fn()); }};
 }
 
 async function main() {
@@ -205,6 +211,8 @@ async function main() {
   assert.equal(shown.settings.LATITUDE, '51.4778');
   assert.deepEqual(Array.from(shown.settings.CATALOGS), [true, true, true]);
   assert.equal(shown.settings.ADVANCED, false);
+  assert.equal(shown.settings.USE_GPS, true);
+  assert.equal('MANUAL' in shown.settings, false);
   assert.equal(shown.meta.userData.lastFix.latitude, 51.5);
   const configText = JSON.stringify(shown.config);
   const { pebble, version } = require('../../package.json');
@@ -216,8 +224,8 @@ async function main() {
   assert.match(configText, /<strong>Algorithms and code<\/strong>/);
   assert.match(configText, /<strong>Catalog sources and terms<\/strong>/);
   assert.match(configText, /personal and scientific use only/);
-  assert.match(configText, /bending of light by the atmosphere/);
-  assert.match(configText, /larger numbers are dimmer/);
+  assert.match(configText, /bending of light near the horizon/);
+  assert.match(configText, /Larger magnitudes are dimmer/);
   assert.match(configText, /Coordinate precision/);
   assert.match(configText, /it is shown next to AZ or EL, for example AZ \(±0\.025\)/);
 
@@ -293,7 +301,7 @@ async function main() {
   await new Promise(resolve => setTimeout(resolve, 0));
   assert.equal(subscriptions.length, weatherSubs + 1);
 
-  await page({MANUAL: true, LATITUDE: '10.5', LONGITUDE: '-20.25', ELEVATION: '100'});
+  await page({USE_GPS: false, LATITUDE: '10.5', LONGITUDE: '-20.25', ELEVATION: '100'});
   fix = sent.at(-1);
   assert.equal(fix.LOC_SOURCE, 1);
   assert.equal(fix.LOC_LAT_E6, 10500000);
@@ -304,6 +312,14 @@ async function main() {
   assert.equal(sent.at(-1).LOC_SOURCE, 1);
   await page({ELEVATION: '200'});
   assert.equal(sent.at(-1).LOC_ALT_M, 200);
+  // "Use phone GPS" is the stored manual flag, inverted.
+  assert.equal(JSON.parse(storage['pebble-pushto-tool.settings.v1']).manual, 1);
+  assert.equal((await open()).settings.USE_GPS, false);
+  await page({USE_GPS: true});
+  assert.equal(JSON.parse(storage['pebble-pushto-tool.settings.v1']).manual, 0);
+  assert.equal((await open()).settings.USE_GPS, true);
+  await page({USE_GPS: false});
+  assert.equal(sent.at(-1).LOC_SOURCE, 1);
 
   // Hiding catalogs from the page sends the hidden IDs as little-endian uint16 bytes.
   count = sent.length;
@@ -382,10 +398,15 @@ async function main() {
   const layout = buildConfig({platform: 'emery', catalogCredits: TEST_CREDITS});
   const headings = layout.filter(item => item.type === 'section')
     .map(section => section.items[0].defaultValue);
-  assert.deepEqual(headings, ['Catalogs shown on watch', 'Filters', 'Display', 'Backlight',
+  assert.deepEqual(headings, ['Catalogs', 'Filters', 'Display', 'Backlight',
                               'Location', 'Advanced', 'About']);
+  // Save comes before About; the catalog credits are collapsed.
+  const order = layout.map(item => item.type === 'section' ? item.items[0].defaultValue : item.type);
+  assert.deepEqual(order.slice(-3), ['Advanced', 'submit', 'About']);
+  assert.match(JSON.stringify(layout), /<details><summary><strong>Catalog sources and terms<\/strong><\/summary>/);
   const list = JSON.stringify(layout).match(/"type":"checkboxgroup"[^}]*}/)[0];
   assert.match(list, /"messageKey":"CATALOGS"/);
+  assert.match(list, /"label":"Enabled catalogs"/);
   assert.match(list, /"options":\["Test catalog","Hidden by default","Another"\]/);
   assert.match(list, /"defaultValue":\[true,false,true\]/);
   const sections = layout.filter(item => item.type === 'section');
@@ -395,7 +416,9 @@ async function main() {
   assert.match(keysIn('Advanced'), /CFG_PRECISION/);
   assert.match(keysIn('Advanced'), /CFG_REFRACTION/);
   assert.doesNotMatch(keysIn('Display'), /CFG_PRECISION|CFG_REFRACTION/);
-  assert.match(keysIn('Display'), /CFG_USE_WEATHER/);
+  assert.doesNotMatch(keysIn('Display'), /CFG_USE_WEATHER/);
+  assert.match(keysIn('Location'), /USE_GPS[\s\S]*LATITUDE[\s\S]*CFG_USE_WEATHER/);
+  assert.doesNotMatch(keysIn('Location'), /MANUAL/);
   const lowMemory = buildConfig({platform: 'flint', catalogCredits: TEST_CREDITS});
   assert.doesNotMatch(JSON.stringify(lowMemory), /CFG_PRECISION/);
   assert.match(JSON.stringify(lowMemory), /CFG_REFRACTION/);
@@ -422,6 +445,44 @@ async function main() {
   fresh.fakes.clay.customFn.call(noPrecision.config);
   noPrecision.build();
   assert.equal(noPrecision.items['advanced-refraction'].visible, false);
+
+  // Filter sliders, flashlight duration and manual location follow their toggles.
+  const visible = ids => ids.map(id => clayPage.items[id].visible);
+  const manualIds = ['manual-latitude', 'manual-longitude', 'manual-elevation', 'last-fix'];
+  assert.deepEqual(visible(['min-elevation', 'max-magnitude', 'flashlight-duration']),
+                   [true, false, false]);
+  assert.deepEqual(visible(['gps-note', ...manualIds]), [true, false, false, false, false]);
+  clayPage.items.CFG_MIN_ELEV_ENABLED.set(false);
+  clayPage.items.CFG_MAX_MAG_ENABLED.set(true);
+  clayPage.items.CFG_FLASHLIGHT_ENABLED.set(true);
+  assert.deepEqual(visible(['min-elevation', 'max-magnitude', 'flashlight-duration']),
+                   [false, true, true]);
+  clayPage.items.USE_GPS.set(false);
+  assert.deepEqual(visible(['gps-note', ...manualIds]), [false, true, true, true, true]);
+  clayPage.items.USE_GPS.set(true);
+  assert.deepEqual(visible(['gps-note', ...manualIds]), [true, false, false, false, false]);
+  assert.equal(clayPage.items['last-fix-note'].visible, false);
+  assert.equal(clayPage.items['last-fix'].disabled, true);
+
+  // Copying a fix without altitude keeps the elevation and shows a note until GPS is back on.
+  const fixPage = fakePage([true, true, true], false);
+  fixPage.config.meta.userData.lastFix = {latitude: 1.5, longitude: 2.5, elevation: 0,
+                                          altitudeKnown: false};
+  fixPage.items.LATITUDE = new fixPage.Item('0');
+  fixPage.items.LONGITUDE = new fixPage.Item('0');
+  fixPage.items.ELEVATION = new fixPage.Item('46');
+  fresh.fakes.clay.customFn.call(fixPage.config);
+  fixPage.build();
+  const altitudeNote = fixPage.items['last-fix-note'];
+  assert.equal(altitudeNote.visible, false);
+  fixPage.items.USE_GPS.set(false);
+  assert.equal(altitudeNote.visible, false);
+  fixPage.items['last-fix'].handlers.click.forEach(fn => fn());
+  assert.deepEqual([fixPage.items.LATITUDE.get(), fixPage.items.LONGITUDE.get(),
+                    fixPage.items.ELEVATION.get()], ['1.5', '2.5', '46']);
+  assert.equal(altitudeNote.visible, true);
+  fixPage.items.USE_GPS.set(true);
+  assert.equal(altitudeNote.visible, false);
 
   // The last catalog cannot be unchecked: the box is restored and a note appears.
   const boxes = clayPage.items.CATALOGS;

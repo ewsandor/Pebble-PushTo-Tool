@@ -20,8 +20,10 @@ var WATCH_KEYS = {
   flashlightEnabled: 'CFG_FLASHLIGHT_ENABLED', flashlightMinutes: 'CFG_FLASHLIGHT_MIN',
   animations: 'CFG_ANIMATIONS'
 };
-var PHONE_KEYS = {manual: 'MANUAL', latitude: 'LATITUDE', longitude: 'LONGITUDE', elevation: 'ELEVATION',
+/* The page shows 'manual' inverted, as "Use phone GPS"; storage keeps 'manual'. */
+var PHONE_KEYS = {manual: 'USE_GPS', latitude: 'LATITUDE', longitude: 'LONGITUDE', elevation: 'ELEVATION',
                   advanced: 'ADVANCED'};
+var INVERTED_ON_PAGE = ['manual'];
 var MAX_HIDDEN_CATALOGS = 16;
 var LOCATION_SETTINGS = ['latitude', 'longitude', 'elevation'];
 var BOOLEAN_SETTINGS = [
@@ -343,6 +345,7 @@ function pageKey(name) {
 /* Clay toggles hold booleans, selects and inputs hold strings, sliders hold numbers. */
 function toPage(name) {
   var value = settings[name];
+  if (INVERTED_ON_PAGE.indexOf(name) !== -1) return value !== 1;
   if (BOOLEAN_SETTINGS.indexOf(name) !== -1 && name !== 'precision') return value === 1;
   if (name === 'minElevation' || name === 'maxMagnitude') return value;
   return String(value);
@@ -358,18 +361,32 @@ function fromPage(value) {
 function settingsPageScript() {
   var clayConfig = this;
   clayConfig.on(clayConfig.EVENTS.AFTER_BUILD, function() {
-    // Advanced items stay in the page, so they are still saved while hidden.
-    var advanced = clayConfig.getItemByMessageKey('ADVANCED');
-    function showAdvanced() {
-      ['advanced-precision', 'advanced-refraction'].forEach(function(id) {
-        var item = clayConfig.getItemById(id);
-        if (!item) return;
-        if (advanced.get()) item.show();
-        else item.hide();
-      });
-    }
-    advanced.on('change', showAdvanced);
-    showAdvanced();
+    // Items shown only while a toggle is on (or, with off: true, off). Hidden items stay in
+    // the page, so their values are still saved and come back when the toggle does.
+    var REVEALED_BY = [
+      {toggle: 'ADVANCED', ids: ['advanced-precision', 'advanced-refraction']},
+      {toggle: 'CFG_MIN_ELEV_ENABLED', ids: ['min-elevation']},
+      {toggle: 'CFG_MAX_MAG_ENABLED', ids: ['max-magnitude']},
+      {toggle: 'CFG_FLASHLIGHT_ENABLED', ids: ['flashlight-duration']},
+      {toggle: 'USE_GPS', ids: ['gps-note']},
+      {toggle: 'USE_GPS', off: true, ids: ['manual-latitude', 'manual-longitude',
+                                           'manual-elevation', 'last-fix']}
+    ];
+    REVEALED_BY.forEach(function(rule) {
+      var toggle = clayConfig.getItemByMessageKey(rule.toggle);
+      if (!toggle) return;
+      function update() {
+        var shown = !toggle.get() === !!rule.off;
+        rule.ids.forEach(function(id) {
+          var item = clayConfig.getItemById(id);
+          if (!item) return;
+          if (shown) item.show();
+          else item.hide();
+        });
+      }
+      toggle.on('change', update);
+      update();
+    });
 
     // At least one catalog stays on: put back the box that was just cleared.
     var catalogs = clayConfig.getItemByMessageKey('CATALOGS');
@@ -394,6 +411,10 @@ function settingsPageScript() {
   clayConfig.on(clayConfig.EVENTS.AFTER_BUILD, function() {
     var fix = clayConfig.meta.userData.lastFix;
     var button = clayConfig.getItemById('last-fix');
+    // Shown only after copying a fix without altitude, until GPS is turned back on.
+    var altitudeNote = clayConfig.getItemById('last-fix-note');
+    altitudeNote.hide();
+    clayConfig.getItemByMessageKey('USE_GPS').on('change', function() { altitudeNote.hide(); });
     if (!fix) {
       button.disable();
       return;
@@ -403,9 +424,9 @@ function settingsPageScript() {
       clayConfig.getItemByMessageKey('LONGITUDE').set(String(fix.longitude));
       if (fix.altitudeKnown) {
         clayConfig.getItemByMessageKey('ELEVATION').set(String(Math.round(fix.elevation)));
+        altitudeNote.hide();
       } else {
-        clayConfig.getItemById('last-fix-note')
-          .set('GPS altitude unavailable; elevation was not changed.');
+        altitudeNote.show();
       }
     });
   });
@@ -501,6 +522,7 @@ function saveSettingsPage(response) {
     var entry = values[pageKey(name)];
     if (!entry || typeof entry !== 'object') return;
     var value = fromPage(entry.value);
+    if (INVERTED_ON_PAGE.indexOf(name) !== -1 && typeof entry.value === 'boolean') value = 1 - value;
     if (!validSetting(name, value)) console.log('Ignoring invalid setting: ' + name);
     else if (value !== settings[name]) changes[name] = value;
   });
