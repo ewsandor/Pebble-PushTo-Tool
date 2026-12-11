@@ -436,15 +436,16 @@ Pebble-PushTo-Tool/
 ├── resources/icons/                   ← platform-size status/flashlight icons
 ├── src/c/
 │   ├── pebble_pushto_tool.c            ← main entry point and application coordinator
+│   ├── test_sgp4.[ch]                  ← TEST_SGP4 measurement hook (compiles to nothing by default)
 │   ├── ui/main_window.[ch]
 │   ├── services/{location,settings,selection,l10n}.[ch]
 │   ├── catalog/catalog.[ch]
-│   └── astro/{astro,events,ephemeris}.[ch]
+│   └── astro/{astro,events,ephemeris,accuracy,sgp4}.[ch]
 ├── src/pkjs/
 │   ├── index.js                        ← location/weather, Clay lifecycle and AppMessage
 │   └── config.js                       ← Clay settings layout and help text
 └── test/
-    ├── astro/                          ← host C tests, including JPL Horizons vectors
+    ├── astro/                          ← host C tests, including JPL Horizons and SGP4 vectors (data/)
     ├── tools/                          ← Python builder/fetcher tests
     └── pkjs/                            ← companion JavaScript tests
 ```
@@ -1029,6 +1030,62 @@ and the last digit may change within it.
 | Moon | `m = −12.73 + 0.026·|ψ| + 4·10⁻⁹·ψ⁴` (ψ = phase angle in degrees) | Allen, *Astrophysical Quantities* |
 | Sun | −26.74 | |
 | Minor planets | IAU H, G system (H, G from the JPL Small-Body Database) | Bowell et al. (1989); [Meeus eq. 33.14] |
+
+### 7.11 Satellites: SGP4 (issue #105)
+
+Satellite positions come from Vallado's SGP4 near-Earth propagator [Vallado et al., AIAA
+2006-6753] (`astro/sgp4.[ch]`, WGS-72 constants), then reuse the fast path of §7.1 unchanged:
+
+```
+mean elements (numeric OMM fields) --astro_sgp4_init--> AstroSgp4State
+minutes since epoch --astro_sgp4_propagate--> r, v in TEME (km, km/s)
+r_TEME --astro_satellite_equatorial--> RA, Dec of date, distance (AU) --astro_horizontal--> az, el
+```
+
+* **Input.** `AstroSatElements` holds numbers only: epoch (JD, UTC), B* (1/earth radii),
+  inclination, RAAN, eccentricity, argument of perigee, mean anomaly (rad) and Kozai mean motion
+  (rad/min). The watch never parses TLE or OMM text; the phone will convert CelesTrak OMM JSON
+  and send these fields (a later change).
+* **Scope.** Near-Earth only: `astro_sgp4_init` returns false when the period is 225 min or more
+  (`2π / no_unkozai >= 225`, Vallado's rule; SDP4 is out of scope) or the elements are invalid
+  (not finite, e outside [0, 1), mean motion not positive). `astro_sgp4_propagate` returns 0 or
+  Vallado's code: 1 mean eccentricity out of range, 2 mean motion < 0, 3 perturbed eccentricity
+  out of range, 4 semi-latus rectum < 0, 6 decayed. `AstroSgp4State` is 248 B (31 doubles
+  and a flag); `astro_sgp4_init` and `astro_sgp4_propagate` are `noinline`, with 304 B and
+  312 B frames (plus `prv_secular`, 88 B).
+* **No libm `pow`, `sin`, `cos`, `fmod`.** Fractional powers are a Newton cube root (`prv_cbrt`)
+  and integer products (`psisq^3.5 = psisq³·sqrt(psisq)`; `pow(xke/n, 2/3)` is stored once as
+  `ao`), trig is `astro_sincos` and angles wrap with `astro_wrap`. The CI libm check also fails on
+  `pow` and `fmod`.
+* **TEME to RA/Dec of date.** `astro_satellite_equatorial` takes `RA = atan2(y, x)` and
+  `Dec = atan2(z, hypot(x, y))` in TEME, and adds the equation of the equinoxes
+  `Δψ·cos(ε)` (the same term as in `astro_local_sidereal`, so `H = GAST + λ − RA` is exactly the
+  TEME-to-Earth-fixed rotation by GMST; both are 0 under `ASTRO_LOW_MEMORY`). There is no
+  aberration and no precession: TEME is already the true equator of date, and the neglected
+  aberration of a satellite (its velocity relative to the observer, about 7.7 km/s) is at most
+  5 arcsec (0.0015°).
+  The distance in AU feeds the Meeus ch. 40 parallax, which at LEO range (a satellite is a
+  fraction of an earth radius from the observer) is large, 70° and more.
+* **Parallax at LEO range.** Meeus eq. 40.3 as first written in `astro_horizontal` took
+  `Dec' = atan2((sinδ − ρ sinφ' sinπ)·cosΔα, cosδ − ρ cosφ' sinπ cosH)`, which returns the
+  antipodal declination when `cos Δα < 0` (Δα > 90°, which never happens for the Moon, π ≈ 1°). It
+  now uses `atan2(sinδ − ρ sinφ' sinπ, hypot(parallax_y, parallax_x))`, which is identical when
+  `cos Δα > 0`. Before the fix 1,214 of 20,000 random geometries at 6,700 to 7,500 km range were wrong by more
+  than 0.01° (up to 168°); after it, `test_sgp4` agrees with a direct ECEF/ENU computation to 1e-12°.
+* **Accuracy.** SGP4 itself is accurate to roughly 1 km at epoch and degrades by 1 to 3 km per
+  day, far worse than the 0.1° display budget at LEO range for old elements. Use fresh elements
+  (hours to a few days). The implementation reproduces Vallado's reference vectors to 5.0e-9 km
+  and 5.0e-10 km/s (host test) and agrees with the `sgp4` Python package, built from the same
+  code, to 3e-6 km over random elements out to 14 days.
+* **Build flag.** `ASTRO_SATELLITES` is defined for the platforms in `SATELLITE_PLATFORMS` in
+  `wscript` (next to the `ASTRO_LOW_MEMORY` list): emery and gabbro only, because SGP4 does not
+  fit the 64 KB platforms (§12.2). Removing a platform from the list compiles satellites out
+  there: `sgp4.c` compiles to nothing. App code asks
+  `astro_satellites_supported()` (`astro.h`), never the macro.
+* **Measurement hook.** `pebble build -- --test-sgp4` defines `TEST_SGP4` (`src/c/test_sgp4.[ch]`).
+  When satellites are supported, the app initializes a fixed ISS element set and, on each minute
+  tick, propagates 100 times, logging ms per call and the alt/az for the current observer. Without
+  the define, both hook calls compile to nothing.
 
 ---
 
@@ -1799,6 +1856,38 @@ the Select skipping add **1,000 B** to the release footprint on flint (text +968
 34-byte buffers in code reached from `init()` and the AppMessage handler, not from the position or
 text-drawing paths.
 
+**SGP4 satellite propagator (issue #105).** Measured against `main` 7fc0894 (release, LTO,
+SDK 4.44), without `TEST_SGP4`, the propagator is unreferenced and LTO drops it. The only change
+in the release image is the `astro_horizontal` parallax fix (§7.11): flint `.text` 53,200 B to
+53,232 B (+32 B, `.data` 528 B and `.bss` 4,016 B unchanged), free heap at load 7,792 B to 7,760 B;
+emery 58,896 B to 58,928 B, free heap 67,648 B to 67,616 B. With `TEST_SGP4` (the real cost of
+SGP4, plus the hook's log formatting) emery grows to `.text` 68,496 B, `.bss` 4,280 B (+9,840 B;
+free heap 67,616 B to 57,776 B). **The flint build does not link**: the `APP` region overflows
+by 1,936 B (basalt and diorite 1,828 B, chalk 1,452 B), that is the cost is about 9.7 KB against
+7,760 B free. In the build with the hook, `astro_sgp4_init` is 4,336 B, `astro_sgp4_propagate`
+2,276 B, `prv_secular` 840 B and `prv_cbrt` 292 B (7.7 KB of soft-float code), the state 248 B of
+`.bss`. **Decision (#105): satellites are emery and gabbro only**; `SATELLITE_PLATFORMS`
+leaves out flint, basalt, chalk and diorite. Moving `astro_sgp4_init` (and `prv_cbrt`, used only
+there) to the phone was considered: it would save about 4.6 KB, leaving about 5 KB on the watch and
+flint at about 2.7 KB free at load, below the 3,168 B heap gate before any element storage, pass
+search or UI (#106, #107). It would also split one algorithm between C and JavaScript with a
+shared state layout to keep in step. #83 and #30 together free at most about 2.4 KB. The hook's flint run therefore used a stripped build (hook, SGP4 and an empty
+window, 17,624 B). Free heap after startup (debug, flint emulator, 7fc0894 to this change): the
+debug at-load free heap is 2,892 B to 2,860 B, the startup log reports 1,772 B to 1,740 B, so the
+startup allocation is 1,120 B in both. `tools/check_heap.py` (CI, after the release build) fails
+when flint's free heap at load, computed from the ELF and cross-checked with the SDK's memory
+report, drops below 1,120 B + 2,048 B margin = **3,168 B**, and warns within 1 KB above it
+(flint is now 4,592 B above). Time per `astro_sgp4_propagate` call (100 calls per minute tick, ISS
+elements, `time_ms`, 1 ms resolution, emulator timing is indicative only): flint 60 to 100 µs
+(mean about 76 µs over 5 ticks), emery 70 to 120 µs (mean about 85 µs over 6 ticks). Stack
+(`-fstack-usage`, release LTO): `astro_sgp4_propagate` 312 B plus `prv_secular` 88 B and
+`astro_sincos` 40 B, `astro_sgp4_init` 304 B; the deepest chain through the hook is
+`tick`(16) > `test_sgp4_tick`(304) > `astro_sgp4_propagate`(312) > `prv_secular`(88) >
+`astro_sin`(16) > `astro_sincos`(40) > `astro_wrap`(16) = 792 B, with no syscall below
+`propagate`. The hook is `noinline` because inlined into `tick` its 304 B frame sat under the
+ephemeris reads (`tick` 304 B, ephemeris chain 1,064 B against 776 B now); the ephemeris chains
+are otherwise unchanged (776 B from `tick`, 992 B from `main`, flint).
+
 ### 12.3 Power
 
 * The app invalidates a custom canvas when its screen state changes; actual drawing cost has not
@@ -1931,3 +2020,6 @@ replace a complete emulator pass or field validation on physical watches.
 21. Clay for Pebble. https://github.com/pebble-dev/clay — settings-page framework used by PKJS.
 22. Keys, S. `meeus`: https://github.com/soniakeys/meeus — source of the Moon and Pluto coefficient
     table transcriptions.
+23. Vallado, D.A.; Crawford, P.; Hujsak, R.; Kelso, T.S. (2006). "Revisiting Spacetrack Report #3."
+    AIAA 2006-6753. https://celestrak.org/publications/AIAA/2006-6753/ (SGP4 algorithm and
+    verification vectors, `test/astro/data`).

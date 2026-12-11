@@ -6,6 +6,16 @@
 #define ASTRO_PI 3.14159265358979323846
 #define ASTRO_DEG (ASTRO_PI / 180.0)
 
+// True when this build includes the satellite propagator (sgp4.h). The wscript
+// ASTRO_SATELLITES platform list decides; app code asks here, not with the macro.
+static inline bool astro_satellites_supported(void) {
+#if defined(ASTRO_SATELLITES)
+  return true;
+#else
+  return false;
+#endif
+}
+
 typedef struct {
   double ra;
   double dec;

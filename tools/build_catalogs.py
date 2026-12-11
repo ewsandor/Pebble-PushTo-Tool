@@ -230,6 +230,11 @@ apply to third-party data.
 - Jean Meeus, *Astronomical Algorithms*, 2nd edition (1998); lunar theory
   ELP-2000/82 by Chapront-Touze and Chapront; Pluto series after Goffin,
   Meeus and Steyaert.
+- D. A. Vallado, P. Crawford, R. Hujsak and T. S. Kelso, *Revisiting Spacetrack
+  Report #3*, AIAA 2006-6753 (the SGP4 satellite propagator). The SGP4
+  verification vectors in `test/astro/data` (`SGP4-VER.TLE`, `tcppver.out`) come
+  from that publication's code distribution, via
+  [python-sgp4](https://github.com/brandon-rhodes/python-sgp4).
 - P. Bretagnon and G. Francou, VSOP87, Astronomy & Astrophysics 202 (1988),
   309; IMCCE / Paris Observatory, distributed by CDS/VizieR VI/81.
 - NASA/JPL Solar System Dynamics: Horizons and Small-Body Database. The

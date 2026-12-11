@@ -307,10 +307,14 @@ bool astro_horizontal(double jd_utc, const AstroObserver *observer,
     if (sin_parallax >= 1.0) {
       return false;
     }
-    double delta_ra = atan2(-rho_cos * sin_parallax * astro_sin(hour_angle),
-                            astro_cos(dec) - rho_cos * sin_parallax * astro_cos(hour_angle));
-    dec = atan2((astro_sin(dec) - rho_sin * sin_parallax) * astro_cos(delta_ra),
-                astro_cos(dec) - rho_cos * sin_parallax * astro_cos(hour_angle));
+    // The topocentric cos(dec) is the length of (parallax_y, parallax_x), which stays
+    // correct when delta_ra exceeds 90 degrees (a satellite close to the observer). Meeus
+    // equation 40.3, cos(delta_ra) in the numerator, gives the wrong dec quadrant there.
+    double parallax_y = -rho_cos * sin_parallax * astro_sin(hour_angle);
+    double parallax_x = astro_cos(dec) - rho_cos * sin_parallax * astro_cos(hour_angle);
+    double delta_ra = atan2(parallax_y, parallax_x);
+    dec = atan2(astro_sin(dec) - rho_sin * sin_parallax,
+                sqrt(parallax_y * parallax_y + parallax_x * parallax_x));
     hour_angle -= delta_ra;
   }
   double altitude = astro_asin(clamp_unit(astro_sin(phi) * astro_sin(dec) +

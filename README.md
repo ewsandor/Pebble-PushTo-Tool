@@ -310,6 +310,13 @@ python3 -m unittest discover -s test/tools -v
 node test/pkjs/companion.test.js   # includes catalog hiding, upgrade defaults and the settings page script
 ```
 
+`make -C test/astro` includes the SGP4 satellite propagator (`test_sgp4`, full and
+`ASTRO_LOW_MEMORY`, plus a build without `ASTRO_SATELLITES`) against Vallado's verification
+vectors in `test/astro/data`. `pip install sgp4` adds a random cross-check against the
+reference Python package; it is skipped when the package is missing. A build with
+`pebble build -- --test-sgp4` adds a measurement hook that propagates a fixed ISS element set
+on every minute tick and logs the time per call and the alt/az (`src/c/test_sgp4.c`).
+
 ### Quick start for coding agents and sandboxes
 
 - GitHub Copilot runs `.github/workflows/copilot-setup-steps.yml` automatically,

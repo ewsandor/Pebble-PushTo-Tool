@@ -11,6 +11,7 @@
 #include "services/selection.h"
 #include "services/settings.h"
 #include "services/visibility.h"
+#include "test_sgp4.h"
 #include "ui/main_window.h"
 
 #include <locale.h>
@@ -1183,6 +1184,7 @@ static void schedule_refresh(void) {
 /* The OS minute tick keeps the clock, weather and event state current and resyncs the timer. */
 static void tick(struct tm *tick_time, TimeUnits units) {
   (void)tick_time; (void)units;
+  test_sgp4_tick();
   time_t now = time(NULL);
   if (s_weather_valid && clock_valid(now) && (uint64_t)now >= s_weather_expires) {
     s_weather_valid = false;
@@ -1308,6 +1310,7 @@ static NOINLINE void init(void) {
   location_init(location_changed);
   connection_service_subscribe((ConnectionHandlers){.pebble_app_connection_handler = connection_changed});
   tick_timer_service_subscribe(MINUTE_UNIT, tick);
+  test_sgp4_init();
   calculate_position(true);
   schedule_event();
   if (filter_notice_saved && !s_filter_notice_acknowledged) show_filter_notice();

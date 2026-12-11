@@ -12,11 +12,24 @@ import sys
 top = '.'
 out = 'build'
 
+# Platforms with 64 KB of app RAM (see ASTRO_LOW_MEMORY in docs/DESIGN.md).
+LOW_MEMORY_PLATFORMS = ('flint', 'basalt', 'chalk', 'diorite')
+
+# Platforms that include the satellite propagator (src/c/astro/sgp4.c). Removing a
+# platform from this list compiles satellites out there: ASTRO_SATELLITES is not
+# defined, sgp4.c compiles to nothing and astro_satellites_supported() is false.
+# SGP4 needs about 9.7 KB and does not fit the 64 KB platforms (DESIGN.md §12.2, #105).
+SATELLITE_PLATFORMS = ('emery', 'gabbro')
+
 
 def options(ctx):
     ctx.load('pebble_sdk')
     ctx.add_option('--mode', choices=('release', 'debug'), default='release',
                    help='Build mode: release (default) or debug')
+    ctx.add_option('--test-sgp4', action='store_true', default=False,
+                   help='Define TEST_SGP4: propagate a fixed ISS element set on every minute '
+                        'tick and log the timing and alt/az (src/c/test_sgp4.c). '
+                        'Use: pebble build -- --test-sgp4')
 
 
 def generate_resources():
@@ -75,8 +88,12 @@ def build(ctx):
     cached_env = ctx.env
     for platform in ctx.env.TARGET_PLATFORMS:
         ctx.env = ctx.all_envs[platform]
-        if platform in ('flint', 'basalt', 'chalk', 'diorite'):
+        if platform in LOW_MEMORY_PLATFORMS:
             ctx.env.append_value('DEFINES', 'ASTRO_LOW_MEMORY')
+        if platform in SATELLITE_PLATFORMS:
+            ctx.env.append_value('DEFINES', 'ASTRO_SATELLITES')
+        if ctx.options.test_sgp4:
+            ctx.env.append_value('DEFINES', 'TEST_SGP4')
         ctx.set_group(ctx.env.PLATFORM_NAME)
         app_elf = '{}/pebble-app.elf'.format(ctx.env.BUILD_DIR)
         ctx.pbl_build(source=ctx.path.ant_glob('src/c/**/*.c'), target=app_elf, bin_type='app')

@@ -68,16 +68,24 @@ jobs:
       - uses: ./.github/actions/setup-pebble
 
       - name: Build
-        run: pebble build
+        run: |
+          set -o pipefail
+          pebble build 2>&1 | tee build-release.log
+
+      - name: Check flint free heap
+        # Fails below the threshold in tools/check_heap.py and warns within 1 KB of it.
+        run: python3 tools/check_heap.py --platform flint --build-log build-release.log
 
       - name: Verify no libm trig is linked
         run: |
           # sin/cos/tan pull ~4.5 KB of argument reduction into the app; use
           # astro_sin/astro_cos/astro_sincos/astro_tan instead (issue #27).
+          # pow and fmod pull in more of the same (issue #105): use astro_exp/astro_log,
+          # Newton or integer products, and astro_wrap.
           nm="$HOME/.local/share/pebble-sdk/SDKs/current/toolchain/arm-none-eabi/bin/arm-none-eabi-nm"
           status=0
           for elf in build/*/pebble-app.elf; do
-            if "$nm" "$elf" | grep -E ' [A-Za-z] (sin|cos|tan|sincos|__ieee754_rem_pio2|__kernel_rem_pio2|__kernel_sin|__kernel_cos|scalbn)$'; then
+            if "$nm" "$elf" | grep -E ' [A-Za-z] (sin|cos|tan|sincos|pow|fmod|__ieee754_pow|__ieee754_fmod|__ieee754_rem_pio2|__kernel_rem_pio2|__kernel_sin|__kernel_cos|scalbn)$'; then
               echo "$elf links libm trig code" >&2
               status=1
             fi
@@ -148,6 +156,30 @@ jobs:
           path: build/*.pbw
           if-no-files-found: error
 
+      # SGP4 (issue #105) is not called by the app yet, so the release build drops it.
+      # Until satellites are integrated (#106, #107), build the TEST_SGP4 measurement
+      # hook so the watch-side satellite code keeps compiling and linking, without libm
+      # trig, pow or fmod. Not published; runs after the uploads because it overwrites
+      # build/. Revise or remove once the app itself calls SGP4.
+      - name: Build the SGP4 measurement hook (not published)
+        run: |
+          pebble build -- --test-sgp4
+          nm="$HOME/.local/share/pebble-sdk/SDKs/current/toolchain/arm-none-eabi/bin/arm-none-eabi-nm"
+          platforms=$(python3 -c "import ast,re;s=open('wscript').read();print(' '.join(ast.literal_eval(re.search(r'^SATELLITE_PLATFORMS = (.*)$',s,re.M).group(1))))")
+          status=0
+          for p in $platforms; do
+            elf="build/$p/pebble-app.elf"
+            if ! "$nm" "$elf" | grep -qE ' [Tt] astro_sgp4_propagate(\.[a-z_]+\.[0-9]+)?$'; then
+              echo "$elf does not link astro_sgp4_propagate" >&2
+              status=1
+            fi
+            if "$nm" "$elf" | grep -E ' [A-Za-z] (sin|cos|tan|sincos|pow|fmod|__ieee754_pow|__ieee754_fmod|__ieee754_rem_pio2|__kernel_rem_pio2|__kernel_sin|__kernel_cos|scalbn)$'; then
+              echo "$elf links libm trig, pow or fmod" >&2
+              status=1
+            fi
+          done
+          exit $status
+
   host-tests:
     name: Host tests (native C, Python, Node.js)
     runs-on: ubuntu-24.04
@@ -159,6 +191,8 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
+      - name: Install the SGP4 reference package (random cross-check)
+        run: python3 -m pip install sgp4
       - name: Host C tests
         run: make -C test/astro
       - name: Tool tests
