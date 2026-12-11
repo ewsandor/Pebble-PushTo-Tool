@@ -3,6 +3,7 @@ import csv
 import gzip
 import io
 import math
+import random
 import tempfile
 import unittest
 from pathlib import Path
@@ -22,22 +23,37 @@ class EphemerisBuilderTests(unittest.TestCase):
                 output.write(" VSOP87 VERSION D4 EARTH VARIABLE 1 (LBR) "
                              "*T**1 1 TERM\n0 0.1 0.0 0.0\n")
             series = build_ephemeris.read_vsop(path)
-            factors = (1.0, 1.0, 1.0)
-            budget = 1e-5
-            selected, dropped_bound, encoding, dropped = build_ephemeris.select_terms(
-                series, factors, budget)
-            self.assertEqual(len(selected[0][0]), 1)
-            self.assertEqual(len(dropped[0][0]), 1)
-            self.assertEqual(len(selected[0][1]), 1)
-            bound = build_ephemeris.rss([dropped_bound[axis] + encoding[axis]
-                                         for axis in range(3)])
-            self.assertLessEqual(bound, budget)
-            self.assertLessEqual(build_ephemeris.sampled_error(selected, dropped, factors),
-                                 bound)
-            full, dropped_bound, encoding, dropped = build_ephemeris.select_terms(
-                series, factors, budget, full=True)
-            self.assertEqual(sum(len(terms) for axis in dropped for terms in axis), 0)
-            self.assertTrue(all(wide for axis in full for terms in axis for _, wide in terms))
+        factors = (1.0, 1.0, 1.0)
+        budget = 1e-5
+        selected, dropped, errors = build_ephemeris.select_terms(series, factors, budget)
+        self.assertEqual(len(selected[0][0]), 1)
+        self.assertEqual(len(dropped[0][0]), 1)
+        self.assertEqual(len(selected[0][1]), 1)
+        self.assertLessEqual(errors["criterion"], budget)
+        full, dropped, errors = build_ephemeris.select_terms(series, factors, budget, full=True)
+        self.assertEqual(sum(len(terms) for axis in dropped for terms in axis), 0)
+        self.assertTrue(all(wide for axis in full for terms in axis for _, wide in terms))
+
+    def test_sampled_criterion_drops_more_than_the_bound(self):
+        # 300 small terms with spread phases and periods: their guaranteed bound (1.5e-5) is
+        # above the budget, but their sum stays small, so the sampled criterion drops them.
+        generator = random.Random(116)
+        terms = [(5e-8, generator.uniform(0, 2 * math.pi), generator.uniform(50, 5000))
+                 for _ in range(300)]
+        series = [[[(1.0, 0.0, 0.0)] + terms] + [[] for _ in range(5)]] + \
+                 [[[(1.0, 0.0, 0.0)]] + [[] for _ in range(5)] for _ in range(2)]
+        factors = (1.0, 1.0, 1.0)
+        budget = 1e-5
+        selected, dropped, errors = build_ephemeris.select_terms(series, factors, budget)
+        self.assertGreater(len(dropped[0][0]), 200)
+        self.assertGreater(errors["bound"], budget)
+        self.assertLessEqual(errors["criterion"], budget)
+        self.assertEqual(selected[0][0][0][0], (1.0, 0.0, 0.0))
+        # An independent evaluation on a finer grid stays within the margin.
+        maximum = max(abs(sum(a * math.cos(b + c * tau) for a, b, c in dropped[0][0]))
+                      for tau in (-0.1 + 0.2 * k / 4000 for k in range(4001)))
+        self.assertLessEqual(build_ephemeris.SAMPLED_MARGIN * maximum + errors["tail"] +
+                             errors["encoding"], budget)
 
     def test_float32_rounding_marks_wide_terms(self):
         # A large, fast term (Mercury's main longitude term) must stay double; a small one
@@ -48,10 +64,9 @@ class EphemerisBuilderTests(unittest.TestCase):
                  [[[] for _ in range(6)] for _ in range(2)]
         # The budget leaves no room for truncation, only for the encoding share.
         budget = math.radians(build_ephemeris.ENCODING_SHARE_DEG) + 1e-9
-        selected, _, encoding, _ = build_ephemeris.select_terms(
-            series, (1.0, 1.0, 1.0), budget)
+        selected, _, errors = build_ephemeris.select_terms(series, (1.0, 1.0, 1.0), budget)
         self.assertEqual(selected[0][0], [(large, True), (small, False)])
-        self.assertLessEqual(build_ephemeris.rss(encoding),
+        self.assertLessEqual(errors["encoding"],
                              math.radians(build_ephemeris.ENCODING_SHARE_DEG))
         self.assertGreater(build_ephemeris.encoding_bound(large, 0), 1e-5)
 

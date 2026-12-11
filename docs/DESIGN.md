@@ -869,64 +869,82 @@ VSOP87D files (VizieR VI/81) and keeps only the terms that can change a displaye
 the 0.002° share of §7.9. For a planet the share is split into 0.001° for its own series and
 0.001° for Earth's, and each half includes the float32 storage error (0.0001° of it):
 
-* A dropped term moves the heliocentric position by at most `|A|·τmax^n` in L, B or R
-  (`|τ| ≤ 0.1` Julian millennia covers 1900–2100). L and B errors become a position error through
-  an upper bound on the heliocentric distance r, and every error is divided by the body's
-  smallest distance from Earth: Mercury 0.55, Venus 0.26, Mars 0.37, Jupiter 3.9, Saturn 8.0,
-  Uranus 17.3, Neptune 28.8 AU. Earth's series is judged at 0.26 AU (Venus, its closest user),
-  which also covers the Sun at 0.98 AU.
-* The bound is guaranteed: the sum of `|A|·τmax^n` of the dropped terms per axis, combined over
-  the three orthogonal axes as a root-sum-square, as for the Moon. The builder drops the terms
-  with the smallest bound first, over every axis and power of a body, until the bound reaches
-  0.0009°. It then stores as doubles ("wide") the terms whose float32 rounding of A, B and C·τmax
-  would move the position most, until the remaining float32 terms fit 0.0001°.
-* It checks the whole stored series against the full series at 401 dates (sampled, reported
-  next to the bound) and prints the counts, the bound and the sampled maximum per planet.
-  `--full-vsop` keeps every term as doubles (and every Pluto row) for the host reference resource.
+* Errors are heliocentric L, B and R differences. L and B become a position error through an
+  upper bound on the heliocentric distance r, the three axes are combined as a root-sum-square,
+  and every error is divided by the body's smallest distance from Earth: Mercury 0.55, Venus
+  0.26, Mars 0.37, Jupiter 3.9, Saturn 8.0, Uranus 17.3, Neptune 28.8 AU. Earth's series is
+  judged at 0.26 AU (Venus, its closest user), which also covers the Sun at 0.98 AU.
+* Terms are ranked by `|A|·τmax^n` (`|τ| ≤ 0.1` Julian millennia covers 1900–2100), over every
+  axis and power of a body, and dropped smallest first. The smallest are dropped while their
+  guaranteed bound (the sum of `|A|·τmax^n` per axis) stays within 0.0001°.
+* The rest are dropped by a **sampled criterion**: the sum of the dropped terms is evaluated on a
+  uniform grid over 1900–2100 with six points per period of the fastest term still in play
+  (grid step 1.2 days for Mercury and Earth, 7–8 days for Venus and Mars, 15 days for Jupiter,
+  Saturn and Uranus, 38 days for Neptune), and a term is dropped only while
+  **2 × the sampled maximum** + the tail bound + the float32 share stays within the 0.001° half.
+  The factor 2 covers peaks between grid points and dates that are not sampled.
+* The builder then stores as doubles ("wide") the terms whose float32 rounding of A, B and
+  C·τmax would move the position most, until the bound on the remaining float32 terms fits
+  0.0001°.
+* It prints, per planet, the counts, the sampled maximum, the criterion and, for information, the
+  guaranteed bound of everything dropped. `--full-vsop` keeps every term as doubles (and every
+  Pluto row) for the host reference resource.
 
-| Body | Terms (before) | Wide | Guaranteed bound | Sampled maximum (builder) | Daily maximum, 1900–2100 |
-|---|---:|---:|---:|---:|---:|
-| Mercury | 168 (237) | 8 | 0.000974° | 0.000208° | 0.000197° |
-| Venus | 151 (149) | 3 | 0.000941° | 0.000155° | 0.000201° |
-| Earth | 278 (176) | 2 | 0.000956° | 0.000112° | 0.000167° |
-| Mars | 1,026 (436) | 5 | 0.000984° | 0.000112° | 0.000114° |
-| Jupiter | 443 (506) | 0 | 0.000961° | 0.000121° | 0.000114° |
-| Saturn | 824 (875) | 0 | 0.000923° | 0.000064° | 0.000062° |
-| Uranus | 649 (951) | 0 | 0.000925° | 0.000060° | 0.000059° |
-| Neptune | 130 (394) | 0 | 0.000900° | 0.000129° | 0.000129° |
-| **Total** | **3,669 (3,724)** | **18** | | | |
+This departs from the Moon's method (a guaranteed bound, below). The Moon drops a 6-row suffix of
+a 60-row table, where the bound is cheap. A planet drops thousands of small terms whose phases
+never line up, so the bound is 3–11 times the real error (table below) and would keep about
+twice the terms. The sampled criterion is verified rather than assumed: the host regression
+below checks every day of 1900–2100 against the full series.
 
-The previous builder kept terms by a sampled 1″ heliocentric error with one amplitude cutoff per
-planet; the guaranteed bound keeps more terms for Mars and Earth and fewer for the outer planets.
-The bound is about 5–10 times the measured error, because the dropped terms do not reach their
-peaks together. Most of the saving comes from the 12-byte float32 terms: the wide terms are the
-L0 constant, the L1 mean motion and the large fast Mercury terms (wide terms only for Mercury,
-Venus, Earth and Mars). Terms are **streamed** from the resource into a 96-byte stack buffer (four
-wide or eight float32 terms per read), so RAM use does not depend on series length. The format
-is in §8.3.
+| Body | Terms (before) | Wide | Sampled maximum (builder) | Criterion | Guaranteed bound | Daily maximum, 1900–2100 |
+|---|---:|---:|---:|---:|---:|---:|
+| Mercury | 137 (237) | 8 | 0.000399° | 0.000982° | 0.001280° | 0.000278° |
+| Venus | 99 (149) | 3 | 0.000389° | 0.000930° | 0.001766° | 0.000402° |
+| Earth | 156 (176) | 2 | 0.000393° | 0.000965° | 0.002195° | 0.000388° |
+| Mars | 462 (436) | 5 | 0.000392° | 0.000969° | 0.003429° | 0.000391° |
+| Jupiter | 217 (506) | 0 | 0.000387° | 0.000944° | 0.003197° | 0.000404° |
+| Saturn | 329 (875) | 0 | 0.000393° | 0.000911° | 0.003818° | 0.000355° |
+| Uranus | 273 (951) | 0 | 0.000400° | 0.000933° | 0.003423° | 0.000386° |
+| Neptune | 94 (394) | 0 | 0.000369° | 0.000841° | 0.001771° | 0.000364° |
+| **Total** | **1,767 (3,724)** | **18** | | | | |
 
-**Pluto rows.** The same rule applies to Meeus table 37.A: each row adds `A sin + B cos` to
+All errors are at the body's closest distance (Earth at 0.26 AU). The daily maximum is the whole
+stored series, float32 included, against the full series; it is at most 0.00002° above the
+builder's sampled maximum (which leaves out float32) and well inside half the 0.001° share. The previous builder kept terms by a sampled 1″
+heliocentric error with one amplitude cutoff per planet. A guaranteed-bound selection (tried
+first for this issue) kept 3,669 terms and a 51,524-byte resource, and it was about 1.4 times
+slower than before for Mars and the Sun on the emery emulator. Of the 67,956 bytes saved on VSOP
+terms, about two thirds come from dropped terms and one third from the 12-byte float32 terms:
+the wide terms are the L0 constant, the L1 mean motion and the large fast Mercury
+terms (wide terms only for Mercury, Venus, Earth and Mars). Terms are **streamed** from the
+resource into a 96-byte stack buffer (four wide or eight float32 terms per read), so RAM use does
+not depend on series length. The format is in §8.3.
+
+**Pluto rows.** Meeus table 37.A keeps the guaranteed bound: each row adds `A sin + B cos` to
 longitude, latitude and radius, so `hypot(A, B)` bounds it exactly. With r ≤ 49.5 AU and a
 distance of at least 28.6 AU over 1885–2099, 22 of the 43 rows can be dropped within the share
 (bound 0.0018°, plus 0.00001° for Earth). The 21 kept rows are stored as float32 (28 bytes).
+With only 43 rows the sampled criterion with its factor 2 would keep one row more (22), so it is
+not used here.
 
 The host regression `test/astro/test_vsop_truncation.c` compares the shipped resource with the
 `--full-vsop` reference: daily heliocentric samples over 1900–2100 for every planet (the Sun is
 Earth inverted), daily apparent and topocentric samples over 2026–2036 at Greenwich and in Chile
 for the Sun, the planets and Pluto, and the next rise or set every 30 days at both sites. It
-asserts 0.001° per heliocentric series and 0.002° per body. Max/RMS absolute differences:
+asserts 0.001° per heliocentric series and 0.002° per body. Max/RMS absolute differences
+(apparent and topocentric agree to the printed digits):
 
 | Body | Apparent and topocentric maximum | RMS | Rise/set maximum |
 |---|---:|---:|---:|
-| Sun | 0.000029° | 0.000011° | 0.01 s |
-| Mercury | 0.000114° | 0.000029° | 0.03 s |
-| Venus | 0.000108° | 0.000026° | 0.03 s |
-| Mars | 0.000049° | 0.000014° | 0.01 s |
-| Jupiter | 0.000029° | 0.000018° | 0.01 s |
-| Saturn | 0.000030° | 0.000019° | 0.01 s |
-| Uranus | 0.000053° | 0.000034° | 0.02 s |
-| Neptune | 0.000111° | 0.000087° | 0.04 s |
-| Pluto | 0.000354° | 0.000182° | 0.13 s |
+| Sun | 0.000072° | 0.000027° | 0.02 s |
+| Mercury | 0.000170° | 0.000047° | 0.04 s |
+| Venus | 0.000262° | 0.000068° | 0.07 s |
+| Mars | 0.000188° | 0.000047° | 0.05 s |
+| Jupiter | 0.000203° | 0.000107° | 0.07 s |
+| Saturn | 0.000324° | 0.000163° | 0.09 s |
+| Uranus | 0.000147° | 0.000087° | 0.06 s |
+| Neptune | 0.000181° | 0.000143° | 0.07 s |
+| Pluto | 0.000355° | 0.000182° | 0.13 s |
 
 **Moon-series truncation.** The same generator retains the first 54 rows of each Meeus Ch. 47
 Moon table on every platform; the resource header carries the resulting counts, which
@@ -1061,14 +1079,14 @@ Algorithm constants (degrees):
 |---|---:|---:|
 | Fixed objects | 0.00084 | 0.01225 |
 | Sun | 0.00084 | 0.0117 |
-| Planets | 0.00095 | 0.01169 |
+| Planets | 0.00101 | 0.01175 |
 | Moon | 0.00243 | 0.00778 |
 | Pluto | 0.0007 | 0.01113 |
 | Minor planets | 0.001 | 0.0122 |
 
 Since the truncated, compact ephemeris (issue #116) the measured maxima behind the full-build
-constants are Sun 0.000554°, planets 0.000629°, Pluto 0.000461° (Horizons RA/Dec in
-`test_horizons`, up from 0.0002°) and minor planets 0.000662° (before: 0.000552°, 0.000604°,
+constants are Sun 0.000559°, planets 0.000672°, Pluto 0.000461° (Horizons RA/Dec in
+`test_horizons`, up from 0.0002°) and minor planets 0.000666° (before: 0.000552°, 0.000604°,
 0.0002° and 0.000676°). The low-versus-full maxima of `test_accuracy.py` did not change.
 
 The low-memory build (flint, basalt, chalk, diorite) omits nutation and aberration. Its constant is
@@ -1080,11 +1098,12 @@ accuracy target for the algorithms and the data, not a scientific reference: a t
 precision that cannot change a displayed value is dropped (issue #116). Dropped terms add up, so a
 cut is budgeted as a total against this section, not per term. Truncation plus compact storage of
 the ephemeris may move each solar-system body's topocentric position by at most **0.002°**
-(Sun, planets, Pluto and minor planets by a guaranteed bound, §7.5; the Moon's 54-row tables by
-0.00184°). That share would use 40% of the half digit at 0.01°. If it were all added to the static
+(planets and the Sun by a sampled criterion with a 2× margin, verified daily over 1900–2100;
+Pluto and minor planets by a guaranteed bound, §7.5; the Moon's 54-row tables by 0.00184°).
+That share would use 40% of the half digit at 0.01°. If it were all added to the static
 error, at 0.01° a planet would refresh about every 1 s instead of every 2–3 s, and at 0.1° about
 4% more often, with no error label and no change to the digits. The constants above are measured
-rather than the bound, and they grew by at most 0.0004° (Pluto), so the refresh intervals of
+rather than the share, and they grew by at most 0.0004° (Pluto), so the refresh intervals of
 §6.2 are unchanged in practice (host check: planet path at 45°, 30 m location, rates
 0.001–0.004°/s give the same intervals before and after).
 
@@ -1297,12 +1316,12 @@ Pluto table    <bbbx6f> (3 integer multipliers, padding, 6 floats; 28 B)
 | Part | Encoding | Rows | Version 2 bytes | Version 3 bytes |
 |---|---|---:|---:|---:|
 | Header and VSOP directory | | 144 | 1,196 | 1,196 |
-| VSOP87D terms | `<ddd>` / `<fff>` | 3,724 / 3,669 (18 wide) | 89,376 | 44,244 |
+| VSOP87D terms | `<ddd>` / `<fff>` | 3,724 / 1,767 (18 wide) | 89,376 | 21,420 |
 | Minor-planet elements | `<7d>` / `<6f>` | 4 × 68 / 4 × 46 | 15,232 | 4,416 |
 | Moon longitude and radius | `<bbbbii>` | 54 | 648 | 648 |
 | Moon latitude | `<bbbbi>` | 54 | 432 | 432 |
 | Pluto | `<bbbx6d>` / `<bbbx6f>` | 43 / 21 | 2,236 | 588 |
-| **`ephemeris.bin`** | | | **109,120** | **51,524** |
+| **`ephemeris.bin`** | | | **109,120** | **28,700** |
 
 Moon rows are read four at a time, Pluto rows three at a time (84 B, within the former two-row
 buffer) and VSOP terms four wide or eight float32 at a time. The `--full-moon-series` and
@@ -1314,12 +1333,12 @@ The ephemeris is the same on every platform. What the watch receives on install 
 
 | Platform | `app_resources.pbpack` before | after | `pebble-app.bin` before | after | Install total before | after |
 |---|---:|---:|---:|---:|---:|---:|
-| basalt | 133,104 B | 75,508 B | 53,872 B | 54,080 B | 186,976 B | 129,588 B |
-| chalk | 133,104 B | 75,508 B | 53,496 B | 53,704 B | 186,600 B | 129,212 B |
-| diorite | 133,104 B | 75,508 B | 53,872 B | 54,080 B | 186,976 B | 129,588 B |
-| emery | 133,104 B | 75,508 B | 59,680 B | 59,888 B | 192,784 B | 135,396 B |
-| flint | 133,104 B | 75,508 B | 53,976 B | 54,184 B | 187,080 B | 129,692 B |
-| gabbro | 133,104 B | 75,508 B | 59,520 B | 59,728 B | 192,624 B | 135,236 B |
+| basalt | 133,104 B | 52,684 B | 53,872 B | 54,080 B | 186,976 B | 106,764 B |
+| chalk | 133,104 B | 52,684 B | 53,496 B | 53,704 B | 186,600 B | 106,388 B |
+| diorite | 133,104 B | 52,684 B | 53,872 B | 54,080 B | 186,976 B | 106,764 B |
+| emery | 133,104 B | 52,684 B | 59,680 B | 59,888 B | 192,784 B | 112,572 B |
+| flint | 133,104 B | 52,684 B | 53,976 B | 54,184 B | 187,080 B | 106,868 B |
+| gabbro | 133,104 B | 52,684 B | 59,520 B | 59,728 B | 192,624 B | 112,412 B |
 
 ### 8.4 Provider interface
 
@@ -1818,19 +1837,20 @@ waits while a banner covers the main screen, so it never competes with banner sc
 Physical-watch latency and battery impact remain to be measured.
 
 The truncated ephemeris (issue #116) evaluates one Earth series plus three planet series per
-planet position: Mercury 278 + 3 × 168 = 782 terms (before 176 + 3 × 237 = 887), Jupiter 1,607
-(1,694), Saturn 2,750 (2,801), Uranus 2,225 (3,029), Neptune 668 (1,358), Mars 3,356 (1,484),
-the Sun 278 (176). The guaranteed bound keeps more Mars and Earth terms than the old sampled 1″
-rule, so the Mars and Sun slow paths do more work. Host timing of `astro_ephemeris_position`
-(x86-64, `-O2`, hardware floating point, resource in memory, 2,000 calls; it shows the ratio,
-not watch time; float32 terms also decode faster than the byte-wise doubles) before and after:
-Sun 3.8 to 3.7 µs, Mercury 18.7 to 10.6 µs, Jupiter 34.6 to 19.3 µs, Saturn 59.5 to 32.6 µs,
-Mars 37.3 to 41.3 µs, Pluto 11.3 to 6.4 µs, Vesta 5.6 to 5.5 µs; the fast path
-(`astro_horizontal`) is unchanged at about 0.4 µs. On the emery emulator (debug, 20 calls per
-body, `time_ms`; the emulator clock jumped by whole seconds, so the totals were corrected modulo
-1 s and are indicative only) per call: Sun 2.4 to 3.3 ms, Mercury 12 to 9 ms, Mars 18 to 26 ms,
-Jupiter 20 to 15 ms, Saturn 31 to 24 ms, Uranus 39 to 18 ms, Neptune 16 to 8 ms, Pluto 6.2 to
-6.4 ms.
+planet position: Mercury 156 + 3 × 137 = 567 terms (before 176 + 3 × 237 = 887), Venus 453
+(623), Jupiter 807 (1,694), Saturn 1,143 (2,801), Uranus 975 (3,029), Neptune 438 (1,358), Mars
+1,542 (1,484); the Sun, Pluto and the minor planets use Earth's 156 (176). Mars keeps 4% more terms
+than before, but the float32 terms decode faster than the byte-wise doubles, so no body is
+slower. Host timing of `astro_ephemeris_position` (x86-64, `-O2`, hardware floating point,
+resource in memory, 2,000 calls; it shows the ratio, not watch time) before and after, measured
+in one session: Sun 3.7 to 2.4 µs, Mercury 19.2 to 8.0 µs, Venus 14.5 to 6.2 µs, Mars 30.0 to
+19.1 µs, Jupiter 34.1 to 10.3 µs, Saturn 57.8 to 14.0 µs, Uranus 63.9 to 12.4 µs, Neptune 27.2
+to 5.8 µs, Pluto 11.3 to 4.9 µs, Vesta 5.5 to 4.0 µs; the fast path (`astro_horizontal`) is
+unchanged at about 0.4 µs. On the emery emulator (debug, 20 calls per body, `time_ms`; the
+emulator clock jumped by whole seconds, so the totals were corrected modulo 1 s and are
+indicative only) per call: Sun 2.4 to 1.9 ms, Mercury 12 to 7 ms, Venus 8.5 to 6.0 ms, Mars 18 to
+14 ms, Jupiter 20 to 9 ms, Saturn 31 to 11 ms, Uranus 39 to 10 ms, Neptune 16 to 5 ms, Pluto 6.2
+to 3.3 ms.
 
 ### 12.2 Memory (flint, the tightest required platform: 64 KB code + heap)
 
@@ -1914,8 +1934,8 @@ firmware-specific. The 64 KB targets have a tight heap budget; further growth re
 | Resources | Measured size |
 |---|---|
 | `catalogs.bin` | 18,892 B |
-| `ephemeris.bin` (VSOP87D + Moon/Pluto coefficients + 4 × 46 minor-body records, version 3) | 51,524 B (109,120 B before #116) |
-| `app_resources.pbpack` (all registered app resources, including icons; Pebble SDK 4.44) | 75,508 B (133,104 B before #116) |
+| `ephemeris.bin` (VSOP87D + Moon/Pluto coefficients + 4 × 46 minor-body records, version 3) | 28,700 B (109,120 B before #116) |
+| `app_resources.pbpack` (all registered app resources, including icons; Pebble SDK 4.44) | 52,684 B (133,104 B before #116) |
 | Pebble resource limit | 256 KB |
 
 Libm-free `exp`/`log`/`log10` on the 64 KB targets: under `ASTRO_LOW_MEMORY`, `astro_exp`,
@@ -2010,8 +2030,8 @@ ephemeris reads (`tick` 304 B, ephemeris chain 1,064 B against 776 B now); the e
 are otherwise unchanged (776 B from `tick`, 992 B from `main`, flint).
 
 **Truncated, compact ephemeris (issue #116).** Measured against `main` 972b374 (release, LTO,
-SDK 4.44). The resource shrinks from 109,120 B to 51,524 B and `app_resources.pbpack` from
-133,104 B to 75,508 B on every platform (§8.3). The float32 decoding (`f32()`, `vsop_batch()`,
+SDK 4.44). The resource shrinks from 109,120 B to 28,700 B and `app_resources.pbpack` from
+133,104 B to 52,684 B on every platform (§8.3). The float32 decoding (`f32()`, `vsop_batch()`,
 `__aeabi_f2d`, 66 B) adds 208 B of `.text` on every platform; `.data` and `.bss` are unchanged:
 
 | Platform | `.text` before | after | `.data` | `.bss` | Free heap at load before | after |

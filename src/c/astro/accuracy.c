@@ -18,7 +18,8 @@
  * cos(el)), which asserts them in both builds. Pluto uses the single Horizons vector in
  * test_ephemeris.c (0.00046 deg); fixed objects use the 2" bound in docs/DESIGN.md section 7.9.
  * The measured errors include the truncated, compact ephemeris (issue #116), whose share is
- * at most 0.002 deg per body (guaranteed bound; test_vsop_truncation measures 0.0004 deg).
+ * at most 0.002 deg per body (sampled criterion with a 2x margin; test_vsop_truncation
+ * measures at most 0.0004 deg daily over 1900-2100).
  * Low-memory build (no nutation or aberration): 1.1 times the sampled low-vs-full maximum of
  * test_accuracy.py (Sun 0.009872, planets 0.009757, minor 0.010179, Pluto 0.009480, fixed
  * 0.010370, Moon 0.004859 deg) plus the full-build constant for the path. The omitted terms are
@@ -27,14 +28,14 @@
 #if defined(ASTRO_LOW_MEMORY)
 #define ALGO_FIXED 0.01225
 #define ALGO_SUN 0.0117
-#define ALGO_PLANET 0.01169
+#define ALGO_PLANET 0.01175
 #define ALGO_MOON 0.00778
 #define ALGO_PLUTO 0.01113
 #define ALGO_MINOR 0.0122
 #else
 #define ALGO_FIXED 0.00084
 #define ALGO_SUN 0.00084
-#define ALGO_PLANET 0.00095
+#define ALGO_PLANET 0.00101
 #define ALGO_MOON 0.00243
 #define ALGO_PLUTO 0.0007
 #define ALGO_MINOR 0.001
