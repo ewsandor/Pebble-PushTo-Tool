@@ -110,8 +110,9 @@ function buildConfig(page) {
       {type: 'button', id: 'last-fix', defaultValue: 'Use last phone GPS fix'},
       note('last-fix-note', 'That fix has no altitude; elevation was not changed.'),
       toggle('CFG_USE_WEATHER', 'Use local weather',
-             'Temperature of the first location in the Pebble app\'s weather list, shown in ' +
-             'the status bar and used for refraction. Needs plugins turned on in the Pebble app.')
+             'Temperature for your current location (with phone GPS), or for a location in the ' +
+             'Pebble app\'s weather list within 50 km of the manual coordinates. Shown in the ' +
+             'status bar and used for refraction. Needs plugins turned on in the Pebble app.')
     ]},
     {type: 'section', items: [{type: 'heading', defaultValue: 'Advanced'}].concat(advancedItems)},
     {type: 'submit', defaultValue: 'Save'},

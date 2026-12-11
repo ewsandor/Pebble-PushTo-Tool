@@ -129,7 +129,7 @@ design intent is retained where it differs.
 | LOC-5 | Provide a map/pin picker for manual location if practical | ⚠️ not provided; manual coordinates are available through LOC-4 | §3.5 |
 | LOC-6 | Long-press Down forces a GPS refresh | ✅ | §9.9 |
 | LOC-7 | Keep using the persisted location fix until a fresh fix arrives | ✅ | §6.5 |
-| LOC-8 | When local weather is enabled, honor the plugin's `validUntilMs` or expire the reading after 3 h if absent; resubscribe at each GPS refresh | ✅ | §3.5, §7.7 |
+| LOC-8 | When local weather is enabled, use the weather location for the observer (the current location, else a saved location within 50 km), honor the plugin's `validUntilMs` or expire the reading after 3 h if absent; resubscribe at each GPS refresh | ✅ | §3.5, §7.7 |
 | TIM-1 | Use the watch clock, synchronized by the Pebble mobile app, as observer time | ✅ | §3.4 |
 
 ### 2.6 UX
@@ -249,7 +249,8 @@ change the required emery, flint or gabbro targets.
     as "Location denied" on the watch.
   * Emulator testing: `pebble emu-permission Location --deny/--grant/--reset`.
   * **Weather permission and plugin.** The optional "Use local weather" setting subscribes to
-    `weather/location` through `Pebble.subscribeToSource` (§7.7). This is separate from standard
+    `weather/location` and `preferences/weather_location` through `Pebble.subscribeToSource`
+    and picks the weather location for the observer (§7.7). Both sources need `Location`. This is separate from standard
     phone geolocation and depends on the Plugins preview being available and enabled. If the
     subscription API or permission is unavailable, no temperature is shown and refraction uses
     10 °C. Invalid or expired readings are also discarded. Standard
@@ -606,7 +607,7 @@ sequenceDiagram
     end
     L->>JS: REQ_LOCATION with force flag
     opt Use local weather on
-        JS->>JS: unsubscribe and subscribeToSource weather location again
+        JS->>JS: unsubscribe, then subscribeToSource weather/location and preferences/weather_location again
     end
     alt manual mode
         JS-->>L: LOCATION with manual lat, lon, elevation
@@ -615,6 +616,9 @@ sequenceDiagram
         alt success
             G-->>JS: coords
             JS-->>L: LOCATION with lat, lon, elevation, accuracy
+            opt Use local weather on
+                JS->>JS: pick the weather location again for the new fix
+            end
         else permission pending or denied, or timeout
             JS-->>L: LOC_ERROR with code
         end
@@ -688,6 +692,10 @@ sequenceDiagram
     opt local weather turned on
         PKJS->>PKJS: query Location permission and attempt weather subscription
         PKJS->>Watch: WX_TEMP_DC and WX_EXPIRES if a valid reading arrives
+    end
+    opt manual coordinates changed with local weather on
+        PKJS->>PKJS: pick the weather location again from the last updates
+        PKJS->>Watch: WX_TEMP_DC and WX_EXPIRES, or WX_CLEAR if none within 50 km
     end
 ```
 
@@ -914,10 +922,22 @@ for local conditions by `P/1010 × 283/(273 + T)` [Meeus Ch. 16, p. 107]:
   formula, `P = 1013.25 · (1 − 2.25577·10⁻⁵ · h_m)^5.25588` hPa. At 1500 m this reduces refraction
   by about 16% (≈ 0.09° at the horizon).
 * **Temperature T** is 10 °C unless "Use local weather" is on. Then PKJS subscribes to the Plugins
-  `weather/location` source (`Pebble.subscribeToSource`), reads `temperature` from the first
-  instance, and sends `WX_TEMP_DC` (in °C), `WX_TEMP_UNIT` (the unit the user chose for weather in
-  the Pebble mobile app) and `WX_EXPIRES` with every update. The same reading is shown in the status
-  bar (§9.2).
+  `weather/location` source (`Pebble.subscribeToSource`), reads `temperature` from the instance
+  for the observer's location, and sends `WX_TEMP_DC` (in °C), `WX_TEMP_UNIT` (the unit the user
+  chose for weather in the Pebble mobile app) and `WX_EXPIRES`. The same reading is shown in the
+  status bar (§9.2).
+  * **Which location.** `weather/location` serves one instance per weather location the user saved
+    in the Pebble app, and can't be asked for coordinates. PKJS also subscribes to
+    `preferences/weather_location`, whose instances share `instanceId`s and carry `latitude`,
+    `longitude` (absent for the current-location entry) and `current`. It waits for both, then
+    picks by `instanceId`: in GPS mode the entry with `current` true, else the saved location
+    nearest the last GPS fix; in manual mode the saved location nearest the manual coordinates (the
+    current-location entry is not used). A saved location counts only within 50 km
+    (great-circle, haversine on a 6371 km sphere). With no match, a missing reading or an error
+    from either source, PKJS sends `WX_CLEAR`. It picks again when either source updates, after
+    each GPS fix and when the manual coordinates change; switching between GPS and manual
+    resubscribes. A web weather service for the exact coordinates was not used: it would need an
+    `Internet` permission and a third-party dependency.
   * **Refresh.** The weather plugin decides how often it sends updates (its
     `suggestedRefreshIntervalSec`); the SDK gives the subscriber no interval or force-refresh
     control. PKJS also unsubscribes and subscribes again at every location request (launch, hourly
@@ -1518,7 +1538,7 @@ remain in `localStorage`; watch-relevant settings are also persisted by the C ap
 | | Elevation (m) | number | **46** |
 | | "Use last phone GPS fix" | button: asks PKJS for its last fix and fills the three fields | — |
 | | (note, shown only after copying a fix without altitude, until GPS is turned on) "That fix has no altitude; elevation was not changed." | text | — |
-| | Use local weather (temperature in the status bar, also used for refraction; here because it shares the Location permission) | toggle. Requires the weather plugin and an available Location permission; denied permission, unavailable or expired data falls back to 10 °C for refraction, and the settings page warns when Location is denied. Uses the first weather location for now (#111). | on |
+| | Use local weather (temperature in the status bar, also used for refraction; here because it shares the Location permission) | toggle. Requires the weather plugin and an available Location permission; denied permission, unavailable or expired data falls back to 10 °C for refraction, and the settings page warns when Location is denied. Uses the current location in GPS mode, else the saved weather location nearest the observer within 50 km; none in range clears the weather (§7.7). | on |
 | **Advanced** | Show advanced settings (phone-only key `ADVANCED`; reveals the items below, so the section starts collapsed) | toggle | off |
 | | Coordinate precision (the number of decimals shown; when the estimated error is larger than the last digit, it is shown next to AZ or EL, e.g. `AZ (±0.025)`; omitted on the 64 KB platforms, which use 0.1°) | select: 0.1° / 0.01° | 0.1° |
 | | Atmospheric refraction | toggle | on |
