@@ -53,11 +53,14 @@ System positions can take a moment on older watches; the banner then shows
 `...` until the next object is ready.
 
 Open the app's settings from its gear icon in the Pebble mobile app. The first
-section, **Catalogs shown on watch**, chooses which catalogs Select cycles
+section, **Catalogs**, chooses which catalogs Select cycles
 through (at least one stays on); RASC Finest NGC and IAU Constellations start
 off on a new install, and upgrading keeps every catalog on. Coordinate
 precision and atmospheric refraction are under **Advanced**, behind the
-**Show advanced settings** toggle.
+**Show advanced settings** toggle. Settings that depend on a toggle (filter
+limits, flashlight duration, manual coordinates) appear only while it allows
+them; **Use phone GPS** is on by default, and turning it off shows the manual
+location fields.
 The settings page uses [Clay](https://github.com/pebble-dev/clay), the SDK's
 recommended configuration framework; changes apply when you tap **Save**. The
 elevation filter is enabled at 0° by default; disable it to browse objects below the horizon. On watches with
@@ -579,7 +582,8 @@ headers. Edit catalog headers rather than the generated credits document.
 ## Limitations and open issues
 
 - GPS fixes without altitude use sea level and show a warning. The weather
-  plugin's first saved location may differ from the observer's location;
+  plugin's first saved location may differ from the observer's location
+  ([#111](https://github.com/ewsandor/Pebble-PushTo-Tool/issues/111));
   readings expire at the provider's `validUntilMs`, or after three hours when
   no expiry is supplied.
 - Minor-planet elements cover 2026–2036; accuracy degrades outside the table.
