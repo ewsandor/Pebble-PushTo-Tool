@@ -1819,13 +1819,18 @@ Physical-watch latency and battery impact remain to be measured.
 
 The truncated ephemeris (issue #116) evaluates one Earth series plus three planet series per
 planet position: Mercury 278 + 3 × 168 = 782 terms (before 176 + 3 × 237 = 887), Jupiter 1,607
-(1,694), Saturn 2,750 (2,801), Neptune 668 (1,358), Mars 3,356 (1,484), the Sun 278 (176). Host
-timing of `astro_ephemeris_position` (x86-64, `-O2`, hardware floating point, resource in memory,
-2,000 calls; indicative of the ratio only, not of watch time) before and after: Sun 3.8 to
-4.1 µs, Mercury 18.7 to 10.6 µs, Jupiter 34.6 to 19.3 µs, Saturn 59.5 to 32.7 µs, Pluto 11.3
-to 6.4 µs, Vesta 5.6 to 5.5 µs; the fast path (`astro_horizontal`) 0.39 to 0.37 µs. Decoding a
-float32 term costs less than the byte-wise double decoding, so the slow path got faster even where
-the term count barely changed.
+(1,694), Saturn 2,750 (2,801), Uranus 2,225 (3,029), Neptune 668 (1,358), Mars 3,356 (1,484),
+the Sun 278 (176). The guaranteed bound keeps more Mars and Earth terms than the old sampled 1″
+rule, so the Mars and Sun slow paths do more work. Host timing of `astro_ephemeris_position`
+(x86-64, `-O2`, hardware floating point, resource in memory, 2,000 calls; it shows the ratio,
+not watch time; float32 terms also decode faster than the byte-wise doubles) before and after:
+Sun 3.8 to 3.7 µs, Mercury 18.7 to 10.6 µs, Jupiter 34.6 to 19.3 µs, Saturn 59.5 to 32.6 µs,
+Mars 37.3 to 41.3 µs, Pluto 11.3 to 6.4 µs, Vesta 5.6 to 5.5 µs; the fast path
+(`astro_horizontal`) is unchanged at about 0.4 µs. On the emery emulator (debug, 20 calls per
+body, `time_ms`; the emulator clock jumped by whole seconds, so the totals were corrected modulo
+1 s and are indicative only) per call: Sun 2.4 to 3.3 ms, Mercury 12 to 9 ms, Mars 18 to 26 ms,
+Jupiter 20 to 15 ms, Saturn 31 to 24 ms, Uranus 39 to 18 ms, Neptune 16 to 8 ms, Pluto 6.2 to
+6.4 ms.
 
 ### 12.2 Memory (flint, the tightest required platform: 64 KB code + heap)
 
