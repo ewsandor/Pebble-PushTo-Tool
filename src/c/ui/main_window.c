@@ -467,20 +467,24 @@ static void draw_banner(GContext *context, GRect bounds, const Layout *item) {
   // Rows at fixed heights per screen: the title, then the object type, the ID,
   // the common name (up to two lines) and, on emery and gabbro, the AZ/EL
   // preview at the bottom edge. A missing line leaves its row empty.
+  // Positions are the tops of the capitals. The type, ID and name form one
+  // group with equal gaps between glyphs; the group is centered (allowing for
+  // a two-line name) between the title and the preview or bottom edge, and the
+  // preview is as far from the bottom edge as the title is from the top.
   bool large = width >= 200 && height >= 220;
-  int type_y, id_center, name_y, name_h, preview_y;
+  int type_cap, id_cap, name_cap, name_h, preview_cap;
   if (item->round) {
-    type_y = small ? 52 : 80;
-    id_center = small ? 94 : 128;
-    name_y = small ? 114 : 152;
-    name_h = 50;
-    preview_y = height - 52;
+    type_cap = small ? 60 : 86;
+    id_cap = small ? 79 : 110;
+    name_cap = small ? 116 : 149;
+    name_h = small ? 44 : 52;
+    preview_cap = height - 57;
   } else {
-    type_y = large ? 40 : 26;
-    id_center = large ? 92 : 68;
-    name_y = large ? 116 : 90;
+    type_cap = large ? 56 : 44;
+    id_cap = large ? 82 : 63;
+    name_cap = large ? 123 : 100;
     name_h = large ? 76 : 72;
-    preview_y = height - 28;
+    preview_cap = height - 18;
   }
   const char *catalog = s_screen->banner_catalog;
   const char *title_font = FONT_KEY_GOTHIC_18_BOLD;
@@ -506,16 +510,19 @@ static void draw_banner(GContext *context, GRect bounds, const Layout *item) {
               GTextAlignmentRight);
   }
   const char *type = s_screen->banner_type ? s_screen->banner_type : "";
+  // Gothic line boxes start 10 px (24 and 28) or 7 px (18) above the capitals.
   draw_text(context, type, large ? FONT_KEY_GOTHIC_24 : FONT_KEY_GOTHIC_18,
-            GRect(side, type_y, width - 2 * side, 28), GTextAlignmentCenter);
+            GRect(side, type_cap - (large ? 10 : 7), width - 2 * side, 28),
+            GTextAlignmentCenter);
   const char *primary = s_screen->banner_id[0] ? s_screen->banner_id : s_screen->banner_name;
   const char *secondary = s_screen->banner_id[0] ? s_screen->banner_name : "";
   const char *primary_fonts[] = {FONT_KEY_BITHAM_42_BOLD, FONT_KEY_BITHAM_30_BLACK,
                                  FONT_KEY_GOTHIC_28_BOLD, FONT_KEY_GOTHIC_24_BOLD,
                                  FONT_KEY_GOTHIC_18_BOLD};
   // Distance from the top of each font's line box to the middle of its capitals,
-  // so every font is drawn on the same center line.
+  // so every font is drawn on the center line of Bitham 42's 29 px capitals.
   static const uint8_t primary_centers[] = {27, 20, 19, 16, 12};
+  int id_center = id_cap + 14;
   unsigned primary_step = 0;
   while (primary_step + 1 < ARRAY_LENGTH(primary_fonts) &&
          text_width(primary, primary_fonts[primary_step]) > width - 2 * side) {
@@ -535,20 +542,21 @@ static void draw_banner(GContext *context, GRect bounds, const Layout *item) {
              GTextOverflowModeWordWrap, GTextAlignmentCenter).h > name_h) {
       ++name_step;
     }
+    static const uint8_t name_pads[] = {10, 10, 7};
     graphics_draw_text(context, secondary, fonts_get_system_font(name_fonts[name_step]),
-      GRect(side, name_y, width - 2 * side, name_h),
+      GRect(side, name_cap - name_pads[name_step], width - 2 * side, name_h),
       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
   }
   if (s_screen->working) {
     draw_text(context, "...", FONT_KEY_GOTHIC_28_BOLD,
-              GRect(side, large ? preview_y - 8 : height - (item->round ? 48 : 34),
+              GRect(side, large ? preview_cap - 14 : height - (item->round ? 48 : 34),
                     width - 2 * side, 34), GTextAlignmentCenter);
   } else if (large && s_screen->banner_coordinates[0]) {
     const char *preview_fonts[] = {FONT_KEY_GOTHIC_18, FONT_KEY_GOTHIC_14};
     const char *preview_font = fit_font(s_screen->banner_coordinates, width - 2 * side,
                                         preview_fonts, ARRAY_LENGTH(preview_fonts));
     draw_text(context, s_screen->banner_coordinates, preview_font,
-              GRect(side, preview_y, width - 2 * side, 26), GTextAlignmentCenter);
+              GRect(side, preview_cap - 6, width - 2 * side, 26), GTextAlignmentCenter);
   }
 }
 
