@@ -35,7 +35,7 @@ function READINGS(pairs) {
 }
 
 /* A companion with its own storage; returns what the tests need to drive it. */
-function startCompanion(storage, credits, withPlugins) {
+function startCompanion(storage, credits, withPlugins, platform = 'emery') {
   const listeners = {};
   const sent = [];
   const fakes = {subscriptions: [], gps: []};
@@ -63,7 +63,7 @@ function startCompanion(storage, credits, withPlugins) {
     Pebble: {
       addEventListener(name, callback) { listeners[name] = callback; },
       openURL() {},
-      getActiveWatchInfo() { return {platform: 'emery'}; },
+      getActiveWatchInfo() { return {platform}; },
       sendAppMessage(message, success) { sent.push(message); success(); }
     }
   };
@@ -649,6 +649,23 @@ async function main() {
   assert.deepEqual(phone.sent.at(-1).CAT_BEGIN.slice(0, 3), [1, 0x80, 0]);
   const reloaded = startCompanion(phone.storage, TEST_CREDITS);
   assert.equal(reloaded.sent.filter(m => m.CAT_DIRECTORY).length, 1);
+  // The platform list matches wscript's PHONE_CATALOG_PLATFORMS.
+  const wscript = fs.readFileSync(path.join(__dirname, '../../wscript'), 'utf8');
+  const listed = wscript.match(/PHONE_CATALOG_PLATFORMS = \(([^)]*)\)/)[1].match(/\w+/g);
+  for (const platform of ['flint', 'basalt', 'chalk', 'diorite', 'emery', 'gabbro']) {
+    const other = startCompanion({...phone.storage}, TEST_CREDITS, false, platform);
+    assert.equal(other.sent.some(m => m.CAT_DIRECTORY), listed.includes(platform), platform);
+  }
+  // A watch without phone catalogs (flint, basalt, chalk, diorite) is sent no directory and no
+  // catalog, even if catalogs are stored or a page response tries to add them.
+  for (const platform of ['flint', 'basalt', 'chalk', 'diorite', 'gabbro']) {
+    const other = startCompanion({...phone.storage}, TEST_CREDITS, false, platform);
+    other.listeners.webviewclosed({response: encodeURIComponent(
+      JSON.stringify({phoneCatalogs: [{id: 0x8002, csv}]}))});
+    other.listeners.appmessage({payload: {CAT_REQUEST: [1, 0x80, 1]}});
+    const catalogMessages = other.sent.filter(m => Object.keys(m).some(k => k.startsWith('CAT_')));
+    assert.equal(catalogMessages.length > 0, platform === 'gabbro', platform);
+  }
 
   await weatherSelectionTests();
   console.log('PebbleKit JS companion tests passed');

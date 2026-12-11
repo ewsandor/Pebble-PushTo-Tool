@@ -44,18 +44,18 @@ bool catalog_init(void) {
     return false;
   }
   s_count = header[5];
-  catalog_cache_init();
+  if (catalog_phone_supported()) catalog_cache_init();
   return true;
 }
 
 uint8_t catalog_count(void) {
-  return s_count + catalog_dir_count();
+  return catalog_phone_supported() ? s_count + catalog_dir_count() : s_count;
 }
 
 /* All reads of a catalog's records and strings go through this one function, selected by the
  * catalog's source: the resource pack, or the persist cache's chunk buffer. */
 static bool read_blob(const Catalog *catalog, uint32_t offset, void *buffer, size_t length) {
-  if (catalog->source == CATALOG_SOURCE_PHONE) {
+  if (catalog_phone_supported() && catalog->source == CATALOG_SOURCE_PHONE) {
     return catalog_cache_read(catalog->id, 0, offset, buffer, length);
   }
   return catalog_resource_read(s_pack, catalog->offset + offset, buffer, length);
@@ -121,7 +121,9 @@ CacheState catalog_availability(uint8_t index, uint8_t *wanted) {
 
 bool catalog_entry(uint8_t index, uint16_t *id, uint8_t *flags) {
   uint8_t directory[DIRECTORY_ENTRY_SIZE];
-  if (index >= s_count) return catalog_dir_get(index - s_count, id, flags);
+  if (catalog_phone_supported() && index >= s_count) {
+    return catalog_dir_get(index - s_count, id, flags);
+  }
   if (!read_directory(index, directory)) return false;
   if (id) *id = u16(directory + 10);
   if (flags) *flags = directory[9];
@@ -176,7 +178,9 @@ bool catalog_open(uint8_t index, Catalog *catalog) {
   uint8_t directory[DIRECTORY_ENTRY_SIZE];
   if (!catalog) return false;
   memset(catalog, 0, sizeof(*catalog));
-  if (index >= s_count) return open_phone(index - s_count, catalog) && decode_header(catalog);
+  if (catalog_phone_supported() && index >= s_count) {
+    return open_phone(index - s_count, catalog) && decode_header(catalog);
+  }
   if (!read_directory(index, directory)) return false;
   catalog->offset = u32(directory);
   catalog->length = u32(directory + 4);
@@ -199,7 +203,8 @@ bool catalog_extra_read(const Catalog *catalog, uint32_t offset, void *buffer, s
 bool catalog_object(const Catalog *catalog, uint16_t index, CatalogObject *object) {
   uint8_t record[20];
   // Satellite records are not decoded yet (#106).
-  if (!catalog || !object || index >= catalog->count || catalog->provider == CATALOG_SATELLITE ||
+  if (!catalog || !object || index >= catalog->count ||
+      (catalog_phone_supported() && catalog->provider == CATALOG_SATELLITE) ||
       !read_blob(catalog, catalog->records_offset + index * catalog->record_size, record,
                  catalog->record_size)) {
     return false;
@@ -255,7 +260,7 @@ bool catalog_apparent(const Catalog *catalog, const CatalogObject *object,
   if (catalog->provider == CATALOG_FIXED) {
     return fixed_apparent(object, jd_tt, position);
   }
-  if (catalog->provider != CATALOG_SOLAR_SYSTEM) {
+  if (catalog_phone_supported() && catalog->provider != CATALOG_SOLAR_SYSTEM) {
     return false;
   }
   return astro_ephemeris_position(ephemeris, object->body_kind, object->body_index,

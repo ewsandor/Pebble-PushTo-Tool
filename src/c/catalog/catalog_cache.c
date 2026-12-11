@@ -16,6 +16,13 @@
 #define MAX_BLOB_BYTES (CATALOG_CACHE_CHUNKS * CATALOG_CHUNK_BYTES)
 #define SATELLITE_PROVIDER 2u
 
+uint32_t catalog_checksum(uint32_t state, const uint8_t *data, size_t length) {
+  for (size_t i = 0; i < length; ++i) state = (state ^ data[i]) * 0x01000193u;
+  return state;
+}
+
+#if defined(CATALOG_PHONE)
+
 typedef struct __attribute__((packed)) {
   uint8_t magic;
   uint8_t version;
@@ -58,11 +65,6 @@ static struct {
     bool active;
   } write;
 } s = {.chunk_slot = NO_SLOT};
-
-uint32_t catalog_checksum(uint32_t state, const uint8_t *data, size_t length) {
-  for (size_t i = 0; i < length; ++i) state = (state ^ data[i]) * 0x01000193u;
-  return state;
-}
 
 uint32_t catalog_cache_writes(void) {
   return s.writes;
@@ -367,3 +369,47 @@ void catalog_cache_delete(uint16_t id) {
   uint8_t slot = find_slot(id);
   if (slot != NO_SLOT) wipe(slot);
 }
+
+#else  // !CATALOG_PHONE: no phone catalogs on this platform (DESIGN §8.8); nothing is called.
+
+void catalog_cache_init(void) {}
+uint8_t catalog_dir_count(void) { return 0; }
+bool catalog_dir_get(uint8_t index, uint16_t *id, uint8_t *flags) {
+  (void)index; (void)id; (void)flags;
+  return false;
+}
+const char *catalog_dir_title(uint8_t index) { (void)index; return ""; }
+int catalog_dir_apply(const uint8_t *data, size_t length) {
+  (void)data; (void)length;
+  return -1;
+}
+CacheState catalog_dir_state(uint8_t index, uint8_t *wanted) {
+  (void)index; (void)wanted;
+  return CACHE_MISSING;
+}
+bool catalog_cache_info(uint16_t id, CatalogCacheInfo *info) {
+  (void)id; (void)info;
+  return false;
+}
+bool catalog_cache_read(uint16_t id, uint8_t blob, uint32_t offset, void *destination,
+                        size_t length) {
+  (void)id; (void)blob; (void)offset; (void)destination; (void)length;
+  return false;
+}
+CatalogStatus catalog_cache_begin(uint16_t id, uint8_t blob, uint32_t length, uint32_t checksum) {
+  (void)id; (void)blob; (void)length; (void)checksum;
+  return CATALOG_ERR_NOT_REQUESTED;
+}
+CatalogStatus catalog_cache_chunk(uint16_t sequence, const uint8_t *data, size_t length) {
+  (void)sequence; (void)data; (void)length;
+  return CATALOG_ERR_NOT_REQUESTED;
+}
+CatalogStatus catalog_cache_end(uint16_t id, uint8_t blob, uint16_t chunks) {
+  (void)id; (void)blob; (void)chunks;
+  return CATALOG_ERR_NOT_REQUESTED;
+}
+void catalog_cache_abort(void) {}
+void catalog_cache_delete(uint16_t id) { (void)id; }
+uint32_t catalog_cache_writes(void) { return 0; }
+
+#endif  // CATALOG_PHONE

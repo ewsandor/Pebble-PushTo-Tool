@@ -207,6 +207,26 @@ static CacheState state_of(uint16_t id, uint8_t *wanted) {
   return catalog_availability(index_of(id), wanted);
 }
 
+#if !defined(CATALOG_PHONE)
+// A platform without phone catalogs: the catalog list is the pack's, as before #101, and the
+// directory is refused.
+int main(void) {
+  install_pack();
+  restart();
+  uint8_t index;
+  Blob list;
+  make_blob(&list, 0, OBJECTS);
+  Spec a = {FIRST, 0, &list, NULL, "Phone"};
+  size_t length = make_directory(&a, 1);
+  check(!catalog_phone_supported(), "phone catalogs are off");
+  check(catalog_count() == 1 && index_of(MESSIER) == 0, "the pack's catalogs only");
+  check(catalog_dir_apply(s_message, length) < 0 && catalog_count() == 1,
+        "a directory changes nothing");
+  check(!catalog_find(FIRST, &index) && catalog_cache_writes() == 0, "no phone catalog, no writes");
+  puts("Catalog cache tests passed (phone catalogs off)");
+  return 0;
+}
+#else
 int main(void) {
   Blob list, other, elements, elements2, big, bad, solar, sat;
   uint8_t wanted;
@@ -492,3 +512,4 @@ int main(void) {
          CATALOG_CACHE_CHUNKS);
   return EXIT_SUCCESS;
 }
+#endif

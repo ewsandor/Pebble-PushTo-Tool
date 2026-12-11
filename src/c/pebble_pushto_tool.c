@@ -1002,6 +1002,7 @@ static void hide_loading_banner(void) {
 }
 
 static void cancel_load(void) {
+  if (!catalog_phone_supported()) return;
   cancel_timer(&s_load_timer);
   catalog_sync_cancel();
   hide_loading_banner();
@@ -1071,7 +1072,7 @@ static void cycle_catalog(int direction) {
   s_cursor_index = next;
   s_cursor_direction = (int8_t)direction;
   if (next == s_catalog_index) return;  // back on the open catalog: nothing to load
-  CacheState state = catalog_availability(next, NULL);
+  CacheState state = catalog_phone_supported() ? catalog_availability(next, NULL) : CACHE_FRESH;
   if (state == CACHE_FRESH) {
     open_catalog(false);
   } else if (!connection_service_peek_pebble_app_connection()) {
@@ -1321,7 +1322,7 @@ static void process_weather(DictionaryIterator *iterator) {
 
 static void inbox_received(DictionaryIterator *iterator, void *context) {
   (void)context;
-  if (catalog_sync_process(iterator)) return;
+  if (catalog_phone_supported() && catalog_sync_process(iterator)) return;
   Tuple *ready = dict_find(iterator, MESSAGE_KEY_JS_READY);
   if (ready && ready->value->int32) location_phone_ready();
   location_process_message(iterator);
@@ -1349,9 +1350,11 @@ static void inbox_received(DictionaryIterator *iterator, void *context) {
     APP_LOG(APP_LOG_LEVEL_INFO, "TEST_TARGET %lu %u %u %ld",
       (unsigned long)capture->value->uint32, s_catalog_index, s_object_index,
       (long)time(NULL));
-    APP_LOG(APP_LOG_LEVEL_INFO, "TEST_PERSIST %lu %lu %u",
-      (unsigned long)capture->value->uint32, (unsigned long)catalog_cache_writes(),
-      s_catalog.id);
+    if (catalog_phone_supported()) {
+      APP_LOG(APP_LOG_LEVEL_INFO, "TEST_PERSIST %lu %lu %u",
+        (unsigned long)capture->value->uint32, (unsigned long)catalog_cache_writes(),
+        s_catalog.id);
+    }
     ui_capture_next_frame(capture->value->uint32);
   }
 }
@@ -1390,7 +1393,8 @@ static NOINLINE void init(void) {
   // A catalog that is no longer in the pack falls back to the first one.
   if (selection_active(&saved_id)) catalog_find(saved_id, &saved_catalog);
   // A phone catalog whose cached copy is gone opens the first catalog; nothing is fetched at launch.
-  if (s_catalogs_ready && catalog_availability(saved_catalog, NULL) == CACHE_MISSING) {
+  if (catalog_phone_supported() && s_catalogs_ready &&
+      catalog_availability(saved_catalog, NULL) == CACHE_MISSING) {
     saved_catalog = 0;
   }
   // A hidden saved catalog opens the next shown one; its saved object is kept.
@@ -1413,7 +1417,7 @@ static NOINLINE void init(void) {
   app_message_register_outbox_failed(outbox_failed);
   AppMessageResult result = app_message_open(512, 64);
   if (result != APP_MSG_OK) ASTRO_LOG(APP_LOG_LEVEL_ERROR, "Could not open AppMessage: %d", (int)result);
-  catalog_sync_init(catalog_loaded, directory_changed);
+  if (catalog_phone_supported()) catalog_sync_init(catalog_loaded, directory_changed);
   location_init(location_changed);
   connection_service_subscribe((ConnectionHandlers){.pebble_app_connection_handler = connection_changed});
   tick_timer_service_subscribe(MINUTE_UNIT, tick);
@@ -1431,8 +1435,10 @@ static void deinit(void) {
     cancel_timer(&s_save_timer);
     save_selection(NULL);
   }
-  cancel_timer(&s_load_timer);
-  catalog_sync_deinit();
+  if (catalog_phone_supported()) {
+    cancel_timer(&s_load_timer);
+    catalog_sync_deinit();
+  }
   cancel_timer(&s_event_timer);
   cancel_timer(&s_prefetch_timer);
   cancel_timer(&s_repeat_timer);

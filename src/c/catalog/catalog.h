@@ -57,6 +57,17 @@ typedef struct {
   uint8_t type;
 } CatalogObject;
 
+/* Whether this platform holds catalogs from the phone (DESIGN §8.8). The CATALOG_PHONE platform
+ * list in wscript decides; app code asks here, not with the macro, so the compiler drops the
+ * code for the other platforms. */
+static inline bool catalog_phone_supported(void) {
+#if defined(CATALOG_PHONE)
+  return true;
+#else
+  return false;
+#endif
+}
+
 bool catalog_init(void);
 uint8_t catalog_count(void);
 // Indexes run over the built-in catalogs (pack order), then the phone's directory entries.

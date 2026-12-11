@@ -15,21 +15,13 @@
 #define CATALOG_DIR_MAX 8u
 #define CATALOG_TITLE_BYTES 24u
 
-/* Cache size. basalt, chalk and diorite have 4 KB of persist storage; the others have 1 MB
- * (DESIGN §3.8). Slot chunks are counted over both blobs of a catalog. */
+/* Cache size: phone catalogs exist only on emery and gabbro (1 MB of persist storage, DESIGN
+ * §3.8, §8.8). Slot chunks are counted over both blobs of a catalog. */
 #if !defined(CATALOG_CACHE_SLOTS)
-#if defined(PBL_PLATFORM_BASALT) || defined(PBL_PLATFORM_CHALK) || defined(PBL_PLATFORM_DIORITE)
-#define CATALOG_CACHE_SLOTS 1u
-#else
 #define CATALOG_CACHE_SLOTS 4u
 #endif
-#endif
 #if !defined(CATALOG_CACHE_CHUNKS)
-#if defined(PBL_PLATFORM_BASALT) || defined(PBL_PLATFORM_CHALK) || defined(PBL_PLATFORM_DIORITE)
-#define CATALOG_CACHE_CHUNKS 20u
-#else
 #define CATALOG_CACHE_CHUNKS 128u
-#endif
 #endif
 
 // Results of a transfer step; also the status byte of CAT_ACK and CAT_END (DESIGN §10.2).

@@ -106,11 +106,10 @@ def hidden_list(*ids):
     return b"".join(struct.pack("<H", catalog_id) for catalog_id in ids)
 
 
-# Catalogs with one 128 B chunk per ~6 rows: the small one fits every platform's cache, the big
-# one (about 5 KB) is more than the 4 KB platforms' 20 chunks per slot but fits the others.
+# A small catalog (one transfer chunk or two) and a larger one (about 40 chunks).
 PHONE_SMALL_ROWS, PHONE_BIG_ROWS = 6, 160
-# Platforms whose persist cache has one slot of 20 chunks (CATALOG_CACHE_CHUNKS).
-SMALL_CACHE_PLATFORMS = ("basalt", "chalk", "diorite")
+# Platforms that hold catalogs from the phone: PHONE_CATALOG_PLATFORMS in wscript.
+PHONE_CATALOG_PLATFORMS = ("emery", "gabbro")
 
 
 def phone_catalog_csv(slug, title, rows):
@@ -811,16 +810,20 @@ inject()
         return captures[-1]
 
     def check_phone_catalog(self, objects):
-        """Phone catalogs: load, cycle, restart, cache, offline and the size limit (#101)."""
+        """Phone catalogs: load, cycle, restart, cache and an unreachable phone (#101).
+
+        The other platforms hold none: the phone must send them nothing and Select must cycle
+        the built-in catalogs only.
+        """
         count = len(objects)
         small, big = count, count + 1
         # New IDs each run: copies of earlier runs stay cached on the watch (and would open
         # without a transfer) until they are replaced.
         base = 0x8000 + (int(time.time()) % 0x3000) * 2
         phone_cache_id, phone_big_id = base, base + 1
+        supported = self.platform in PHONE_CATALOG_PLATFORMS
         small_csv = phone_catalog_csv("phone_small", "Small", PHONE_SMALL_ROWS)
         big_csv = phone_catalog_csv("phone_big", "Big", PHONE_BIG_ROWS)
-        one_slot = self.platform in SMALL_CACHE_PLATFORMS
         try:
             self.set_phone_catalogs([])  # a failed earlier run may have left some
             self.capture({"CFG_BANNER": 0})
@@ -832,6 +835,14 @@ inject()
                 self.select_quickly(1)
                 if self.selection[0] == 0:
                     break
+            if not supported:
+                # The phone sends no directory and the cycle is unchanged.
+                self.set_phone_catalogs([(phone_cache_id, small_csv)])
+                self.select_quickly(visible)
+                if self.selection[0] != 0 or "TEST_PERSIST" in self.logs():
+                    raise AssertionError("A watch without phone catalogs listed one: "
+                                         f"{self.selection}")
+                return
             # (a) The phone's directory adds a catalog after the built-ins; Select loads it.
             self.set_phone_catalogs([(phone_cache_id, small_csv)])
             self.select_quickly(visible)
@@ -884,58 +895,38 @@ inject()
                 raise AssertionError("Passing an uncached catalog loaded or wrote: "
                                      f"{self.selection}, {self.persist_writes()} writes, "
                                      f"expected {written}")
-            # (c) The big catalog is refused where it cannot fit, and loaded where it can.
-            # Select moves through the small catalog to the big one and stays there.
-            self.select_quickly(visible + 1)
-            if one_slot:
-                # The refusal notice is up for one second after the hold time, so capture
-                # repeatedly until it has been and gone.
-                banners = [capture[4] or "" for capture in self.quick_interactions(
-                    [("capture",)] * 10)]
-                self.banner_message = next((text for text in banners if "large" in text), "")
-            else:
-                deadline = time.monotonic() + 45
-                while time.monotonic() < deadline and self.selection[0] != big:
-                    time.sleep(1)
-                    self.capture()
-            if one_slot:
-                if "large" not in (self.banner_message or "") or self.selection[0] != small:
-                    raise AssertionError(f"The big catalog was not refused: {self.banner_message!r}, "
-                                         f"{self.selection}, visited {self.visited}, visible {visible}")
-                self.screenshot(self.output / "too-large.png")
-                # Refusing it wrote nothing and kept the small catalog's copy.
-                if self.persist_writes() != written:
-                    raise AssertionError("Refusing a too-large catalog wrote to the cache")
-            elif self.selection[0] != big:
-                raise AssertionError(f"The big catalog did not load: {self.selection}")
-            written = self.persist_writes()
-            # (b) Phone out of reach: the cached catalog opens at once. An uncached one is
+            # (b) Phone out of reach: the cached catalog opens at once. The uncached one is
             # requested after the hold time, gets no answer and says "Phone needed".
             self.set_phone_catalogs([(phone_cache_id, small_csv), (phone_big_id, big_csv)],
                                     mute=True)
             self.capture()
             written = self.persist_writes()
-            self.select_quickly(visible + 1)  # from the big catalog round to the small one
-            if self.visited[-1] != small:
+            self.select_quickly(visible + 1)  # through the small catalog to the big one
+            if self.visited[-2] != small:
                 raise AssertionError(f"The cached catalog did not open offline: {self.visited}")
+            time.sleep(1.5)
+            self.screenshot(self.output / "loading.png")
+            # The request times out after 5 s and the notice is up for 1 s: capture every
+            # quarter second for 12 s.
+            banners = [capture[4] or "" for capture in self.quick_interactions(
+                [("wait", 0.25), ("capture",)] * 40)]
+            if not any("Phone" in text for text in banners):
+                raise AssertionError(f"Expected the Phone needed banner: {banners}")
+            self.capture()
+            if self.selection[0] != small or self.persist_writes() != written:
+                raise AssertionError("The uncached catalog opened or wrote with no phone: "
+                                     f"{self.selection}, {self.persist_writes()} writes")
+            # (c) The phone answers again: the second catalog is fetched and opens.
+            self.set_phone_catalogs([(phone_cache_id, small_csv), (phone_big_id, big_csv)])
+            self.select_quickly(visible + 1)  # round from the big catalog to the small one
             self.select_quickly(1)
-            if not one_slot:
-                # Big is cached here too.
-                time.sleep(1.5)
+            deadline = time.monotonic() + 45
+            while time.monotonic() < deadline and self.selection[0] != big:
+                time.sleep(1)
                 self.capture()
-                if self.selection[0] != big or self.persist_writes() != written:
-                    raise AssertionError(f"The cached big catalog did not open offline: {self.selection}")
-            else:
-                time.sleep(1.5)
-                self.screenshot(self.output / "loading.png")
-                banners = [capture[4] or "" for capture in self.quick_interactions(
-                    [("capture",)] * 25)]
-                if not any("Phone" in text for text in banners):
-                    raise AssertionError(f"Expected the Phone needed banner: {banners}")
-                self.capture()
-                if self.selection[0] != small or self.persist_writes() != written:
-                    raise AssertionError("The uncached catalog opened or wrote with no phone: "
-                                         f"{self.selection}, {self.persist_writes()} writes")
+            if self.selection[0] != big or self.persist_writes() <= written:
+                raise AssertionError(f"The second catalog did not load: {self.selection}, "
+                                     f"{self.persist_writes()} writes, was {written}")
         finally:
             self.set_phone_catalogs([])
             self.capture(BASE_SETTINGS)

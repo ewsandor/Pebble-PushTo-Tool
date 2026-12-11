@@ -6,6 +6,8 @@
 // Silence from the phone for this long ends the transfer.
 #define STEP_TIMEOUT_MS 5000
 
+#if defined(CATALOG_PHONE)
+
 // Message payloads, little-endian as on the wire (DESIGN §10.2).
 typedef struct __attribute__((packed)) { uint16_t id; uint8_t mask; } Request;
 typedef struct __attribute__((packed)) {
@@ -164,3 +166,15 @@ bool catalog_sync_process(DictionaryIterator *iterator) {
   if (end && end->length == sizeof(End)) handle_end((const End *)end->value->data);
   return directory || request_delete || begin || chunk || end;
 }
+
+#else  // !CATALOG_PHONE: the CAT_* messages are ignored (DESIGN §8.8).
+
+void catalog_sync_init(CatalogSyncDone done, void (*directory_changed)(void)) {
+  (void)done; (void)directory_changed;
+}
+void catalog_sync_deinit(void) {}
+bool catalog_sync_start(uint8_t index) { (void)index; return false; }
+void catalog_sync_cancel(void) {}
+bool catalog_sync_process(DictionaryIterator *iterator) { (void)iterator; return false; }
+
+#endif  // CATALOG_PHONE

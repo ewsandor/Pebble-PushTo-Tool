@@ -26,6 +26,9 @@ var PHONE_KEYS = {manual: 'USE_GPS', latitude: 'LATITUDE', longitude: 'LONGITUDE
                   advanced: 'ADVANCED'};
 var INVERTED_ON_PAGE = ['manual'];
 var MAX_HIDDEN_CATALOGS = 16;
+/* Watches that hold catalogs from the phone: PHONE_CATALOG_PLATFORMS in wscript. The others get
+ * no directory and no catalogs. */
+var PHONE_CATALOG_PLATFORMS = ['emery', 'gabbro'];
 /* Farthest a saved weather location may be from the observer and still be used. */
 var WEATHER_MATCH_KM = 50;
 var EARTH_RADIUS_KM = 6371;
@@ -663,13 +666,13 @@ Pebble.addEventListener('ready', function() {
   lastFix = readMigratedStorage(LAST_FIX_KEY, LEGACY_LAST_FIX_KEY);
   send({JS_READY: 1}, true);
   sendSettings();
-  phoneCatalogs = createPhoneCatalogs({
+  phoneCatalogs = PHONE_CATALOG_PLATFORMS.indexOf(platform) === -1 ? null : createPhoneCatalogs({
     storage: localStorage,
     send: function(message, done) { send(message, false, done); },
     log: function(text) { console.log(text); },
     later: function(fn, ms) { var timer = setTimeout(fn, ms); return function() { clearTimeout(timer); }; }
   });
-  if (phoneCatalogs.count()) phoneCatalogs.sendDirectory();
+  if (phoneCatalogs && phoneCatalogs.count()) phoneCatalogs.sendDirectory();
   if (settings.useWeather) subscribeWeather();
   console.log('Pebble PushTo Tool phone companion ready');
 });
@@ -695,7 +698,11 @@ function phoneCatalogsFromResponse(response) {
   } catch (error) {
     return false;
   }
-  if (!parsed || !Array.isArray(parsed.phoneCatalogs) || !phoneCatalogs) return false;
+  if (!parsed || !Array.isArray(parsed.phoneCatalogs)) return false;
+  if (!phoneCatalogs) {
+    console.log('This watch does not hold phone catalogs');
+    return true;
+  }
   phoneCatalogs.clear();
   phoneMuted = parsed.mute === true;
   parsed.phoneCatalogs.forEach(function(item) {

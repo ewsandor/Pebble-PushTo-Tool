@@ -21,6 +21,12 @@ LOW_MEMORY_PLATFORMS = ('flint', 'basalt', 'chalk', 'diorite')
 # SGP4 needs about 9.7 KB and does not fit the 64 KB platforms (DESIGN.md §12.2, #105).
 SATELLITE_PLATFORMS = ('emery', 'gabbro')
 
+# Platforms that hold catalogs sent by the phone (src/c/catalog/catalog_cache.c, catalog_sync.c).
+# Removing a platform compiles them out there: CATALOG_PHONE is not defined and
+# catalog_phone_supported() is false. They cost 4.7 KB on flint, which has no room (DESIGN.md
+# §8.8, §12.2, #101).
+PHONE_CATALOG_PLATFORMS = ('emery', 'gabbro')
+
 
 def options(ctx):
     ctx.load('pebble_sdk')
@@ -92,6 +98,8 @@ def build(ctx):
             ctx.env.append_value('DEFINES', 'ASTRO_LOW_MEMORY')
         if platform in SATELLITE_PLATFORMS:
             ctx.env.append_value('DEFINES', 'ASTRO_SATELLITES')
+        if platform in PHONE_CATALOG_PLATFORMS:
+            ctx.env.append_value('DEFINES', 'CATALOG_PHONE')
         if ctx.options.test_sgp4:
             ctx.env.append_value('DEFINES', 'TEST_SGP4')
         ctx.set_group(ctx.env.PLATFORM_NAME)
