@@ -51,10 +51,10 @@ function startCompanion(storage, credits, withPlugins) {
     console: {log(message) { (fakes.logs = fakes.logs || []).push(message); }},
     require(id) {
       if (id === '@rebble/clay') return FakeClay;
-      if (id === './config') return require(path.join(__dirname, '../../src/pkjs/config.js'));
+      if (id.startsWith('./')) return require(path.join(__dirname, '../../src/pkjs', id));
       return credits;
     },
-    setTimeout,
+    setTimeout, clearTimeout,
     localStorage: {
       getItem(key) { return storage[key] || null; },
       setItem(key, value) { storage[key] = value; }
@@ -253,9 +253,7 @@ async function main() {
     console: {log() {}},
     require(id) {
       if (id === '@rebble/clay') return FakeClay;
-      if (id === './config') {
-        return require(path.join(__dirname, '../../src/pkjs/config.js'));
-      }
+      if (id.startsWith('./')) return require(path.join(__dirname, '../../src/pkjs', id));
       assert.equal(id, '../../resources/generated/catalog_credits.json');
       return TEST_CREDITS;
     },
@@ -639,6 +637,18 @@ async function main() {
   boxes.toggleBox(1);
   assert.deepEqual(boxes.get(), [false, true, true]);
   assert.equal(note.visible, false);
+
+  // Test hook: a page response with phone catalogs stores them and sends the directory; the
+  // watch's request then starts a transfer.
+  const phone = startCompanion({}, TEST_CREDITS);
+  const csv = fs.readFileSync(path.join(__dirname, 'fixtures', 'phone_catalog.csv'), 'utf8');
+  phone.listeners.webviewclosed({response: encodeURIComponent(
+    JSON.stringify({phoneCatalogs: [{id: 0x8001, csv}]}))});
+  assert.equal(phone.sent.at(-1).CAT_DIRECTORY[0], 1);
+  phone.listeners.appmessage({payload: {CAT_REQUEST: [1, 0x80, 1]}});
+  assert.deepEqual(phone.sent.at(-1).CAT_BEGIN.slice(0, 3), [1, 0x80, 0]);
+  const reloaded = startCompanion(phone.storage, TEST_CREDITS);
+  assert.equal(reloaded.sent.filter(m => m.CAT_DIRECTORY).length, 1);
 
   await weatherSelectionTests();
   console.log('PebbleKit JS companion tests passed');

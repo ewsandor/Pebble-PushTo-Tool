@@ -291,7 +291,9 @@ the single click or the long click, never both.
 
 ### 3.8 Storage and other limits
 
-* Persistent storage is **1 MB per app** on flint, emery and gabbro (4 KB on older platforms).
+* Persistent storage is **1 MB per app** on flint, emery and gabbro (4 KB on older platforms). Each
+  key costs about 12 B on top of its data (§8.8), so the phone-catalog cache (§8.8) is limited to
+  one slot of 20 chunks (2.5 KB) on basalt, chalk and diorite.
 * App resources can be up to **256 KB**.
 * The SDK `snprintf` does not support `%f`, so numbers are formatted with fixed-point integer code
   (§9.6).
@@ -1312,6 +1314,100 @@ migration costs six `persist_exists` calls. `test/astro/test_selection.c` covers
 
 ---
 
+### 8.8 Catalogs held on the phone (issue #101)
+
+Catalogs from the phone (a custom list, later satellite elements) use IDs 0x8000 to 0xFFFF and
+the same blob as one pack entry (§8.3); built-in IDs stop at 0x7FFF, so the two never collide.
+Built-in catalogs stay in the resource pack unchanged (no `PACK_VERSION` bump). The watch keeps
+the phone's catalogs in persist storage and reads them through the same `Catalog` API.
+Code: `src/c/catalog/catalog_cache.c` (persist cache and directory), `catalog_sync.c`
+(AppMessage protocol), `catalog.c` (one read function selected by `Catalog.source`);
+`src/pkjs/catalog_blob.js` (encoder) and `catalog_phone.js` (storage and sender).
+
+**Directory.** The phone sends a directory (`CAT_DIRECTORY`) at start and whenever it changes:
+`[count u8]` then up to 8 packed 44-byte entries: `id u16, provider u8, flags u8, length[2] u32,
+checksum[2] u32, short_title[24]`. The second length and checksum belong to an optional second
+blob per catalog (satellite elements: layout and reader only, no decoding yet). The watch accepts
+a directory only if the ID is at least 0x8000 and unique, the provider is 0 to 2 (2, satellite,
+only when `astro_satellites_supported()`), the first length is not 0, and the size matches the
+count; otherwise it is dropped whole. It writes only the entries that differ from the stored ones.
+`catalog_count()` is the pack count plus the directory count; an index below the pack count is
+built-in, otherwise a directory entry. `catalog_entry()` answers from the directory alone, so
+`visibility.c` and `selection.c` keep working by ID without loading anything.
+
+**Cache slots.** Keys `0x20000` (directory count), `0x20001 + i` (entry i), and for slot s a
+header at `0x20100 + s * 0x400` with chunk `i` of blob `b` at `header + 1 + b * 0x200 + i`. The
+28-byte header holds magic 0xC5, version, ID, provider, flags, a complete bitmask, a use stamp,
+and each blob's length and checksum; chunks are 128 bytes. A slot is used only if its complete
+bit is set. The write order is: header with the bit clear, chunks, read-back of the stored
+chunks against the FNV-1a 32 checksum, then the header with the bit set. A transfer cut off at any
+point, a flipped bit or a missing chunk therefore never opens: at start `catalog_cache_init()`
+verifies each complete blob once and keeps the result in a RAM bitmap, and a catalog whose slot is
+incomplete counts as not cached. Slots: 1 on basalt, chalk and diorite, 4 on flint, emery and
+gabbro (`CATALOG_CACHE_SLOTS`); a new catalog replaces a free slot, else the least recently used
+(the stamp is bumped on each open). A catalog that does not fit (blob lengths over
+`CATALOG_CACHE_CHUNKS` chunks of one slot: 20 on the 4 KB platforms, 128 elsewhere) is refused
+at `CAT_BEGIN`, before anything is written or deleted, with status `TOO_LARGE`. Removing a
+catalog from the directory leaves its slot until it is replaced.
+
+**Reading.** `catalog_cache_read()` reads through one static 128-byte chunk buffer: no stack
+buffer (syscalls run on the 2 KB stack, §12.2) and no heap. Records and strings that cross a
+chunk boundary are read in pieces. The buffer is shared with the directory scratch entry, and a
+reader that needs it first invalidates the chunk it holds.
+
+**Opening.** `catalog_availability()` compares the directory entry with the cached header (state
+fresh, stale or missing). Select steps the cursor over catalogs by `visibility_step()`. A fresh
+phone catalog opens at once. Otherwise, with the phone connected, a "Loading" banner shows and an
+app timer starts; the fetch begins only after the catalog stays selected `LOAD_HOLD_MS` = 1000 ms
+(a further Select cancels the timer, so cycling past an uncached catalog starts no transfer and
+writes nothing). On success the catalog opens. If the phone is not connected or does not answer
+(5 s of silence), a stale copy opens with a "May be out of date" banner and a missing one shows
+"Phone needed" ("Catalog too large" or "Catalog unavailable" if the watch or phone refused).
+If the open catalog is removed from the directory the first shown catalog opens. All strings are
+in `services/l10n`. Known limit: with one slot, fetching another catalog replaces the open
+catalog's copy; if that fetch then fails, the open catalog's objects fail to read until another
+catalog is selected. With four slots the most recently used slot is never replaced.
+
+**Protocol** (stop-and-wait; byte arrays are little-endian; a chunk plus its 2-byte sequence fits
+the 512-byte inbox): the watch sends `CAT_REQUEST` `[id u16, blob mask u8]`; the phone answers with
+`CAT_BEGIN` `[id u16, blob u8, length u32, checksum u32]` (must equal the directory entry), then
+`CAT_CHUNK` `[seq u16][up to 128 B]` (every chunk full except the last), then `CAT_END`
+`[id u16, blob u8, status u8, chunks u16]`. The watch answers each with `CAT_ACK`
+`[status u8, id u16, blob u8, next u16]` (`next` is 0 for BEGIN, seq + 1 for a chunk, the chunk
+count for END); a nonzero status ends the transfer. An END with a nonzero status is the phone
+giving up (7, it does not have the catalog). The phone resends a message after 3 s without an
+ack, up to 3 tries; a repeated chunk or END is acknowledged without a second write. Status codes:
+0 OK, 1 not requested, 2 too large, 3 bad data, 4 sequence, 5 write failed, 6 checksum,
+7 unavailable, 8 timeout (watch only). `CAT_DELETE` `[id u16]` removes a cached copy.
+
+**Phone side.** `catalog_blob.js` turns a catalog CSV into the builder's bytes
+(`test/pkjs/catalog_blob.test.js` compares them with `tools/build_catalogs.py` on a fixture and
+three built-in catalogs). `catalog_phone.js` keeps the catalogs in localStorage, sends the
+directory on ready and when it changes, and runs the transfers through the send queue in
+`index.js`. A settings-page response holding `{"phoneCatalogs": [{"id", "csv"}], "mute": bool}`
+replaces the stored catalogs (test hook; the settings page never produces one; `mute` makes the
+phone ignore requests). Nothing in the app lets a user add a phone catalog yet.
+
+**Persist overhead (basalt emulator).** Filling persist with 128 B keys next to the app's own
+keys stopped after 42 to 43 keys; 1-byte keys after 462; 44-byte keys after 107. That gives
+about 12 B per key and about 5.9 KB of space, more than the documented 4 KB. The cache is sized
+for the documented 4 KB: one slot of 20 chunks is 2,560 B of data plus 20 keys and a header
+(about 2.8 KB with overhead), and with the directory (8 entries, about 0.5 KB) about 3.3 KB.
+Whether flint, emery and gabbro use the same page allocation was not checked; they have 1 MB.
+
+**Tests.** `test/astro/test_catalog_cache.c` (host, run with 4 slots and with 1 slot and 20
+chunks) covers directory validation, transfers, write counts, restart, cut-off writes at each
+step, corrupt copies, LRU, the second blob and satellites. The emulator case `ui-phone-catalog`
+(navigation, sanity) injects catalogs through the phone test hook and checks: the catalog loads
+and survives an app restart; reopening writes nothing; a re-sent directory and cycling past an
+uncached catalog write nothing; an unanswered request shows "Phone needed"; the too-large
+catalog is refused on basalt and loaded elsewhere. The write count is the `TEST_PERSIST` log
+line of `TEST_CAPTURE`. The emulator's Bluetooth switch (`emu-bt-connection`) is not used: with
+the link down the pebble tool cannot reach the watch (no buttons, captures or logs), and turning
+it on again is unreliable, so "phone out of reach" is a phone that ignores requests.
+
+---
+
 ## 9. User Interface
 
 ### 9.1 Principles
@@ -1655,6 +1751,10 @@ button.
 | phone → watch (settings page via PKJS) | `CFG_*` | ints | One per watch-relevant setting in §10.1 (including `CFG_FLASHLIGHT_ENABLED`, `CFG_FLASHLIGHT_MIN`) |
 | test runner → watch | `TEST_CAPTURE` | uint32 | Log a one-frame renderer report for acceptance checks (README) |
 | | `CFG_HIDDEN_CATALOGS` | byte array | Catalogs hidden from Select: up to 16 little-endian uint16 catalog IDs (§8.7); ID 0 is ignored, and PKJS sends `[0, 0]` alone when nothing is hidden, because a phone may drop an empty array. A catalog not listed is shown |
+| phone → watch (catalogs, §8.8) | `CAT_DIRECTORY` | byte array | Up to 8 phone catalogs: `[count]` and 44-byte entries |
+| | `CAT_BEGIN`, `CAT_CHUNK`, `CAT_END` | byte array | Start, 128-byte data chunks, and end of one blob transfer |
+| | `CAT_DELETE` | byte array | `[id u16]`: remove the cached copy |
+| watch → phone | `CAT_REQUEST`, `CAT_ACK` | byte array | Ask for a catalog; acknowledge each transfer message |
 | | `TEST_CATALOG_FLAGS` | uint32 | Replace the loaded catalog's flags (§8.3) until a catalog is opened again; for acceptance checks |
 
 The inbox and outbox are opened with 512 and 64 bytes, respectively.
@@ -1669,7 +1769,16 @@ The inbox and outbox are opened with 512 and 64 bytes, respectively.
 | 11 `FILTER_NOTICE_ACK` | Whether the filter notice (§8.6) was acknowledged | |
 | 12 `ACTIVE_CATALOG_ID` | Catalog ID (§8.3) of the active catalog | Written with the selection |
 | 0x10000 + catalog ID `SELECTION` | Last object index in that catalog | Debounced write after selection change and flush on exit |
+| 0x20000 | Phone catalog directory: entry count | Written only when it changes (§8.8) |
+| 0x20001 + i | Directory entry i (44 bytes) | Written only when it differs |
+| 0x20100 + slot × 0x400 | Cache slot header (28 bytes) | Then chunk keys `header + 1 + blob × 0x200 + i`, 128 bytes each (§8.8) |
 | 10, 100 + catalog position | Pack format 1 selection keys | Moved to the keys above and deleted at launch (§8.7) |
+
+**Rule: write persist storage only when a value changes; debounce writes caused by user input.**
+`selection_save()` reads the stored value and writes the active catalog ID and object index only
+if they differ, `show_filter_banner()` clears `FILTER_NOTICE_ACK` only when a notice is pending,
+and the phone-catalog cache writes nothing for a directory or catalog whose checksum matches.
+(`location.c` still writes the fix on each update and is left as it is.)
 
 The flashlight state is **not** persisted. Every launch starts with the flashlight off.
 
@@ -1887,6 +1996,22 @@ elements, `time_ms`, 1 ms resolution, emulator timing is indicative only): flint
 `propagate`. The hook is `noinline` because inlined into `tick` its 304 B frame sat under the
 ephemeris reads (`tick` 304 B, ephemeris chain 1,064 B against 776 B now); the ephemeris chains
 are otherwise unchanged (776 B from `tick`, 992 B from `main`, flint).
+
+**Phone catalogs (#101), measured at 972b374 and this change (release, SDK 4.44).** Flint
+`.text` 53,232 B to 57,632 B (+4,400 B), `.data` 528 B to 808 B, `.bss` 4,016 B to 4,060 B;
+free heap at load 7,760 B to 3,036 B (-4,724 B). The issue's target was about 1,500 B; the
+feature set needs more (the cache 2.2 KB with its 280 B of state, the protocol handler about
+0.9 KB, `catalog.c` 0.7 KB, the app's loading and timer logic about 0.8 KB, the persist read-compare
+in `selection.c`). Emery `.text` 58,928 B to 63,472 B. `tools/check_heap.py` fails flint at
+3,036 B against the 3,168 B gate (132 B short). Stack (`-fstack-usage`, release LTO, basalt and
+flint identical): `select_click` to `persist_read_data` is 448 B (`select_click`(0) >
+`cycle_catalog`(16) > `load_hold_done`(32) > `load_ended`(16) > `open_catalog`(32) >
+`select_catalog`(56) > `find_object`(120) > `catalog_object`(48) > `read_string`(64) >
+`read_blob`(40) > `load_chunk`(24)), the same as to `resource_load_byte_range` (448 B) because
+`load_chunk` replaces `catalog_resource_read` frame for frame. The ephemeris chain, the deepest,
+is 960 B from `select_click` (944 B from `load_hold_done`, 16 B more than before for the
+`cycle_catalog` frame), 880 B from `inbox_received`. The cache reads use one static 128-byte
+buffer, so no frame grew.
 
 ### 12.3 Power
 

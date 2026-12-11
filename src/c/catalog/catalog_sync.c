@@ -1,0 +1,166 @@
+#include "catalog_sync.h"
+
+#include "../logging.h"
+#include "catalog.h"
+
+// Silence from the phone for this long ends the transfer.
+#define STEP_TIMEOUT_MS 5000
+
+// Message payloads, little-endian as on the wire (DESIGN §10.2).
+typedef struct __attribute__((packed)) { uint16_t id; uint8_t mask; } Request;
+typedef struct __attribute__((packed)) {
+  uint16_t id;
+  uint8_t blob;
+  uint32_t length;
+  uint32_t checksum;
+} Begin;
+typedef struct __attribute__((packed)) {
+  uint16_t id;
+  uint8_t blob;
+  uint8_t status;  // 0, or why the phone gives up
+  uint16_t chunks;
+} End;
+typedef struct __attribute__((packed)) {
+  uint8_t status;
+  uint16_t id;
+  uint8_t blob;
+  uint16_t next;  // the chunk expected next
+} Ack;
+
+static struct {
+  CatalogSyncDone done;
+  void (*directory_changed)(void);
+  AppTimer *timer;
+  uint16_t id;  // 0 when idle
+  uint8_t mask;  // blobs still to come
+  uint8_t blob;  // blob being written
+} s;
+
+static bool send(uint32_t key, const void *data, uint8_t length) {
+  DictionaryIterator *iterator = NULL;
+  return app_message_outbox_begin(&iterator) == APP_MSG_OK && iterator &&
+         dict_write_data(iterator, key, data, length) == DICT_OK &&
+         app_message_outbox_send() == APP_MSG_OK;
+}
+
+// The phone repeats a message we do not answer, so a reply that cannot be sent is dropped.
+static void ack(CatalogStatus status, uint16_t id, uint8_t blob, uint16_t next) {
+  const Ack reply = {status, id, blob, next};
+  send(MESSAGE_KEY_CAT_ACK, &reply, sizeof(reply));
+}
+
+static void stop(void) {
+  if (s.timer) app_timer_cancel(s.timer);
+  s.timer = NULL;
+  s.id = 0;
+  catalog_cache_abort();
+}
+
+static void finish(CatalogStatus status) {
+  uint16_t id = s.id;
+  stop();
+  if (s.done) s.done(id, status);
+}
+
+static void timed_out(void *context) {
+  (void)context;
+  s.timer = NULL;
+  finish(CATALOG_ERR_TIMEOUT);
+}
+
+static void arm(void) {
+  if (s.timer) app_timer_cancel(s.timer);
+  s.timer = app_timer_register(STEP_TIMEOUT_MS, timed_out, NULL);
+}
+
+void catalog_sync_init(CatalogSyncDone done, void (*directory_changed)(void)) {
+  s.done = done;
+  s.directory_changed = directory_changed;
+}
+
+void catalog_sync_deinit(void) {
+  stop();
+}
+
+void catalog_sync_cancel(void) {
+  stop();
+}
+
+bool catalog_sync_start(uint8_t index) {
+  uint16_t id;
+  Request request = {0};
+  stop();
+  catalog_availability(index, &request.mask);
+  if (!catalog_entry(index, &id, NULL) || !request.mask) return false;
+  request.id = id;
+  if (!send(MESSAGE_KEY_CAT_REQUEST, &request, sizeof(request))) return false;
+  s.id = request.id;
+  s.mask = request.mask;
+  arm();
+  return true;
+}
+
+// Each handler answers the phone, then ends the transfer if it cannot go on.
+static void handle_begin(const Begin *begin) {
+  CatalogStatus status = begin->id == s.id && begin->blob < CATALOG_BLOBS &&
+                         ((s.mask >> begin->blob) & 1) ?
+      catalog_cache_begin(begin->id, begin->blob, begin->length, begin->checksum) :
+      CATALOG_ERR_NOT_REQUESTED;
+  ack(status, begin->id, begin->blob, 0);
+  s.blob = begin->blob;
+  if (status != CATALOG_OK) {
+    if (s.id) finish(status);
+  } else {
+    arm();
+  }
+}
+
+static void handle_chunk(const uint8_t *data, uint16_t length) {
+  uint16_t sequence = data[0] | (data[1] << 8);
+  CatalogStatus status = s.id ? catalog_cache_chunk(sequence, data + 2, length - 2u) :
+                                CATALOG_ERR_NOT_REQUESTED;
+  ack(status, s.id, s.blob, sequence + 1u);
+  if (status != CATALOG_OK) {
+    if (s.id) finish(status);
+  } else {
+    arm();
+  }
+}
+
+static void handle_end(const End *end) {
+  if (s.id && end->status) {  // the phone gives up: it does not have the catalog
+    finish((CatalogStatus)end->status);
+    return;
+  }
+  CatalogStatus status = s.id == end->id ? catalog_cache_end(end->id, end->blob, end->chunks) :
+                                           CATALOG_ERR_NOT_REQUESTED;
+  ack(status, end->id, end->blob, end->chunks);
+  if (status != CATALOG_OK) {
+    if (s.id) finish(status);
+    return;
+  }
+  s.mask &= (uint8_t)~(1u << end->blob);
+  if (!s.mask) finish(CATALOG_OK);
+  else arm();
+}
+
+bool catalog_sync_process(DictionaryIterator *iterator) {
+  const Tuple *directory = dict_find(iterator, MESSAGE_KEY_CAT_DIRECTORY);
+  const Tuple *request_delete = dict_find(iterator, MESSAGE_KEY_CAT_DELETE);
+  const Tuple *begin = dict_find(iterator, MESSAGE_KEY_CAT_BEGIN);
+  const Tuple *chunk = dict_find(iterator, MESSAGE_KEY_CAT_CHUNK);
+  const Tuple *end = dict_find(iterator, MESSAGE_KEY_CAT_END);
+  if (directory) {
+    int result = catalog_dir_apply(directory->value->data, directory->length);
+    if (result < 0) ASTRO_LOG(APP_LOG_LEVEL_ERROR, "Rejected invalid catalog directory");
+    if (result > 0 && s.directory_changed) s.directory_changed();
+  }
+  if (request_delete && request_delete->length == sizeof(uint16_t)) {
+    catalog_cache_delete((uint16_t)(request_delete->value->data[0] |
+                                    (request_delete->value->data[1] << 8)));
+  }
+  if (begin && begin->length == sizeof(Begin)) handle_begin((const Begin *)begin->value->data);
+  if (chunk && chunk->length > sizeof(uint16_t)) handle_chunk(chunk->value->data, chunk->length);
+  if (end && end->length == sizeof(End)) handle_end((const End *)end->value->data);
+  return directory || request_delete || begin || chunk || end;
+}

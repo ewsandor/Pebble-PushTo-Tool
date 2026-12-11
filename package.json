@@ -65,7 +65,14 @@
       "TEST_CAPTURE",
       "CFG_ANIMATIONS",
       "TEST_CATALOG_FLAGS",
-      "CFG_HIDDEN_CATALOGS"
+      "CFG_HIDDEN_CATALOGS",
+      "CAT_DIRECTORY",
+      "CAT_REQUEST",
+      "CAT_BEGIN",
+      "CAT_CHUNK",
+      "CAT_END",
+      "CAT_ACK",
+      "CAT_DELETE"
     ],
     "resources": {
       "media": [

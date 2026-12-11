@@ -25,6 +25,10 @@ const char *l10n(StringId id) {
     [STR_CATALOG_UNAVAILABLE] = "Catalog unavailable",
     [STR_MAGNITUDE] = "Magnitude",
     [STR_MAG_SHORT] = "mag",
+    [STR_LOADING] = "Loading",
+    [STR_PHONE_NEEDED] = "Phone needed",
+    [STR_OUT_OF_DATE] = "May be out of date",
+    [STR_TOO_LARGE] = "Catalog too large",
   };
   return (unsigned)id < STR_COUNT ? english[id] : "";
 }

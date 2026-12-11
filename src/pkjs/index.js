@@ -4,6 +4,7 @@
 var Clay = require('@rebble/clay');
 var buildConfig = require('./config');
 var catalogCredits = require('../../resources/generated/catalog_credits.json');
+var createPhoneCatalogs = require('./catalog_phone').createPhoneCatalogs;
 
 var SETTINGS_KEY = 'pebble-pushto-tool.settings.v1';
 var LAST_FIX_KEY = 'pebble-pushto-tool.lastGpsFix.v1';
@@ -52,6 +53,8 @@ var weatherGeneration = 0;
 var requestGeneration = 0;
 var queue = [];
 var sending = false;
+var phoneCatalogs = null;
+var phoneMuted = false;
 
 function defaults() {
   return {
@@ -171,6 +174,7 @@ function pump() {
   Pebble.sendAppMessage(item.message, function() {
     queue.shift();
     sending = false;
+    if (item.done) item.done(true);
     pump();
   }, function(error) {
     sending = false;
@@ -178,6 +182,7 @@ function pump() {
     console.log('AppMessage failed: ' + JSON.stringify(error));
     if (item.attempts >= 3 && !item.ready) {
       queue.shift();
+      if (item.done) item.done(false);
       pump();
     } else {
       setTimeout(pump, item.ready ? 10000 : 1000 * item.attempts);
@@ -185,8 +190,8 @@ function pump() {
   });
 }
 
-function send(message, ready) {
-  queue.push({message: message, attempts: 0, ready: !!ready});
+function send(message, ready, done) {
+  queue.push({message: message, attempts: 0, ready: !!ready, done: done});
   pump();
 }
 
@@ -658,6 +663,13 @@ Pebble.addEventListener('ready', function() {
   lastFix = readMigratedStorage(LAST_FIX_KEY, LEGACY_LAST_FIX_KEY);
   send({JS_READY: 1}, true);
   sendSettings();
+  phoneCatalogs = createPhoneCatalogs({
+    storage: localStorage,
+    send: function(message, done) { send(message, false, done); },
+    log: function(text) { console.log(text); },
+    later: function(fn, ms) { var timer = setTimeout(fn, ms); return function() { clearTimeout(timer); }; }
+  });
+  if (phoneCatalogs.count()) phoneCatalogs.sendDirectory();
   if (settings.useWeather) subscribeWeather();
   console.log('Pebble PushTo Tool phone companion ready');
 });
@@ -666,10 +678,37 @@ Pebble.addEventListener('appmessage', function(event) {
   if (event.payload && event.payload.REQ_LOCATION) {
     requestLocation(event.payload.REQ_LOCATION === 2);
   }
+  if (phoneCatalogs && event.payload) {
+    if (event.payload.CAT_REQUEST && !phoneMuted) phoneCatalogs.onRequest(event.payload.CAT_REQUEST);
+    if (event.payload.CAT_ACK) phoneCatalogs.onAck(event.payload.CAT_ACK);
+  }
 });
+
+/* Test hook: a settings-page response that holds {"phoneCatalogs": [{"id", "csv"}]} replaces the
+ * stored phone catalogs with those and sends the directory; "mute": true also makes the phone
+ * ignore catalog requests, as if it were out of reach. It lets the emulator tests place a catalog on the phone
+ * (test/emulator/run.py); the settings page never produces such a response. */
+function phoneCatalogsFromResponse(response) {
+  var parsed;
+  try {
+    parsed = JSON.parse(decodeURIComponent(response));
+  } catch (error) {
+    return false;
+  }
+  if (!parsed || !Array.isArray(parsed.phoneCatalogs) || !phoneCatalogs) return false;
+  phoneCatalogs.clear();
+  phoneMuted = parsed.mute === true;
+  parsed.phoneCatalogs.forEach(function(item) {
+    var problem = phoneCatalogs.add(item.id, item.csv);
+    if (problem) console.log('Phone catalog ' + item.id + ' refused: ' + problem);
+  });
+  phoneCatalogs.sendDirectory();
+  return true;
+}
 
 Pebble.addEventListener('showConfiguration', showSettings);
 
 Pebble.addEventListener('webviewclosed', function(event) {
-  if (event && event.response) saveSettingsPage(event.response);
+  if (!event || !event.response) return;
+  if (!phoneCatalogsFromResponse(event.response)) saveSettingsPage(event.response);
 });

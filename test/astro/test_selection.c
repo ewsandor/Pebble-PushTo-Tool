@@ -12,6 +12,7 @@
 static struct { uint32_t key; int32_t value; bool used; } s_store[SLOTS];
 static bool s_fail_writes;
 static int s_failures;
+static int s_writes;
 
 bool persist_exists(uint32_t key) {
   for (int i = 0; i < SLOTS; ++i) if (s_store[i].used && s_store[i].key == key) return true;
@@ -27,6 +28,7 @@ int32_t persist_read_int(uint32_t key) {
 
 status_t persist_write_int(uint32_t key, int32_t value) {
   if (s_fail_writes) return -1;
+  ++s_writes;
   int free_slot = -1;
   for (int i = 0; i < SLOTS; ++i) {
     if (s_store[i].used && s_store[i].key == key) free_slot = i;
@@ -103,6 +105,22 @@ int main(void) {
   check(selection_save(CONSTELLATIONS, 12), "save succeeds");
   check(active_is(CONSTELLATIONS) && object_is(CONSTELLATIONS, 12) && object_is(MESSIER, 40),
         "save updates the active catalog and its object only");
+
+  // A save writes only what changed (DESIGN §10.3).
+  s_writes = 0;
+  check(selection_save(CONSTELLATIONS, 12) && s_writes == 0, "saving an unchanged selection writes nothing");
+  check(selection_save(CONSTELLATIONS, 13) && s_writes == 1 && object_is(CONSTELLATIONS, 13),
+        "a new object index writes only that key");
+  s_writes = 0;
+  check(selection_save(MESSIER, 40) && s_writes == 1 && active_is(MESSIER),
+        "switching catalog writes only the active ID when the object index is stored");
+  check(selection_save(MESSIER, 40) && s_writes == 1, "saving it again writes nothing");
+  check(selection_save(MESSIER, 41) && s_writes == 2 && object_is(MESSIER, 41),
+        "a changed index in the new catalog is written");
+  s_fail_writes = true;
+  check(!selection_save(MESSIER, 42) && object_is(MESSIER, 41), "a failed write is reported");
+  s_fail_writes = false;
+  check(selection_save(MESSIER, 42) && object_is(MESSIER, 42), "and retried by the next save");
 
   // A selection already saved by ID wins over a stale legacy key.
   reset();

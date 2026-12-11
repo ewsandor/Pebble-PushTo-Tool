@@ -21,7 +21,8 @@ test: $(OUT)/test_core $(OUT)/test_ephemeris $(OUT)/test_horizons $(OUT)/test_ho
       $(OUT)/test_accuracy_full $(OUT)/test_accuracy_low \
       $(OUT)/test_math_full $(OUT)/test_math_low \
       $(OUT)/test_moon_truncation $(OUT)/test_log_release $(OUT)/test_log_debug \
-      $(OUT)/test_selection $(OUT)/test_sgp4_full $(OUT)/test_sgp4_low $(OUT)/test_sgp4_off \
+      $(OUT)/test_selection $(OUT)/test_catalog_cache $(OUT)/test_catalog_cache_small \
+      $(OUT)/test_sgp4_full $(OUT)/test_sgp4_low $(OUT)/test_sgp4_off \
       $(EPHEMERIS) $(FULL_EPHEMERIS)
 	$(OUT)/test_core
 	$(OUT)/test_ephemeris $(EPHEMERIS) $(FULL_EPHEMERIS)
@@ -36,6 +37,8 @@ test: $(OUT)/test_core $(OUT)/test_ephemeris $(OUT)/test_horizons $(OUT)/test_ho
 	$(OUT)/test_log_release
 	$(OUT)/test_log_debug
 	$(OUT)/test_selection
+	$(OUT)/test_catalog_cache
+	$(OUT)/test_catalog_cache_small
 	$(OUT)/test_sgp4_full data
 	$(OUT)/test_sgp4_low data
 	$(OUT)/test_sgp4_off
@@ -95,6 +98,18 @@ $(FULL_EPHEMERIS): $(ROOT)/tools/build_ephemeris.py $(EPHEMERIS_INPUTS) | $(OUT)
 
 $(OUT)/test_selection: test_selection.c $(ROOT)/src/c/services/selection.c $(ROOT)/src/c/services/selection.h stub/pebble.h | $(OUT)
 	$(CC) $(CFLAGS) -Istub $(filter %.c,$^) -o $@
+
+CATALOG_SOURCES := $(ROOT)/src/c/catalog/catalog.c $(ROOT)/src/c/catalog/catalog_cache.c \
+                   $(SOURCE)/astro.c $(SOURCE)/ephemeris.c
+CATALOG_HEADERS := $(wildcard $(ROOT)/src/c/catalog/*.h) $(ROOT)/src/c/logging.h stub/pebble.h
+
+# Four slots and no satellites, then one slot, a small cache and satellites (the 4 KB platforms).
+$(OUT)/test_catalog_cache: test_catalog_cache.c $(CATALOG_SOURCES) $(CATALOG_HEADERS) | $(OUT)
+	$(CC) $(CFLAGS) -Istub $(filter %.c,$^) $(LDLIBS) -o $@
+
+$(OUT)/test_catalog_cache_small: test_catalog_cache.c $(CATALOG_SOURCES) $(CATALOG_HEADERS) | $(OUT)
+	$(CC) $(CFLAGS) -Istub -DCATALOG_CACHE_SLOTS=1 -DCATALOG_CACHE_CHUNKS=20 -DASTRO_SATELLITES \
+	  -DASTRO_LOW_MEMORY $(filter %.c,$^) $(LDLIBS) -o $@
 
 SGP4_SOURCES := $(SOURCE)/astro.c $(SOURCE)/sgp4.c $(SOURCE)/astro.h $(SOURCE)/sgp4.h
 

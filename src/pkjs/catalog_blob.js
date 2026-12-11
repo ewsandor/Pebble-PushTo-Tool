@@ -1,0 +1,184 @@
+/* Encodes a catalog CSV into the watch's catalog blob (DESIGN.md section 8.3). The bytes
+ * must equal what tools/build_catalogs.py writes for the same file; test/pkjs/catalog_blob.test.js
+ * checks that. Also holds the FNV-1a checksum the watch verifies. */
+'use strict';
+
+var OBJECT_TYPES = {
+  star: 0, galaxy: 1, open_cluster: 2, globular_cluster: 3, nebula: 4,
+  planetary_nebula: 5, constellation: 6, other: 7, double_star: 8, asterism: 9
+};
+var BODY_KINDS = {sun: 0, moon: 1, planet: 2, pluto: 3, minor: 4};
+var PROVIDERS = {fixed: 0, solar_system: 1};
+var CATALOG_FLAGS = {bypass_filters: 1, fast_mover: 2};
+var HIDDEN_BY_DEFAULT = 4;
+var UNKNOWN_MAGNITUDE = -32768;
+
+function utf8(text) {
+  var encoded = unescape(encodeURIComponent(text));
+  var bytes = [];
+  for (var i = 0; i < encoded.length; ++i) bytes.push(encoded.charCodeAt(i));
+  return bytes;
+}
+
+/* Python's round(): halves go to the even neighbour. */
+function roundHalfEven(value) {
+  var floor = Math.floor(value);
+  var diff = value - floor;
+  if (diff < 0.5) return floor;
+  if (diff > 0.5) return floor + 1;
+  return floor % 2 === 0 ? floor : floor + 1;
+}
+
+function fnv1a(bytes, start) {
+  var sum = start === undefined ? 0x811C9DC5 : start;
+  for (var i = 0; i < bytes.length; ++i) sum = Math.imul(sum ^ bytes[i], 0x01000193) >>> 0;
+  return sum >>> 0;
+}
+
+/* Comma-separated rows with double-quoted fields; header row first. */
+function parseCsv(text) {
+  var rows = [], row = [], field = '', quoted = false, i = 0;
+  for (; i < text.length; ++i) {
+    var c = text[i];
+    if (quoted) {
+      if (c === '"' && text[i + 1] === '"') { field += '"'; ++i; }
+      else if (c === '"') quoted = false;
+      else field += c;
+    } else if (c === '"') {
+      quoted = true;
+    } else if (c === ',') {
+      row.push(field); field = '';
+    } else if (c === '\n' || c === '\r') {
+      if (c === '\r' && text[i + 1] === '\n') ++i;
+      row.push(field); field = '';
+      if (row.length > 1 || row[0] !== '') rows.push(row);
+      row = [];
+    } else {
+      field += c;
+    }
+  }
+  if (field !== '' || row.length) { row.push(field); rows.push(row); }
+  return rows;
+}
+
+function readCatalog(text) {
+  var metadata = {}, data = [];
+  text.replace(/^﻿/, '').split(/(?<=\n)/).forEach(function(line) {
+    if (line[0] === '#') {
+      var at = line.indexOf(':');
+      var key = line.slice(1, at < 0 ? 0 : at).trim();
+      var value = at < 0 ? '' : line.slice(at + 1).trim();
+      if (at < 0 || !value) throw new Error('invalid metadata line ' + line.trim());
+      if (key in metadata) throw new Error('duplicate metadata ' + key);
+      metadata[key] = value;
+    } else {
+      data.push(line);
+    }
+  });
+  ['title', 'short_title', 'provider'].forEach(function(key) {
+    if (!metadata[key]) throw new Error('missing ' + key + ' metadata');
+  });
+  if (!(metadata.provider in PROVIDERS)) throw new Error('unknown provider ' + metadata.provider);
+  if (utf8(metadata.title).length > 39 || utf8(metadata.short_title).length > 23) {
+    throw new Error('title too long');
+  }
+  var table = parseCsv(data.join(''));
+  if (table.length < 2 || table.length > 65536) throw new Error('catalog must contain 1 to 65535 objects');
+  var names = table[0];
+  var rows = table.slice(1).map(function(cells, n) {
+    if (cells.length !== names.length) throw new Error('malformed row ' + (n + 1));
+    var row = {};
+    names.forEach(function(name, i) { row[name] = cells[i]; });
+    return row;
+  });
+  return {metadata: metadata, rows: rows};
+}
+
+function number(value, label, minimum, maximum, fallback) {
+  if (!value && fallback !== undefined) return fallback;
+  var result = value.trim() === '' ? NaN : Number(value);
+  if (!isFinite(result) || result < minimum || result > maximum) {
+    throw new Error(label + ' must be between ' + minimum + ' and ' + maximum);
+  }
+  return result;
+}
+
+function pack(parts) {
+  /* parts: [size, signed, value] little-endian. */
+  var out = [];
+  parts.forEach(function(part) {
+    var value = part[1], size = part[0];
+    for (var i = 0; i < size; ++i) {
+      out.push(Math.floor(value / Math.pow(2, 8 * i)) & 0xFF);
+    }
+  });
+  return out;
+}
+
+/* Returns {provider, flags, title, shortTitle, blob (byte array), checksum}. */
+function encodeCatalog(text) {
+  var parsed = readCatalog(text), metadata = parsed.metadata, rows = parsed.rows;
+  var strings = [0], offsets = {'': 0};
+  function intern(value) {
+    value = (value || '').trim();
+    if (value.indexOf('\0') !== -1) throw new Error('NUL in a string');
+    if (!(value in offsets)) {
+      var encoded = utf8(value).concat([0]);
+      if (strings.length + encoded.length > 65535) throw new Error('string table exceeds 65535 bytes');
+      offsets[value] = strings.length;
+      strings = strings.concat(encoded);
+    }
+    return offsets[value];
+  }
+  var flags = 0;
+  (metadata.flags || '').split(/[\s,]+/).filter(Boolean).forEach(function(name) {
+    if (!(name in CATALOG_FLAGS)) throw new Error('unknown catalog flag ' + name);
+    flags |= CATALOG_FLAGS[name];
+  });
+  var visibility = metadata['default'] || 'shown';
+  if (visibility !== 'shown' && visibility !== 'hidden') throw new Error('unknown default ' + visibility);
+  if (visibility === 'hidden') flags |= HIDDEN_BY_DEFAULT;
+  var title = intern(metadata.title), shortTitle = intern(metadata.short_title);
+  var fixed = metadata.provider === 'fixed';
+  var records = [], seen = {};
+  rows.forEach(function(row, n) {
+    var id = (row.id || '').trim(), name = (row.name || '').trim();
+    if (utf8(id).length > 31 || utf8(name).length > 63) throw new Error('ID or name too long in row ' + (n + 1));
+    var identity = (id || name).toLowerCase();
+    if (!identity || seen[identity]) throw new Error('missing or duplicate object ID/name ' + identity);
+    seen[identity] = true;
+    var idOffset = intern(id), nameOffset = intern(name);
+    if (fixed) {
+      var ra = number(row.ra_deg || '', 'ra_deg', 0, 360);
+      if (ra === 360) throw new Error('right ascension must be less than 360');
+      var dec = number(row.dec_deg || '', 'dec_deg', -90, 90);
+      var pmRa = number(row.pm_ra_mas_yr || '', 'pm_ra_mas_yr', -32768, 32767, 0);
+      var pmDec = number(row.pm_dec_mas_yr || '', 'pm_dec_mas_yr', -32768, 32767, 0);
+      var mag = number(row.mag || '', 'mag', -327.67, 327.67, UNKNOWN_MAGNITUDE / 100);
+      var type = (row.type || '').trim();
+      if (!(type in OBJECT_TYPES)) throw new Error('unknown object type ' + type);
+      records = records.concat(pack([
+        [4, roundHalfEven(ra * 3600000) + 4294967296 * (ra < 0 ? 1 : 0)],
+        [4, roundHalfEven(dec * 3600000) + (dec < 0 ? 4294967296 : 0)],
+        [2, roundHalfEven(pmRa) + (pmRa < 0 ? 65536 : 0)],
+        [2, roundHalfEven(pmDec) + (pmDec < 0 ? 65536 : 0)],
+        [2, roundHalfEven(mag * 100) + (mag < 0 ? 65536 : 0)],
+        [1, OBJECT_TYPES[type]], [1, 0], [2, idOffset], [2, nameOffset]]));
+    } else {
+      var kind = (row.kind || '').trim();
+      if (!(kind in BODY_KINDS)) throw new Error('unknown body kind ' + kind);
+      var index = number(row.index || '', 'index', 0, 255);
+      if (Math.floor(index) !== index) throw new Error('body index must be an integer');
+      records = records.concat(pack([[1, BODY_KINDS[kind]], [1, index], [2, idOffset], [2, nameOffset],
+                                     [4, 0], [4, 0], [2, 0]]));
+    }
+  });
+  var recordSize = fixed ? 20 : 16;
+  var header = pack([[2, rows.length], [2, recordSize], [4, 16], [4, 16 + records.length],
+                     [2, title], [2, shortTitle]]);
+  var blob = header.concat(records, strings);
+  return {provider: PROVIDERS[metadata.provider], flags: flags, title: metadata.title,
+          shortTitle: metadata.short_title, blob: blob, checksum: fnv1a(blob)};
+}
+
+module.exports = {encodeCatalog: encodeCatalog, fnv1a: fnv1a, utf8: utf8};
