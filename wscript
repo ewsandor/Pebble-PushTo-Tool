@@ -18,7 +18,8 @@ LOW_MEMORY_PLATFORMS = ('flint', 'basalt', 'chalk', 'diorite')
 # Platforms that include the satellite propagator (src/c/astro/sgp4.c). Removing a
 # platform from this list compiles satellites out there: ASTRO_SATELLITES is not
 # defined, sgp4.c compiles to nothing and astro_satellites_supported() is false.
-SATELLITE_PLATFORMS = ('basalt', 'chalk', 'diorite', 'emery', 'flint', 'gabbro')
+# SGP4 needs about 9.7 KB and does not fit the 64 KB platforms (DESIGN.md §12.2, #105).
+SATELLITE_PLATFORMS = ('emery', 'gabbro')
 
 
 def options(ctx):

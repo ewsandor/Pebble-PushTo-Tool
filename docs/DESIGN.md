@@ -1078,8 +1078,9 @@ r_TEME --astro_satellite_equatorial--> RA, Dec of date, distance (AU) --astro_ho
   and 5.0e-10 km/s (host test) and agrees with the `sgp4` Python package, built from the same
   code, to 3e-6 km over random elements out to 14 days.
 * **Build flag.** `ASTRO_SATELLITES` is defined for the platforms in `SATELLITE_PLATFORMS` in
-  `wscript` (next to the `ASTRO_LOW_MEMORY` list; initially all six). Removing a platform from
-  the list compiles satellites out there: `sgp4.c` compiles to nothing. App code asks
+  `wscript` (next to the `ASTRO_LOW_MEMORY` list): emery and gabbro only, because SGP4 does not
+  fit the 64 KB platforms (§12.2). Removing a platform from the list compiles satellites out
+  there: `sgp4.c` compiles to nothing. App code asks
   `astro_satellites_supported()` (`astro.h`), never the macro.
 * **Measurement hook.** `pebble build -- --test-sgp4` defines `TEST_SGP4` (`src/c/test_sgp4.[ch]`).
   When satellites are supported, the app initializes a fixed ISS element set and, on each minute
@@ -1865,9 +1866,12 @@ free heap 67,616 B to 57,776 B). **The flint build does not link**: the `APP` re
 by 1,936 B (basalt and diorite 1,828 B, chalk 1,452 B), that is the cost is about 9.7 KB against
 7,760 B free. In the build with the hook, `astro_sgp4_init` is 4,336 B, `astro_sgp4_propagate`
 2,276 B, `prv_secular` 840 B and `prv_cbrt` 292 B (7.7 KB of soft-float code), the state 248 B of
-`.bss`. So satellites do not fit the 64 KB platforms with the current code; keep
-`SATELLITE_PLATFORMS` accurate when the feature is wired in (flint has 4,592 B above the heap
-gate's threshold). The hook's flint run therefore used a stripped build (hook, SGP4 and an empty
+`.bss`. **Decision (#105): satellites are emery and gabbro only**; `SATELLITE_PLATFORMS`
+leaves out flint, basalt, chalk and diorite. Moving `astro_sgp4_init` (and `prv_cbrt`, used only
+there) to the phone was considered: it would save about 4.6 KB, leaving about 5 KB on the watch and
+flint at about 2.7 KB free at load, below the 3,168 B heap gate before any element storage, pass
+search or UI (#106, #107). It would also split one algorithm between C and JavaScript with a
+shared state layout to keep in step. #83 and #30 together free at most about 2.4 KB. The hook's flint run therefore used a stripped build (hook, SGP4 and an empty
 window, 17,624 B). Free heap after startup (debug, flint emulator, 7fc0894 to this change): the
 debug at-load free heap is 2,892 B to 2,860 B, the startup log reports 1,772 B to 1,740 B, so the
 startup allocation is 1,120 B in both. `tools/check_heap.py` (CI, after the release build) fails
