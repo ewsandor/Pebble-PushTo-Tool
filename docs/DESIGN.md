@@ -1501,7 +1501,7 @@ remain in `localStorage`; watch-relevant settings are also persisted by the C ap
 |---|---|---|---|
 | **Catalogs** (first section) | Enabled catalogs: one checkbox per catalog, in pack order, labelled with its title. Unchecked catalogs are skipped by Select. At least one stays checked: the page script restores the last box and shows a note, PKJS ignores a submission that hides every catalog, and the watch ignores such a list. Phone key `CATALOGS` (an array of booleans, not a watch key) | checkbox group | per catalog: its `# default:` header (§8.2); RASC Finest NGC and IAU Constellations are off |
 | **Filters** | Skip objects below elevation | toggle + slider −10…60° (slider hidden while off) | **on, 0° (horizon)** |
-| | Faintest magnitude | toggle + slider −2…15 (slider hidden while off) | off (8.0) |
+| | Faintest magnitude | toggle + slider −2…15 (slider hidden while off; its hint says larger magnitudes are dimmer) | off (8.0) |
 | **Display** | Object label | select: ID / Name / ID + Name | ID + Name |
 | | Show local time | toggle | on |
 | | Show next rise/set | toggle | on |
@@ -1509,10 +1509,10 @@ remain in `localStorage`; watch-relevant settings are also persisted by the C ap
 | | Show name banner when switching | toggle | on |
 | | Colors | select: Black on white / White on black | Black on white |
 | **Backlight** | Tint (emery only; hidden on other models) | select: Red / System | Red |
-| | Flashlight on long-press Select | toggle | **on (emery) / off (others)** |
+| | Flashlight ("Hold Select to toggle the flashlight on and off.") | toggle | **on (emery) / off (others)** |
 | | Flashlight duration (long-press Select again to turn off early; hidden while the flashlight is off) | select: 1 / 2 / 5 / 10 min | 5 min |
 | **Location** | Use phone GPS (phone-only key `USE_GPS`, the stored `manual` flag inverted; off reveals the four items below and hides the GPS note) | toggle | **on** |
-| | (help text, GPS only) "Long-press Down on the watch to refresh the location." | text | — |
+| | (help text, GPS only) "Hold Down to refresh location." | text | — |
 | | Latitude (°, +N) | number | **51.4778** |
 | | Longitude (°, +E) | number | **−0.0015** |
 | | Elevation (m) | number | **46** |
