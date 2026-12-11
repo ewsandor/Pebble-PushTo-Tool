@@ -11,13 +11,16 @@ import struct
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-PACK_VERSION = 2
+PACK_VERSION = 3
 PACK_HEADER = struct.Struct("<4sBBH")
 # offset, length, provider, flags, catalog ID
 DIRECTORY_ENTRY = struct.Struct("<IIBBH")
-CATALOG_HEADER = struct.Struct("<HHIIHH")
+# count, record size, records offset, strings offset, title, short title,
+# hidden type mask, reserved (0)
+CATALOG_HEADER = struct.Struct("<HHIIHHHH")
 FIXED_RECORD = struct.Struct("<iihhhBBHH")
-BODY_RECORD = struct.Struct("<BBHH10x")
+# kind, index, ID offset, name offset, object type
+BODY_RECORD = struct.Struct("<BBHHB9x")
 UNKNOWN_MAGNITUDE = -32768
 PROVIDERS = {"fixed": 0, "solar_system": 1}
 BODY_KINDS = {"sun": 0, "moon": 1, "planet": 2, "pluto": 3, "minor": 4}
@@ -38,7 +41,35 @@ OBJECT_TYPES = {
     "other": 7,
     "double_star": 8,
     "asterism": 9,
+    "planet": 10,
+    "dwarf_planet": 11,
+    "asteroid": 12,
+    "moon": 13,
+    "variable_star": 14,
+    "multiple_star": 15,
 }
+# Label the watch shows for each type (src/c/services/l10n.c has the same strings). A common
+# name equal to a label is rejected: a missing name is stored blank.
+OBJECT_TYPE_LABELS = {
+    "star": "Star",
+    "galaxy": "Galaxy",
+    "open_cluster": "Open cluster",
+    "globular_cluster": "Globular cluster",
+    "nebula": "Nebula",
+    "planetary_nebula": "Planetary nebula",
+    "constellation": "Constellation",
+    "other": "Deep-sky object",
+    "double_star": "Double star",
+    "asterism": "Asterism",
+    "planet": "Planet",
+    "dwarf_planet": "Dwarf planet",
+    "asteroid": "Asteroid",
+    "moon": "Moon",
+    "variable_star": "Variable star",
+    "multiple_star": "Multiple star",
+}
+# Only fixed catalogs are checked: the Solar System body "Moon" is legitimately named so.
+_LABEL_NAMES = {label.casefold() for label in OBJECT_TYPE_LABELS.values()}
 
 
 def _number(value, label, minimum, maximum, default=None):
@@ -71,6 +102,15 @@ def _catalog_flags(path, value):
             raise ValueError(f"{path}: unknown catalog flag {name!r}")
         flags |= CATALOG_FLAGS[name]
     return flags
+
+
+def _hidden_types(path, value):
+    mask = 0
+    for name in filter(None, re.split(r"[\s,]+", value or "")):
+        if name not in OBJECT_TYPES:
+            raise ValueError(f"{path}: unknown object type {name!r} in hide_types")
+        mask |= 1 << OBJECT_TYPES[name]
+    return mask
 
 
 def _default_hidden(path, value):
@@ -135,6 +175,7 @@ def _compile_catalog(path):
         return string_offsets[value]
 
     flags = _catalog_flags(path, metadata.get("flags"))
+    hidden_types = _hidden_types(path, metadata.get("hide_types"))
     if _default_hidden(path, metadata.get("default")):
         flags |= HIDDEN_BY_DEFAULT
     title = intern(metadata["title"])
@@ -150,6 +191,9 @@ def _compile_catalog(path):
         name = row.get("name", "").strip()
         if len(object_id.encode("utf-8")) > 31 or len(name.encode("utf-8")) > 63:
             raise ValueError(f"{path}: ID or name exceeds watch buffer in row {row_number}")
+        if provider == "fixed" and name.casefold() in _LABEL_NAMES:
+            raise ValueError(f"{path}: name {name!r} in row {row_number} is an object "
+                             "type label; leave a missing common name blank")
         identity = object_id or name
         if not identity or identity.casefold() in seen:
             raise ValueError(f"{path}: missing or duplicate object ID/name {identity!r}")
@@ -180,13 +224,17 @@ def _compile_catalog(path):
             index = _number(row.get("index", ""), "index", 0, 255)
             if not index.is_integer():
                 raise ValueError(f"{path}: body index must be an integer")
+            object_type = row.get("type", "").strip()
+            if object_type not in OBJECT_TYPES:
+                raise ValueError(f"{path}: unknown object type {object_type!r}")
             records.extend(record_format.pack(
-                BODY_KINDS[kind], int(index), id_offset, name_offset))
+                BODY_KINDS[kind], int(index), id_offset, name_offset,
+                OBJECT_TYPES[object_type]))
     records_offset = CATALOG_HEADER.size
     strings_offset = records_offset + len(records)
     header = CATALOG_HEADER.pack(
         len(rows), record_format.size, records_offset, strings_offset,
-        title, short_title)
+        title, short_title, hidden_types, 0)
     return {"provider": PROVIDERS[provider], "flags": flags, "slug": metadata["id"],
             "id": catalog_id(metadata["id"]), "blob": header + records + strings}
 

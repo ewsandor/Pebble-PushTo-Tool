@@ -494,6 +494,11 @@ static void schedule_event(void) {
   }
 }
 
+// Label of the current object's type, or "" if the catalog does not print it.
+static const char *object_type_label(void) {
+  return catalog_type_hidden(&s_catalog, s_object.type) ? "" : l10n_object_type(s_object.type);
+}
+
 static void update_display(void) {
   if (!s_ui_ready) return;
   time_t now = time(NULL);
@@ -512,15 +517,17 @@ static void update_display(void) {
              s_temperature_unit ? 'F' : 'C');
   }
   if (s_object_valid) {
+    // Without a common name, the type label stands in for it unless the catalog hides it.
+    const char *shown_name = s_object.name[0] ? s_object.name : object_type_label();
     if (s_settings.label_mode == 0) {
       snprintf(s_screen.label, sizeof(s_screen.label), "%s",
-               s_object.id[0] ? s_object.id : s_object.name);
+               s_object.id[0] ? s_object.id : shown_name);
     } else if (s_settings.label_mode == 1) {
       snprintf(s_screen.label, sizeof(s_screen.label), "%s",
-               s_object.name[0] ? s_object.name : s_object.id);
+               s_object.name[0] ? s_object.name : s_object.id[0] ? s_object.id : shown_name);
     } else {
       snprintf(s_screen.label, sizeof(s_screen.label), "%s%s%s", s_object.id,
-               s_object.id[0] && s_object.name[0] ? "  " : "", s_object.name);
+               s_object.id[0] && shown_name[0] ? "  " : "", shown_name);
     }
   }
   AstroObserver observer;
@@ -595,6 +602,7 @@ static void update_display(void) {
     s_screen.banner_catalog_short = s_catalog.short_title;
     s_screen.banner_id = s_object.id;
     s_screen.banner_name = s_object.name;
+    s_screen.banner_type = object_type_label();
     s_screen.banner_index = s_object_index + 1;
     s_screen.banner_count = s_catalog.count;
     if (!s_screen.no_coordinates && !s_working) {

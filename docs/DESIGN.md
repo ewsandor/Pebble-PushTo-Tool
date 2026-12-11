@@ -1227,6 +1227,13 @@ r_TEME --astro_satellite_equatorial--> RA, Dec of date, distance (AU) --astro_ho
    (`bypass_filters`, `fast_mover`; §8.3). The optional `# default:` line is `shown` (the
    default when absent) or `hidden`: a catalog that is hidden by default is off on a new install
    until the user turns it on in the settings (§10.1). Any other value fails the build.
+   The optional `# hide_types:` line lists object types (comma or space separated, names from
+   §8.3) whose label the banner and main-screen label do not print, for catalogs where the
+   label is redundant (`# hide_types: star` for Brightest Stars). Records keep their types; an
+   unknown type name fails the build. A `solar_system` catalog has the columns
+   `id,name,kind,index,type`, where `type` is an object type name.
+   A missing common name is left blank. The build rejects a fixed-catalog name that equals an
+   object type label (case-insensitive), because the watch shows the label itself (§9.3).
 
 2. **Register** it by adding one line to `catalogs/catalogs.json`. The order of this list is the
    order in which Select cycles through catalogs. Reordering it does not affect saved selections:
@@ -1242,17 +1249,18 @@ r_TEME --astro_satellite_equatorial--> RA, Dec of date, distance (AU) --astro_ho
    ```
 
 3. Run `pebble build`. `wscript` calls `tools/build_catalogs.py`, which validates the data (ranges,
-   duplicates, encoding, required header metadata, unique catalog IDs and known flags) and
+   duplicates, encoding, required header metadata, unique catalog IDs, known flags and object
+   types, and names that equal a type label) and
    regenerates `resources/catalogs.bin` and `resources/generated/catalog_credits.json`, which
    lists each catalog's `id`, `title`, `short_title`, `default_shown`, `source` and `license` in
    pack order for the settings page.
    **No C code changes are needed.** The source metadata also feeds the phone settings About page
    and `CREDITS.md`.
 
-### 8.3 Binary pack format (version 2, little-endian, packed)
+### 8.3 Binary pack format (version 3, little-endian, packed)
 
 ```
-PackHeader       { char magic[4] = "ASCP"; uint8 version = 2; uint8 catalog_count; uint16 reserved; }
+PackHeader       { char magic[4] = "ASCP"; uint8 version = 3; uint8 catalog_count; uint16 reserved; }
 CatalogDirEntry  { uint32 offset; uint32 length; uint8 provider; uint8 flags; uint16 catalog_id; }  × catalog_count
 
   flags          bit 0 BYPASS_FILTERS: the elevation and magnitude filters do not apply (§8.6)
@@ -1266,7 +1274,9 @@ CatalogDirEntry  { uint32 offset; uint32 length; uint8 provider; uint8 flags; ui
 
 Catalog blob (at offset):
   CatalogHeader  { uint16 count; uint16 record_size; uint32 records_off; uint32 strings_off;
-                   uint16 title_str; uint16 short_title_str; }  (16 bytes)
+                   uint16 title_str; uint16 short_title_str;
+                   uint16 hidden_types; uint16 reserved = 0; }  (20 bytes)
+  hidden_types   bit n set: the label of object type n is not printed (`# hide_types:`, §8.2)
   Records        record_size × count
   String table   UTF-8, NUL-terminated; referenced by uint16 offsets; no source-credit string
 
@@ -1276,7 +1286,7 @@ FixedRecord (20 bytes)            — provider = FIXED
   int16  pm_ra_mas_yr    μα·cosδ (0 if n/a)
   int16  pm_dec_mas_yr   μδ      (0 if n/a)
   int16  mag_cmag        V magnitude × 100; INT16_MIN = unknown
-  uint8  type            enum ObjectType (star, galaxy, open/globular cluster, nebula, …, constellation)
+  uint8  type            object type code (below)
   uint8  flags
   uint16 id_str          e.g. "M31", "alf CMa", "And"
   uint16 name_str        e.g. "Andromeda Galaxy", "Sirius", "Andromeda" (0 = none)
@@ -1285,16 +1295,25 @@ BodyRecord (16 bytes)             — provider = SOLAR_SYSTEM
   uint8  kind            SUN | MOON | VSOP87_PLANET | PLUTO | KEPLER
   uint8  index           VSOP87 planet index, or index into Kepler element table
   uint16 id_str, name_str
+  uint8  type            object type code (below); 9 bytes padding
   … + KeplerElements table in ephemeris.bin: header (first_epoch_jde, step_days, count); per body, count × (a, e, i, Ω, ω, M) as float32, epoch = first + index × step
 ```
+
+Object type codes (`OBJECT_TYPES` in `tools/build_catalogs.py`; the 16-bit `hidden_types` mask
+allows at most 16): 0 star, 1 galaxy, 2 open_cluster, 3 globular_cluster, 4 nebula,
+5 planetary_nebula, 6 constellation, 7 other (labelled "Deep-sky object"), 8 double_star,
+9 asterism, 10 planet, 11 dwarf_planet, 12 asteroid, 13 moon, 14 variable_star, 15 multiple_star.
+Codes 0–9 are unchanged from earlier versions. The labels are in `l10n` (§11).
 
 The catalog layout is implemented in `tools/build_catalogs.py` and decoded in
 `src/c/catalog/catalog.c`; the format definitions are mirrored, not generated from a shared header.
 They change together: the decoder accepts only its own version, so an app never reads a pack
 from another version. The builder rejects a duplicate slug and two slugs whose IDs collide; the
 hash algorithm is fixed by a test, because changing it would orphan every saved selection.
-Version 2 added `catalog_id` (in the former `reserved` field) and the flags; the sizes are
-unchanged. The current catalog pack is **18,892 bytes**.
+Version 2 added `catalog_id` (in the former `reserved` field) and the flags; the sizes were
+unchanged. Version 3 (issue #4) grew `CatalogHeader` from 16 to 20 bytes (`hidden_types`), added
+the type byte to `BodyRecord` (the record size is unchanged) and widened the type codes to 16.
+The current catalog pack is **18,738 bytes**.
 
 The ephemeris pack is **version 3**, little-endian (issue #116; version 2 stored every value
 as a double). The decoder accepts only its own version, as the catalog pack does. Its 44-byte
@@ -1353,12 +1372,17 @@ refactor, not a current extension API.
 
 | Catalog | Contents / order | Fields | Source (§13) |
 |---|---|---|---|
-| **Solar System** | Sun, Mercury, Venus, **Moon** (in Earth's place), Mars, Jupiter, Saturn, Uranus, Neptune, Pluto, then the minor planets by semi-major axis: **Vesta (2.36 AU), Juno (2.67), Ceres (2.77), Pallas (2.77)** | name; computed position and magnitude | VSOP87 (IMCCE, via CDS), Meeus, NASA/JPL Horizons and SBDB |
-| **Brightest Stars** | The 100 brightest stars by apparent V magnitude, excluding the Sun, **sorted brightest to dimmest** (Sirius first). Components the eye cannot separate (closer than 1′, e.g. α Cen A+B, α Cru A+B) are **merged into one entry with the combined magnitude**, at the brighter component's position. | ID = Bayer/Flamsteed in ASCII (`alf CMa`); name = IAU proper name if any; J2000 position, proper motion, V | **Yale Bright Star Catalogue, 5th ed.** (Hoffleit & Warren 1991, Yale University Observatory), from **NASA HEASARC** (table BSC5P, also CDS V/50); names from the **IAU** WGSN |
-| **Messier** | M1…M110 | ID `M31`; common name or object-type display label; J2000 position; V magnitude; type | **NASA HEASARC** Messier table (from *Sky Catalogue 2000.0*). HEASARC lists 109 objects and omits M102; the usual identification, **M102 = NGC 5866**, is added from the HEASARC NGC 2000.0 table and noted in the CSV. Common names from **OpenNGC** and the **Wikipedia Messier object articles** (CC-BY-SA-4.0); cross-checked with SIMBAD (CDS). |
-| **RASC Finest NGC** | The 110 objects from the RASC Finest NGC visual observing program, in the official FNGC checklist order | ID `NGC 7331`; common name or object-type display label; J2000 position; V magnitude; type | **Royal Astronomical Society of Canada** Finest NGC checklist, with positions from **NASA HEASARC NGC 2000.0**. Magnitude: the NGC 2000.0 visual magnitude; where that is photographic (flag `p`) or missing, **OpenNGC** v20260501's V magnitude; otherwise unknown (B magnitudes and SIMBAD fluxes are never used). Names are those of the RASC checklist, kept in the committed CSV (the tool preserves them). |
-| **Caldwell** | C1…C109 in Caldwell order (slug `caldwell`, hidden by default). The Caldwell number is not stored. | ID = parent-catalog designation without zero padding (`NGC 188`, `IC 342`); name = the RASC Finest NGC name if the object is in that list, else the common name from the **Wikipedia** article "Caldwell catalogue" (revision 1383500944, CC-BY-SA-4.0, converted to ASCII), else the object-type label; three Wikipedia names are replaced in `CALDWELL_NAMES` (Double Cluster, R Coronae Australis Nebula, Southern Pleiades) because the originals join several names or contain abbreviations; J2000 position; V magnitude; type. **Four objects are not in NGC/IC**: C9 `Sh2-155` Cave Nebula, C14 `NGC 869/884` Double Cluster (the mean direction of the two clusters), C41 `Mel 25` Hyades and C99 `C99` Coalsack Nebula; their positions come from SIMBAD (CDS; its CfA mirror when CDS is down), the magnitude from the OpenNGC addendum where present (otherwise unknown). **C37 is NGC 6885**, **C49 is NGC 2237** (Rosette Nebula) and **C50 is NGC 2244** (the cluster in it), as in Moore's list; OpenNGC tags NGC 6882 (the same cluster complex), NGC 2238 and NGC 2239 (a duplicate of NGC 2244). | The C-number list from **OpenNGC** v20260501 (CC-BY-SA-4.0), pinned and cross-checked against the hard-coded table in `tools/fetch_catalogs.py`, which fails on any mismatch. Wikipedia's C-number list is also checked against the table and agrees for all 109. Positions, magnitudes and types of NGC/IC objects use the same rules and sources as RASC Finest NGC (**NASA HEASARC NGC 2000.0**, magnitude falling back to OpenNGC V), so objects in both catalogs are identical. Every position is also checked against SIMBAD (CDS, via its CfA mirror when CDS is down) and OpenNGC; the tool fails if one is more than 1° from SIMBAD. |
+| **Solar System** | Sun, Mercury, Venus, **Moon** (in Earth's place), Mars, Jupiter, Saturn, Uranus, Neptune, Pluto, then the minor planets by semi-major axis: **Vesta (2.36 AU), Juno (2.67), Ceres (2.77), Pallas (2.77)** | name; type (`star`, `planet`, `moon`, `dwarf_planet`, `asteroid`: Sun, Mercury to Neptune, Moon, Pluto and Ceres, Vesta, Juno and Pallas; hand-written in the CSV); computed position and magnitude | VSOP87 (IMCCE, via CDS), Meeus, NASA/JPL Horizons and SBDB |
+| **Brightest Stars** | The 100 brightest stars by apparent V magnitude, excluding the Sun, **sorted brightest to dimmest** (Sirius first). Components the eye cannot separate (closer than 1′, e.g. α Cen A+B, α Cru A+B) are **merged into one entry with the combined magnitude**, at the brighter component's position. | ID = Bayer/Flamsteed in ASCII (`alf CMa`); name = IAU proper name if any; J2000 position, proper motion, V; type `star`, except for 18 hand-picked stars (`BRIGHT_STAR_TYPES` in `tools/fetch_catalogs.py`, which fails if a listed ID is missing): `double_star` for Rigel, Mizar, Almach, Algieba, Izar, Polaris, Mintaka, Alnitak, Acrab, γ² Vel, Rigil Kentaurus and Acrux; `multiple_star` for Castor; `variable_star` for Betelgeuse, Algol, γ Cas, Dschubba and Antares | **Yale Bright Star Catalogue, 5th ed.** (Hoffleit & Warren 1991, Yale University Observatory), from **NASA HEASARC** (table BSC5P, also CDS V/50); names from the **IAU** WGSN |
+| **Messier** | M1…M110 | ID `M31`; common name (blank if none); J2000 position; V magnitude; type | **NASA HEASARC** Messier table (from *Sky Catalogue 2000.0*). HEASARC lists 109 objects and omits M102; the usual identification, **M102 = NGC 5866**, is added from the HEASARC NGC 2000.0 table and noted in the CSV. Common names from **OpenNGC** and the **Wikipedia Messier object articles** (CC-BY-SA-4.0); cross-checked with SIMBAD (CDS). |
+| **RASC Finest NGC** | The 110 objects from the RASC Finest NGC visual observing program, in the official FNGC checklist order | ID `NGC 7331`; common name (blank if none); J2000 position; V magnitude; type | **Royal Astronomical Society of Canada** Finest NGC checklist, with positions from **NASA HEASARC NGC 2000.0**. Magnitude: the NGC 2000.0 visual magnitude; where that is photographic (flag `p`) or missing, **OpenNGC** v20260501's V magnitude; otherwise unknown (B magnitudes and SIMBAD fluxes are never used). Names are those of the RASC checklist, kept in the committed CSV (the tool preserves them). |
+| **Caldwell** | C1…C109 in Caldwell order (slug `caldwell`, hidden by default). The Caldwell number is not stored. | ID = parent-catalog designation without zero padding (`NGC 188`, `IC 342`); name = the RASC Finest NGC name if the object is in that list, else the common name from the **Wikipedia** article "Caldwell catalogue" (revision 1383500944, CC-BY-SA-4.0, converted to ASCII), else blank; three Wikipedia names are replaced in `CALDWELL_NAMES` (Double Cluster, R Coronae Australis Nebula, Southern Pleiades) because the originals join several names or contain abbreviations; J2000 position; V magnitude; type. **Four objects are not in NGC/IC**: C9 `Sh2-155` Cave Nebula, C14 `NGC 869/884` Double Cluster (the mean direction of the two clusters), C41 `Mel 25` Hyades and C99 `C99` Coalsack Nebula; their positions come from SIMBAD (CDS; its CfA mirror when CDS is down), the magnitude from the OpenNGC addendum where present (otherwise unknown). **C37 is NGC 6885**, **C49 is NGC 2237** (Rosette Nebula) and **C50 is NGC 2244** (the cluster in it), as in Moore's list; OpenNGC tags NGC 6882 (the same cluster complex), NGC 2238 and NGC 2239 (a duplicate of NGC 2244). | The C-number list from **OpenNGC** v20260501 (CC-BY-SA-4.0), pinned and cross-checked against the hard-coded table in `tools/fetch_catalogs.py`, which fails on any mismatch. Wikipedia's C-number list is also checked against the table and agrees for all 109. Positions, magnitudes and types of NGC/IC objects use the same rules and sources as RASC Finest NGC (**NASA HEASARC NGC 2000.0**, magnitude falling back to OpenNGC V), so objects in both catalogs are identical. Every position is also checked against SIMBAD (CDS, via its CfA mirror when CDS is down) and OpenNGC; the tool fails if one is more than 1° from SIMBAD. |
 | **IAU Constellations** | All 88, alphabetical by Latin name | ID = IAU 3-letter abbreviation; name = Latin name; center | **IAU** official boundaries (Delporte 1930), as digitized by Davenhall & Leggett (1989), CDS VizieR VI/49. The center is the **area centroid on the sphere of the J2000 boundary polygon**, computed by the tool. **Serpens** uses the centroid of **Serpens Caput**, the larger part (ID `Ser`, 88 entries in total). |
+
+A missing common name is stored blank, not as the type label. The watch prints the type label
+itself where it is useful and the catalog does not hide it (§9.2, §9.3). Brightest Stars hides
+`star`, Solar System hides `planet`, `moon` and `star`, and IAU Constellations hides
+`constellation` (`# hide_types:`, §8.2).
 
 Position precision of these sources is ample for the display. BSC5 J2000 positions are given to
 0.1 s in RA and 1″ in Dec (≤ 0.0005°). The HEASARC Messier positions are rounded to about 1′
@@ -1456,11 +1480,16 @@ migration costs six `persist_exists` calls. `test/astro/test_selection.c` covers
 | Region (y, px) | Content | Font |
 |---|---|---|
 | Status bar (0–24) | Local time (left); temperature and status icons (right) | Gothic 18 Bold; icons 25 px |
-| Label | Catalog ID and common name on one line; ellipsis if too long | Gothic 24 Bold |
+| Label | Catalog ID and common name on one line (the type label stands in for a missing name unless the catalog hides it; see below); ellipsis if too long | Gothic 24 Bold |
 | Az row | `AZ` caption on the left; value right-aligned | Gothic 18 Bold; LECO 60 at 0.1°, LECO 42 at 0.01° |
 | El row | `EL` caption on the left; value right-aligned, sign only if negative | Gothic 18 Bold; same value font as Az |
 | Footer (200–228) | Next rise or set event (left); magnitude (right) | Gothic 18 |
 
+* The label depends on the label mode setting (0 ID only, 1 name only, 2 ID and name). Let the shown name be the common name or, if
+  there is none, the object type label (§8.3) unless the catalog hides that type (§8.2), else
+  nothing. "ID only" shows the ID, or the shown name if there is no ID. "Name only" shows the
+  common name, else the ID (never the type label), else the shown name. "ID and name" (the
+  default) shows the ID, two spaces and the shown name, for example `M92  Globular cluster`.
 * The status icons are the flashlight-on indicator (§6.8) and the location status icon (§9.7). They
   appear only when those conditions are active.
 * At 0.01° precision, `"359.99°"` measures about 158 px in LECO 42, which still fits within 200 px.
@@ -1475,18 +1504,28 @@ migration costs six `persist_exists` calls. `test/astro/test_selection.c` covers
 
 ![banner on emery and flint](images/sheets/banner_emery_flint.png)
 
-| Line | Content | Font |
+| Row | Content | Font |
 |---|---|---|
-| Top | Catalog title (left); position in the catalog, e.g. `31 / 110` (right) | Gothic 18 Bold |
-| Middle | Catalog ID, or object name if there is no ID | Largest fitted font, beginning with Bitham 42 Bold |
-| Bottom | Common name where present; may wrap or truncate | Fitted Gothic font |
-| Preview (emery and gabbro only) | Whole-degree azimuth and elevation, plus magnitude when enabled and known, e.g. `AZ 123°  EL -4°  MAG 5.2`; hidden when current coordinates are unavailable | Fitted Gothic 18 or 14 |
+| Title | Catalog title (left); position in the catalog, e.g. `31 / 110` (right). On round screens the title is centered with the position below it | Gothic 18 Bold, 14 Bold if needed |
+| Type | Object type label (§8.3); empty if the catalog hides the type | Gothic 24 (emery, gabbro) or Gothic 18 |
+| ID | Catalog ID, or the common name if there is no ID | Largest fitted font, beginning with Bitham 42 Bold |
+| Name | Common name; up to two lines; empty if there is none | Largest fitted Gothic 28, 24 or 18 Bold, then ellipsis |
+| Preview (emery and gabbro only) | Whole-degree azimuth and elevation, plus magnitude when enabled and known, e.g. `AZ 123°  EL -4°  MAG 5.2`, at the bottom edge; hidden when current coordinates are unavailable | Fitted Gothic 18 or 14 |
 
 * The banner is shown for 1.5 s after the object or catalog changes, then dismissed by a timer.
-* The title and object ordinal appear at the top; the selected object's ID (or name when it has no
-  ID) is the large line, with its common name below. Text uses a fitted font or ellipsis/wrapping
-  according to the screen shape.
-* On emery and gabbro, a small centered AZ/EL preview appears immediately below the common name when
+* The rows are at fixed heights for each screen size, so a missing line (no type label, no common
+  name, no preview) leaves its row empty and the others do not move. The type, ID and name
+  rows form one group with equal gaps between glyphs, centered between the title and the preview
+  (or the bottom edge).
+* On rectangular screens the title shares its row with the position: it steps down to Gothic 14
+  Bold and then falls back to the catalog's short title (`# short_title:`) if it does not fit.
+* The ID uses the largest font that fits the width. The name uses the largest font whose wrapped
+  text fits its two-line row, then ends with an ellipsis.
+* The type label is not in the catalog data: it comes from the object's type code through `l10n`
+  (§11) and is left out when the catalog hides the type (§8.2). In Brightest Stars, Sirius shows
+  no type line, Rigel shows "Double star"; in Solar System, Mars shows none and Ceres shows
+  "Dwarf planet".
+* On emery and gabbro, a small centered AZ/EL preview appears at the bottom of the banner when
   current horizontal coordinates are available. It rounds to whole degrees and does not change the
   main screen's precision setting. When "Show magnitude" is enabled and a magnitude is known, the
   same line also shows it to one decimal place. Other devices omit this line to preserve banner
@@ -1521,7 +1560,7 @@ migration costs six `persist_exists` calls. `test/astro/test_selection.c` covers
 | Region | flint | gabbro |
 |---|---|---|
 | Status line | Time, temperature, icons (Gothic 18 Bold; icons 18 px) | Time, temperature, one icon, centered (Gothic 18 Bold) |
-| Label | ID and name (Gothic 18 Bold) | ID and name, centered on one line with ellipsis (Gothic 24 Bold) |
+| Label | ID and name, or type label (Gothic 18 Bold) | ID and name, centered on one line with ellipsis (Gothic 24 Bold) |
 | Az/El captions | Top left of each row (Gothic 14 Bold), followed by the error label | Centered above each value (Gothic 14 Bold), centered together with the label |
 | Az/El values | Right-aligned (LECO 38 Bold) | Centered (LECO 60 at 0.1°, LECO 42 at 0.01°) |
 | Footer | Next event; `mag` (Gothic 18) | Next event and `Magnitude`, centered (Gothic 18) |
@@ -1681,6 +1720,11 @@ footer or temperature (§9.4); aplite is not supported (§3.2).
 
 ![Banner on all platforms](images/sheets/banner.png)
 
+![Banner rows with the object type, on emery and flint](images/sheets/banner_object_type.png)
+
+The second sheet is a mockup with sample values: it shows the type row above the ID, the name
+rows and the preview at the bottom.
+
 **0.01° mode**
 
 ![0.01° mode on 128 KB platforms](images/sheets/precise.png)
@@ -1808,6 +1852,9 @@ The flashlight state is **not** persisted. Every launch starts with the flashlig
 * Date/time formatting uses `strftime()` and the watch's 12/24-hour preference.
 * Numeric values use a manual formatter and a decimal point. No locale-specific number formatting
   is implemented.
+* Object type labels ("Globular cluster", "Dwarf planet", …) are watch strings in the `l10n`
+  table, one per type code (`STR_TYPE_*`, `l10n_object_type()`), not catalog data. A catalog
+  stores only the code, and the common name stays blank if there is none.
 * Catalog names and Clay settings/help text are English data/content; locale-specific catalog
   strings and settings translations remain future work.
 
@@ -1881,6 +1928,12 @@ from 58,840 B to 57,328 B and `.bss` from 2,800 B to 2,532 B. The SDK footprint 
 from 62,564 B to 60,776 B, and free heap at load increased from 2,972 B to 4,760 B. These
 measurements are build- and SDK-specific. The effect of the fixed TT−UTC offset change in the
 current branch has not yet been measured for this configuration.
+
+Object types on the banner (issue #4; release, LTO, SDK 4.44, against the previous commit):
+text+data+bss grows on flint from 58,480 B to 58,844 B (+364 B), on diorite from 58,372 B to
+58,736 B (+364 B) and on emery from 64,168 B to 64,516 B (+348 B), mostly the 16 type label
+strings; `.data` grows by 64 B for their pointers and `Catalog` is 2 B larger. The catalog pack
+shrinks from 18,894 B to 18,738 B, because type labels are no longer stored as names.
 
 Display precision from an estimated error (#103) adds `accuracy.c` (the error estimate, refresh
 rule and label decision), the per-axis error state and the label text. Measured against `main`

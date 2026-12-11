@@ -25,6 +25,26 @@ const char *l10n(StringId id) {
     [STR_CATALOG_UNAVAILABLE] = "Catalog unavailable",
     [STR_MAGNITUDE] = "Magnitude",
     [STR_MAG_SHORT] = "mag",
+    [STR_TYPE_STAR] = "Star",
+    [STR_TYPE_GALAXY] = "Galaxy",
+    [STR_TYPE_OPEN_CLUSTER] = "Open cluster",
+    [STR_TYPE_GLOBULAR_CLUSTER] = "Globular cluster",
+    [STR_TYPE_NEBULA] = "Nebula",
+    [STR_TYPE_PLANETARY_NEBULA] = "Planetary nebula",
+    [STR_TYPE_CONSTELLATION] = "Constellation",
+    [STR_TYPE_OTHER] = "Deep-sky object",
+    [STR_TYPE_DOUBLE_STAR] = "Double star",
+    [STR_TYPE_ASTERISM] = "Asterism",
+    [STR_TYPE_PLANET] = "Planet",
+    [STR_TYPE_DWARF_PLANET] = "Dwarf planet",
+    [STR_TYPE_ASTEROID] = "Asteroid",
+    [STR_TYPE_MOON] = "Moon",
+    [STR_TYPE_VARIABLE_STAR] = "Variable star",
+    [STR_TYPE_MULTIPLE_STAR] = "Multiple star",
   };
   return (unsigned)id < STR_COUNT ? english[id] : "";
+}
+
+const char *l10n_object_type(uint8_t type) {
+  return type < L10N_OBJECT_TYPE_COUNT ? l10n((StringId)(STR_TYPE_STAR + type)) : "";
 }

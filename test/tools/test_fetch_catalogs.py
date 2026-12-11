@@ -79,20 +79,48 @@ class FetchCatalogTests(unittest.TestCase):
         self.assertEqual(by_id["NGC 4535"]["name"], "Lost Galaxy")
         self.assertEqual(by_id["NGC 7331"]["name"], "Deer Lick Group")
         self.assertEqual(by_id["NGC 4565"]["name"], "Needle Galaxy")
-        self.assertTrue(all(row["name"] for row in rows))
-        self.assertTrue(any(row["name"] == "Open cluster" and
-                            row["type"] == "open_cluster" for row in rows))
-        self.assertTrue(any(row["name"] == "Globular cluster" and
-                            row["type"] == "globular_cluster" for row in rows))
+        self.assertTrue(any(not row["name"] and row["type"] == "open_cluster"
+                            for row in rows))
+        self.assertTrue(any(not row["name"] and row["type"] == "globular_cluster"
+                            for row in rows))
 
-    def test_missing_common_name_uses_object_type_label(self):
-        self.assertEqual(fetch_catalogs.display_name("", "galaxy"), "Galaxy")
-        self.assertEqual(fetch_catalogs.display_name("", "open_cluster"),
-                         "Open cluster")
-        self.assertEqual(fetch_catalogs.display_name("", "globular_cluster"),
-                         "Globular cluster")
-        self.assertEqual(fetch_catalogs.display_name("", "planetary_nebula"),
-                         "Planetary nebula")
+    def test_missing_common_names_are_blank_not_type_labels(self):
+        labels = {label.casefold() for label in build_catalogs.OBJECT_TYPE_LABELS.values()}
+        for filename in ("messier.csv", "rasc_finest_ngc.csv", "caldwell.csv"):
+            _, rows = read_catalog(filename)
+            self.assertFalse([row for row in rows if row["name"].casefold() in labels],
+                             filename)
+        _, messier = read_catalog("messier.csv")
+        by_id = {row["id"]: row for row in messier}
+        for identifier in ("M2", "M40", "M73", "M92"):
+            self.assertEqual(by_id[identifier]["name"], "")
+        self.assertEqual(by_id["M13"]["name"], "Hercules Cluster")
+
+    def test_brightest_star_types_are_curated(self):
+        types = fetch_catalogs.BRIGHT_STAR_TYPES
+        self.assertEqual(len(types), 18)
+        self.assertEqual({t for t in types.values()},
+                         {"double_star", "multiple_star", "variable_star"})
+        self.assertEqual(types["alf Gem"], "multiple_star")
+        self.assertEqual(types["alf Ori"], "variable_star")
+        text, rows = read_catalog("brightest_stars.csv")
+        self.assertIn("# hide_types: star\n", text)
+        by_id = {row["id"]: row["type"] for row in rows}
+        for identifier in by_id:
+            self.assertEqual(by_id[identifier], types.get(identifier, "star"))
+        stars = [{"id": "x", "type": "star"}]
+        with self.assertRaisesRegex(ValueError, "missing IDs"):
+            fetch_catalogs.apply_bright_star_types(stars)
+
+    def test_hide_types_header_is_written(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(fetch_catalogs, "CATALOG_DIR", Path(directory)):
+                row = fetch_catalogs.fixed_row("And", "Andromeda", 10, 40,
+                                               object_type="constellation")
+                fetch_catalogs.write_catalog("test.csv", "Test", "Test", "Source", "CC0",
+                                             [row], hide_types="constellation")
+            self.assertIn("# hide_types: constellation\n",
+                          (Path(directory) / "test.csv").read_text(encoding="utf-8"))
 
     def test_messier_names_and_types_cover_all_objects(self):
         self.assertEqual(len(fetch_catalogs.MESSIER_TYPES), 110)
@@ -101,19 +129,16 @@ class FetchCatalogTests(unittest.TestCase):
         self.assertEqual(fetch_catalogs.MESSIER_NAMES[34], "Spiral Cluster")
         self.assertEqual(fetch_catalogs.MESSIER_NAMES[90], "Carabin Galaxy")
         self.assertEqual(fetch_catalogs.MESSIER_NAMES[41], "Little Beehive Cluster")
-        self.assertEqual(fetch_catalogs.OBJECT_TYPE_NAMES[
-                             fetch_catalogs.MESSIER_TYPES[40]], "Double star")
-        self.assertEqual(fetch_catalogs.OBJECT_TYPE_NAMES[
-                             fetch_catalogs.MESSIER_TYPES[73]], "Asterism")
+        self.assertEqual(fetch_catalogs.MESSIER_TYPES[40], "double_star")
+        self.assertEqual(fetch_catalogs.MESSIER_TYPES[73], "asterism")
         catalog = fetch_catalogs.CATALOG_DIR / "messier.csv"
         with catalog.open(encoding="utf-8-sig", newline="") as source:
             rows = list(csv.DictReader(line for line in source if not line.startswith("#")))
         self.assertEqual(len(rows), 110)
-        self.assertTrue(all(row["name"] for row in rows))
         names = {row["id"]: row["name"] for row in rows}
         self.assertEqual(names["M43"], "Mairan's Nebula")
         self.assertEqual(names["M45"], "Pleiades")
-        self.assertEqual(names["M2"], "Globular cluster")
+        self.assertEqual(names["M2"], "")
         self.assertEqual(names["M34"], "Spiral Cluster")
         self.assertEqual(names["M90"], "Carabin Galaxy")
         self.assertEqual(names["M87"], "Virgo Galaxy")
@@ -279,13 +304,13 @@ class CaldwellTests(unittest.TestCase):
         by_id = {row["id"]: row for row in rows}
         self.assertEqual(len(rows), 109)
         self.assertEqual([r["id"] for r in rows][:2], ["NGC 188", "NGC 40"])
-        # RASC name wins; then the override table; then Wikipedia; then the type label.
+        # RASC name wins; then the override table; then Wikipedia; otherwise blank.
         self.assertEqual(by_id["NGC 457"]["name"], "ET Cluster")
         self.assertEqual(by_id["NGC 869/884"]["name"], "Double Cluster")
         self.assertEqual(by_id["NGC 6729"]["name"], "R Coronae Australis Nebula")
         self.assertEqual(by_id["NGC 40"]["name"], "Bow-Tie Nebula")
         self.assertEqual(by_id["NGC 3115"]["name"], "Spindle Galaxy")
-        self.assertEqual(by_id["NGC 4236"]["name"], "Galaxy")
+        self.assertEqual(by_id["NGC 4236"]["name"], "")
         self.assertEqual(by_id["Sh2-155"]["name"], "Cave Nebula")
         # C+N follows the override table; plain codes map directly.
         self.assertEqual(by_id["NGC 7023"]["type"], "nebula")
@@ -407,13 +432,11 @@ class CaldwellTests(unittest.TestCase):
         self.assertEqual(by_id["NGC 6729"]["name"], "R Coronae Australis Nebula")
         self.assertFalse([row for row in rows if re.fullmatch(r"M\d+", row["id"])])
         for row in rows:
-            self.assertTrue(row["name"].isascii() and row["name"], row)
+            self.assertTrue(row["name"].isascii(), row)
             self.assertFalse(fetch_catalogs.ABBREVIATED_NAME.search(row["name"]), row)
             self.assertIn(row["type"], build_catalogs.OBJECT_TYPES)
             self.assertNotEqual(row["type"], "other", row)
             self.assertEqual(row["pm_ra_mas_yr"], "0.00")
-            if row["name"] in fetch_catalogs.OBJECT_TYPE_NAMES.values():
-                self.assertEqual(row["name"], fetch_catalogs.OBJECT_TYPE_NAMES[row["type"]])
         for row in (by_id["Sh2-155"], by_id["NGC 869/884"], by_id["Mel 25"], by_id["C99"]):
             self.assertEqual(row["mag"], "")
 

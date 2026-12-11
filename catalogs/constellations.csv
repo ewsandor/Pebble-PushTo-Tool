@@ -5,6 +5,7 @@
 # provider: fixed
 # source: IAU boundaries, Davenhall and Leggett 1989 CDS VI/49; IAU names via Astropy
 # license: CDS distribution; Astropy BSD-3-Clause
+# hide_types: constellation
 id,name,ra_deg,dec_deg,pm_ra_mas_yr,pm_dec_mas_yr,mag,type
 And,Andromeda,10.0929814,40.4843384,0.00,0.00,,constellation
 Ant,Antlia,151.9919253,-34.0164204,0.00,0.00,,constellation
