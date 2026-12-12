@@ -1,5 +1,6 @@
 #include "../../src/c/astro/ephemeris.h"
 #include "../../src/c/astro/events.h"
+#include "ephemeris_file.h"
 
 #include <assert.h>
 #include <math.h>
@@ -16,12 +17,6 @@ typedef struct {
   double sum_squared;
   unsigned count;
 } ErrorStats;
-
-static bool read_file(void *context, uint32_t offset, void *destination, size_t length) {
-  FILE *file = context;
-  return fseek(file, (long)offset, SEEK_SET) == 0 &&
-         fread(destination, 1, length, file) == length;
-}
 
 static TestEphemeris open_ephemeris(const char *path) {
   TestEphemeris result = {.file = fopen(path, "rb")};

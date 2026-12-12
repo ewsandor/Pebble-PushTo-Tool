@@ -64,8 +64,6 @@ void catalog_cache_init(void);
 uint8_t catalog_dir_count(void);
 // ID and flags of directory entry `index`, from RAM.
 bool catalog_dir_get(uint8_t index, uint16_t *id, uint8_t *flags);
-// Short title of entry `index`; the pointer is valid until the next catalog_dir_* call.
-const char *catalog_dir_title(uint8_t index);
 // Replaces the directory with the CAT_DIRECTORY payload [count, entries...]. Writes only the
 // entries that changed. Negative: rejected, nothing changed; 0: no change; positive: changed.
 int catalog_dir_apply(const uint8_t *data, size_t length);

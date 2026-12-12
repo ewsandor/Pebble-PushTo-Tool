@@ -2,14 +2,11 @@
 
 #include "../astro/astro.h"
 #include "../logging.h"
+#include "../services/persist_keys.h"
 
 #include <string.h>
 
-// Persist keys in 0x20000..0x210FF, apart from every other key (DESIGN §10.3).
-#define DIR_KEY 0x20000u
-#define SLOT_KEYS 0x20100u
-#define SLOT_STRIDE 0x400u
-#define BLOB_STRIDE 0x200u
+// Persist keys in 0x20000..0x210FF, apart from every other key (services/persist_keys.h).
 #define NO_SLOT 0xFFu
 #define HEADER_MAGIC 0xC5u
 #define HEADER_VERSION 1u
@@ -174,12 +171,6 @@ bool catalog_dir_get(uint8_t index, uint16_t *id, uint8_t *flags) {
   if (id) *id = s.entry.id;
   if (flags) *flags = s.entry.flags;
   return true;
-}
-
-const char *catalog_dir_title(uint8_t index) {
-  if (index >= s.dir_count || !dir_read(index)) return "";
-  s.entry.short_title[CATALOG_TITLE_BYTES - 1] = 0;
-  return s.entry.short_title;
 }
 
 int catalog_dir_apply(const uint8_t *data, size_t length) {
@@ -378,7 +369,6 @@ bool catalog_dir_get(uint8_t index, uint16_t *id, uint8_t *flags) {
   (void)index; (void)id; (void)flags;
   return false;
 }
-const char *catalog_dir_title(uint8_t index) { (void)index; return ""; }
 int catalog_dir_apply(const uint8_t *data, size_t length) {
   (void)data; (void)length;
   return -1;

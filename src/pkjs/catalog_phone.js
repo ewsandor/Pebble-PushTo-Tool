@@ -150,8 +150,7 @@ function createPhoneCatalogs(services) {
     }
     if (active && active.id === id) return;
     if (transfers.some(function(item) { return item.id === id; })) return;
-    transfers.push({id: id, blob: 0, steps: steps(id, 0)});
-    if (!(mask & 1)) transfers.pop();
+    if (mask & 1) transfers.push({id: id, blob: 0, steps: steps(id, 0)});
     run();
   }
 

@@ -33,7 +33,8 @@ LOW_MEMORY_PLATFORMS = {"basalt", "chalk", "diorite", "flint"}
 FATAL = re.compile(r"(?:ASTRO_ERROR|\bERROR\b|\bE\s+\d\d:\d\d:\d\d|"
                    r"app fault|app crash|assert(?:ion)? failed|panic|"
                    r"connection (?:refused|closed)|Traceback)", re.IGNORECASE)
-LOCATION_WARNING = re.compile(r"\blocation\.c:\d+> Phone location error: [123]\b")
+# Matched on the message text: debug builds log without file:line (src/c/logging.h).
+LOCATION_WARNING = re.compile(r"> Phone location error: [123]\b")
 CLOCK_CHANGE_QUARANTINE = {}
 BASE_SETTINGS = {"CFG_LABEL_MODE": 0, "CFG_SHOW_TIME": 0, "CFG_SHOW_EVENT": 0,
                  "CFG_SHOW_MAG": 0, "CFG_USE_WEATHER": 0, "WX_CLEAR": 1,

@@ -80,10 +80,6 @@ uint8_t catalog_count(void);
 bool catalog_open(uint8_t index, Catalog *catalog);
 // Position of the catalog with a permanent ID; false if there is none.
 bool catalog_find(uint16_t id, uint8_t *index);
-bool catalog_is_phone(uint8_t index);
-// Short title of a phone catalog from the directory (valid until the next catalog call);
-// "" for a built-in catalog.
-const char *catalog_short_title(uint8_t index);
 // Whether a phone catalog can be opened from the cache, and which blobs a fetch must bring
 // (bit per blob). Built-in catalogs are always fresh.
 CacheState catalog_availability(uint8_t index, uint8_t *wanted);

@@ -16,7 +16,6 @@ const char *l10n(StringId id) {
                              "\n\nScroll to continue.",
     [STR_FILTER_NEEDS_LOCATION] = "Elevation filter needs location",
     [STR_UPDATING_LOCATION] = "Updating location...",
-    [STR_ALTITUDE_UNKNOWN] = "GPS altitude unknown: using sea level",
     [STR_FLASHLIGHT_ON] = "Flashlight on",
     [STR_FLASHLIGHT_OFF] = "Flashlight off",
     [STR_FLASHLIGHT_UNAVAILABLE] = "Flashlight unavailable",
