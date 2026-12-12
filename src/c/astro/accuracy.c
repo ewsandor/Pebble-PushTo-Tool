@@ -1,7 +1,5 @@
 #include "accuracy.h"
 
-#include <math.h>
-
 #define EARTH_RADIUS_M 6371000.0
 #define AU_M 149597870700.0
 #define AU_KM 149597870.7
@@ -62,11 +60,10 @@ double astro_error_algorithm_deg(AstroPath path) {
   return ALGO_MINOR;
 }
 
-/* Saemundsson refraction in degrees at 10 C and 1010 hPa: the formula astro_horizontal() uses
- * (Meeus chapter 16, eq. 16.4) for apparent elevation h. Below -1 degree the value at -1 is used. */
+/* Saemundsson refraction in degrees at 10 C and 1010 hPa, as astro_horizontal() applies it
+ * (astro_refraction_deg, Meeus chapter 16, eq. 16.4). Below -1 degree the value at -1 is used. */
 static double prv_refraction_deg(double elevation_deg) {
-  double h = fmin(fmax(elevation_deg, -1.0), 90.0);
-  return 1.02 / astro_tan((h + 10.3 / (h + 5.11)) * ASTRO_DEG) / 60.0;
+  return astro_refraction_deg(astro_fmin(astro_fmax(elevation_deg, -1.0), 90.0));
 }
 
 static double prv_nonnegative(double value) {
@@ -90,8 +87,8 @@ static double prv_nonnegative(double value) {
  * divisor floored at cos(89 deg) so the zenith stays finite. */
 void astro_error_estimate(const AstroErrorInput *in, AstroError *out) {
   double location_m = in->location_accuracy_m;
-  location_m = isnan(location_m) ? MAX_LOCATION_M :
-               fmin(fmax(location_m, 0.0), MAX_LOCATION_M);
+  location_m = astro_isnan(location_m) ? MAX_LOCATION_M :
+               astro_fmin(astro_fmax(location_m, 0.0), MAX_LOCATION_M);
   double sky = astro_error_algorithm_deg(in->path);
   if (in->path == ASTRO_PATH_MINOR) {
     double age = prv_nonnegative(in->element_age_days);
@@ -104,8 +101,8 @@ void astro_error_estimate(const AstroErrorInput *in, AstroError *out) {
     location_rad += location_m / (in->distance_au * AU_M);
   }
   sky += location_rad / ASTRO_DEG;
-  double cos_el = fmax(astro_cos(in->elevation_deg * ASTRO_DEG),
-                       astro_cos(ZENITH_LIMIT_DEG * ASTRO_DEG));
+  double cos_el = astro_fmax(astro_cos(in->elevation_deg * ASTRO_DEG),
+                             astro_cos(ZENITH_LIMIT_DEG * ASTRO_DEG));
   out->el_deg = sky + ASTRO_CLOCK_ERROR_S * prv_nonnegative(in->rate_el_deg_s);
   if (in->refraction) {
     out->el_deg += 0.1 * prv_refraction_deg(in->elevation_deg) + 0.003;
@@ -126,11 +123,11 @@ void astro_error_estimate(const AstroErrorInput *in, AstroError *out) {
  * margin covers manoeuvres. Data and script: test/astro/data/satellites,
  * tools/measure_satellite_age_error.py. */
 double astro_satellite_element_error_deg(double age_days, double range_km) {
-  double age = fabs(age_days);
+  double age = astro_fabs(age_days);
   double range = range_km >= ASTRO_SAT_MIN_RANGE_KM ? range_km : ASTRO_SAT_MIN_RANGE_KM;
   double e_km = ASTRO_SAT_ERROR_E0_KM + ASTRO_SAT_ERROR_A_KM_PER_DAY * age +
                 ASTRO_SAT_ERROR_B_KM_PER_DAY2 * age * age;
-  return atan2(e_km, range) / ASTRO_DEG;
+  return astro_atan2(e_km, range) / ASTRO_DEG;
 }
 
 /* Rounds an error bound up to a fixed 1-2.5-5 series so the shown value is still an upper bound
@@ -159,7 +156,7 @@ uint32_t astro_refresh_ms(double res_deg, double static_err_deg, double rate_deg
     return (uint32_t)MAX_REFRESH_MS;
   }
   double static_err = prv_nonnegative(static_err_deg);
-  double drift = fmax(res_deg / 2.0 - static_err, static_err / 2.0);
+  double drift = astro_fmax(res_deg / 2.0 - static_err, static_err / 2.0);
   double ms = 2.0 * drift / rate_deg_s * 1000.0;
   if (!(ms >= MIN_REFRESH_MS)) {
     return (uint32_t)MIN_REFRESH_MS;
@@ -182,7 +179,7 @@ double astro_total_error(double static_err_deg, double rate_deg_s, uint32_t refr
  * total exceeds res/2 or the static error exceeds res/3, and stays until the static error falls
  * below 0.8 of res/3 and the total is within res/2. An unknown error is shown. */
 bool astro_error_label(double static_err_deg, double total_deg, double res_deg, bool shown) {
-  if (isnan(static_err_deg) || isnan(total_deg)) {
+  if (astro_isnan(static_err_deg) || astro_isnan(total_deg)) {
     return true;
   }
   if (total_deg > res_deg / 2.0 + EPSILON) {

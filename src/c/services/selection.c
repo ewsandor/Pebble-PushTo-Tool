@@ -1,11 +1,7 @@
 #include "selection.h"
 
-// Pack format 1 keys: the active catalog's position and, per position, 100 + position.
-#define LEGACY_ACTIVE_KEY 10
-#define LEGACY_SELECTION_KEY 100
-#define ACTIVE_ID_KEY 12
-// Catalog IDs are 16-bit, so this range overlaps no other key.
-#define SELECTION_KEY 0x10000
+#include "persist_keys.h"
+
 
 /* Catalog IDs in the order of catalogs/catalogs.json in pack format 1 (v0.6.1 and earlier).
  * Fixed forever: they are the slugs' IDs (tools/build_catalogs.py catalog_id()), checked by

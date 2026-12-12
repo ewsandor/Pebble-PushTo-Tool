@@ -8,39 +8,56 @@ typedef enum {
   STATUS_ICON_LOCATION_PROBLEM,
   STATUS_ICON_CLOCK,
   STATUS_ICON_WARNING,
+  // The flashlight indicator, drawn from ScreenState.flashlight; ScreenState.icon never holds it.
+  STATUS_ICON_FLASHLIGHT,
 } StatusIcon;
 
+// Self-contained: ui_update() copies it, so the caller may change its own state afterwards.
+// A screen is drawn either as the main screen or as a banner, so their texts share storage:
+// the label, coordinates, markers, rise/set and magnitude are valid only while `banner` is
+// false, the banner text only while it is true. `banner_message` and the object texts of a
+// banner share storage too: `has_message` says which.
 typedef struct {
   bool inverted;
   bool precise;  // 0.01 degree digits (else 0.1).
-  // The estimated error, such as "(±0.025)", when it exceeds half the last digit; else empty.
-  char az_marker[12], el_marker[12];
   bool no_coordinates;
   bool flashlight;
   bool animate;
-  StatusIcon icon;
-  char clock[20];
-  char temperature[16];
-  char label[100];
-  char azimuth[24];
-  char elevation[24];
-  char event[32];
-  char magnitude[16];
-  char reason[40];
   bool banner;
   bool working;
   bool filter_notice;
-  const char *banner_message;
-  const char *banner_catalog;
-  // Used on rectangular screens when the title and index do not fit on one row.
-  const char *banner_catalog_short;
-  const char *banner_id;
-  const char *banner_name;
+  bool has_message;  // banner: the message below, else the object texts.
+  StatusIcon icon;
+  char clock[20];
+  char temperature[16];
+  // A static l10n string, or "" for none.
+  const char *reason;
   // Object type label (a static l10n string); empty or NULL for none.
   const char *banner_type;
-  char banner_coordinates[40];
   uint16_t banner_index;
   uint16_t banner_count;
+  union {
+    struct {  // main screen (banner false)
+      char label[100];
+      char azimuth[24];
+      char elevation[24];
+      // The estimated error, such as "(±0.025)", when it exceeds half the last digit; else empty.
+      char az_marker[12], el_marker[12];
+      char event[32];
+      char magnitude[16];
+    };
+    union {  // banner (banner true)
+      char banner_message[128];
+      struct {
+        char banner_catalog[40];
+        // Used on rectangular screens when the title and index do not fit on one row.
+        char banner_catalog_short[24];
+        char banner_id[32];
+        char banner_name[64];
+        char banner_coordinates[40];
+      };
+    };
+  };
 } ScreenState;
 
 // The direction the screen content moves when it changes.

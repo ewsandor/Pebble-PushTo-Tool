@@ -1,0 +1,11 @@
+fdlibm 5.3 (Freely Distributable LIBM), used in src/c/astro/astro_math.c:
+astro_sqrt is a port of e_sqrt.c, and astro_atan2 of e_atan2.c and s_atan.c.
+
+====================================================
+Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+
+Developed at SunPro, a Sun Microsystems, Inc. business.
+Permission to use, copy, modify, and distribute this
+software is freely granted, provided that this notice
+is preserved.
+====================================================

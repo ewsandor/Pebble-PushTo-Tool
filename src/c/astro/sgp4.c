@@ -2,22 +2,17 @@
 // Spacetrack Report #3", AIAA 2006-6753 (sgp4init and sgp4, WGS-72 constants,
 // improved mode). Deep space (SDP4) is not implemented.
 //
-// Like the rest of astro/ it avoids libm pow, sin, cos and fmod (they pull
-// large argument-reduction code into the 64 KB platforms): the fractional
+// Like the rest of astro/ it calls no libm function (astro_math.h): the fractional
 // powers are a Newton cube root and integer products, trig is astro_sincos and
 // angles are wrapped with astro_wrap.
 #include "sgp4.h"
 
 #if defined(ASTRO_SATELLITES)
 
-#include <math.h>
-
 // The propagator is called from the event loop; keep its frame out of line so it
 // is not merged into a caller (cf. EPHEMERIS_NOINLINE in ephemeris.c).
 #define SGP4_NOINLINE __attribute__((noinline))
 
-#define TWO_PI (2.0 * ASTRO_PI)
-#define AU_KM 149597870.7
 // WGS-72 (Vallado getgravconst): mu = 398600.8 km^3/s^2, Re = 6378.135 km.
 #define RADIUS_EARTH_KM 6378.135
 #define XKE 0.0743669161331734132  // 60 / sqrt(Re^3 / mu), 1 / min
@@ -42,10 +37,11 @@ static double prv_cbrt(double x) {
 }
 
 SGP4_NOINLINE bool astro_sgp4_init(const AstroSatElements *el, AstroSgp4State *st) {
-  if (!el || !st || !isfinite(el->epoch_jd_utc) || !isfinite(el->bstar) ||
-      !isfinite(el->inclination) || !isfinite(el->raan) || !isfinite(el->eccentricity) ||
-      !isfinite(el->arg_perigee) || !isfinite(el->mean_anomaly) ||
-      !isfinite(el->mean_motion) || el->eccentricity < 0 || el->eccentricity >= 1.0 ||
+  if (!el || !st || !astro_isfinite(el->epoch_jd_utc) || !astro_isfinite(el->bstar) ||
+      !astro_isfinite(el->inclination) || !astro_isfinite(el->raan) ||
+      !astro_isfinite(el->eccentricity) || !astro_isfinite(el->arg_perigee) ||
+      !astro_isfinite(el->mean_anomaly) ||
+      !astro_isfinite(el->mean_motion) || el->eccentricity < 0 || el->eccentricity >= 1.0 ||
       el->mean_motion <= 0) {
     return false;
   }
@@ -56,7 +52,7 @@ SGP4_NOINLINE bool astro_sgp4_init(const AstroSatElements *el, AstroSgp4State *s
   // initl: Kozai to Brouwer mean motion.
   double cosio2 = cosio * cosio;
   double omeosq = 1.0 - ecco * ecco;
-  double rteosq = sqrt(omeosq);
+  double rteosq = astro_sqrt(omeosq);
   double c = prv_cbrt(XKE / el->mean_motion);
   double ak = c * c;
   double d1 = 0.75 * J2 * (3.0 * cosio2 - 1.0) / (rteosq * omeosq);
@@ -64,7 +60,7 @@ SGP4_NOINLINE bool astro_sgp4_init(const AstroSatElements *el, AstroSgp4State *s
   double adel = ak * (1.0 - del * del - del * (1.0 / 3.0 + 134.0 * del * del / 81.0));
   del = d1 / (adel * adel);
   double no = el->mean_motion / (1.0 + del);
-  if (!(no > 0) || TWO_PI / no >= DEEP_SPACE_PERIOD_MIN) return false;  // SDP4 not supported
+  if (!(no > 0) || ASTRO_TWO_PI / no >= DEEP_SPACE_PERIOD_MIN) return false;  // SDP4 not supported
   c = prv_cbrt(XKE / no);
   double ao = c * c;
   double po = ao * omeosq;
@@ -91,10 +87,10 @@ SGP4_NOINLINE bool astro_sgp4_init(const AstroSatElements *el, AstroSgp4State *s
   double eta = ao * ecco * tsi;
   double etasq = eta * eta;
   double eeta = ecco * eta;
-  double psisq = fabs(1.0 - etasq);
+  double psisq = astro_fabs(1.0 - etasq);
   double tsi2 = tsi * tsi;
   double coef = qzms24 * tsi2 * tsi2;
-  double coef1 = coef / (psisq * psisq * psisq * sqrt(psisq));  // psisq^3.5
+  double coef1 = coef / (psisq * psisq * psisq * astro_sqrt(psisq));  // psisq^3.5
   double cc2 = coef1 * no * (ao * (1.0 + 1.5 * etasq + eeta * (4.0 + etasq)) +
                0.375 * J2 * tsi / psisq * con41 * (8.0 + 3.0 * etasq * (8.0 + etasq)));
   double cc1 = el->bstar * cc2;
@@ -123,7 +119,7 @@ SGP4_NOINLINE bool astro_sgp4_init(const AstroSatElements *el, AstroSgp4State *s
   st->xmcof = ecco > 1.0e-4 ? -(2.0 / 3.0) * coef * el->bstar / eeta : 0.0;
   st->nodecf = 3.5 * omeosq * xhdot1 * cc1;
   st->t2cof = 1.5 * cc1;
-  st->xlcof = fabs(cosio + 1.0) > 1.5e-12
+  st->xlcof = astro_fabs(cosio + 1.0) > 1.5e-12
                   ? -0.25 * J3OJ2 * sinio * (3.0 + 5.0 * cosio) / (1.0 + cosio)
                   : -0.25 * J3OJ2 * sinio * (3.0 + 5.0 * cosio) / 1.5e-12;
   st->aycof = -0.5 * J3OJ2 * sinio;
@@ -188,7 +184,7 @@ static SGP4_NOINLINE int prv_secular(const AstroSgp4State *s, double t, double *
   *nm = s->no_unkozai;
   if (*nm <= 0.0) return 2;
   *am = s->ao * tempa * tempa;
-  *nm = XKE / (*am * sqrt(*am));  // xke / am^1.5
+  *nm = XKE / (*am * astro_sqrt(*am));  // xke / am^1.5
   *em = s->ecco - tempe;
   if (*em >= 1.0 || *em < -0.001) return 1;
   if (*em < 1.0e-6) *em = 1.0e-6;
@@ -220,11 +216,11 @@ SGP4_NOINLINE int astro_sgp4_propagate(const AstroSgp4State *s, double minutes_s
   // Kepler's equation (Newton, Vallado's damping).
   double u = astro_wrap(xl - nodem);
   double eo1 = u, tem5 = 9999.9, sineo1 = 0, coseo1 = 1;
-  for (int ktr = 1; fabs(tem5) >= 1.0e-12 && ktr <= 10; ktr++) {
+  for (int ktr = 1; astro_fabs(tem5) >= 1.0e-12 && ktr <= 10; ktr++) {
     astro_sincos(eo1, &sineo1, &coseo1);
     tem5 = 1.0 - coseo1 * axnl - sineo1 * aynl;
     tem5 = (u - aynl * coseo1 + axnl * sineo1 - eo1) / tem5;
-    if (fabs(tem5) >= 0.95) tem5 = tem5 > 0.0 ? 0.95 : -0.95;
+    if (astro_fabs(tem5) >= 0.95) tem5 = tem5 > 0.0 ? 0.95 : -0.95;
     eo1 += tem5;
   }
 
@@ -235,13 +231,13 @@ SGP4_NOINLINE int astro_sgp4_propagate(const AstroSgp4State *s, double minutes_s
   double pl = am * (1.0 - el2);
   if (pl < 0.0) return 4;
   double rl = am * (1.0 - ecose);
-  double rdotl = sqrt(am) * esine / rl;
-  double rvdotl = sqrt(pl) / rl;
-  double betal = sqrt(1.0 - el2);
+  double rdotl = astro_sqrt(am) * esine / rl;
+  double rvdotl = astro_sqrt(pl) / rl;
+  double betal = astro_sqrt(1.0 - el2);
   temp = esine / (1.0 + betal);
   double sinu = am / rl * (sineo1 - aynl - axnl * temp);
   double cosu = am / rl * (coseo1 - axnl + aynl * temp);
-  double su = atan2(sinu, cosu);
+  double su = astro_atan2(sinu, cosu);
   double sin2u = (cosu + cosu) * sinu;
   double cos2u = 1.0 - 2.0 * sinu * sinu;
   temp = 1.0 / pl;
@@ -284,19 +280,19 @@ SGP4_NOINLINE int astro_sgp4_propagate(const AstroSgp4State *s, double minutes_s
 
 bool astro_satellite_equatorial(double jd_utc, const double r_teme_km[3],
                                 AstroEquatorial *out) {
-  if (!r_teme_km || !out || !isfinite(jd_utc) || !isfinite(r_teme_km[0]) ||
-      !isfinite(r_teme_km[1]) || !isfinite(r_teme_km[2])) {
+  if (!r_teme_km || !out || !astro_isfinite(jd_utc) || !astro_isfinite(r_teme_km[0]) ||
+      !astro_isfinite(r_teme_km[1]) || !astro_isfinite(r_teme_km[2])) {
     return false;
   }
-  double rxy = sqrt(r_teme_km[0] * r_teme_km[0] + r_teme_km[1] * r_teme_km[1]);
-  double range = sqrt(rxy * rxy + r_teme_km[2] * r_teme_km[2]);
+  double rxy = astro_sqrt(r_teme_km[0] * r_teme_km[0] + r_teme_km[1] * r_teme_km[1]);
+  double range = astro_sqrt(rxy * rxy + r_teme_km[2] * r_teme_km[2]);
   if (!(range > 0)) return false;
   // Equation of the equinoxes as in astro_local_sidereal: GAST = GMST + dpsi cos(eps).
   double dpsi, deps, epsilon;
   astro_nutation(astro_julian_tt(jd_utc), &dpsi, &deps, &epsilon);
-  out->ra = astro_wrap(atan2(r_teme_km[1], r_teme_km[0]) + dpsi * astro_cos(epsilon + deps));
-  out->dec = atan2(r_teme_km[2], rxy);
-  out->distance_au = range / AU_KM;
+  out->ra = astro_wrap(astro_atan2(r_teme_km[1], r_teme_km[0]) + dpsi * astro_cos(epsilon + deps));
+  out->dec = astro_atan2(r_teme_km[2], rxy);
+  out->distance_au = range / ASTRO_AU_KM;
   return true;
 }
 

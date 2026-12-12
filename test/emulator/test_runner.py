@@ -280,6 +280,13 @@ class RunnerTests(unittest.TestCase):
         self.assertIsNone(run.fatal_error("TEST_SCREEN 1 0 0 0 Sun|179.2|15.6"))
         self.assertIsNone(run.fatal_error("[12:00:00] location.c:170> Phone location error: 2"))
         self.assertIsNotNone(run.fatal_error("[12:00:00] location.c:170> ASTRO_ERROR failure"))
+        # Debug builds log without file:line; release errors carry no text.
+        self.assertIsNone(run.fatal_error("[12:00:00] :0> Phone location error: 3"))
+        self.assertIsNotNone(run.fatal_error("[12:00:00] :0> Phone location error: 4"))
+        self.assertIsNotNone(run.fatal_error(
+            "[12:00:00] :0> ASTRO_ERROR Could not open AppMessage: 2"))
+        self.assertIsNotNone(run.fatal_error("[12:00:00] pebble_pushto_tool.c:1375> ASTRO_ERROR"))
+        self.assertIsNotNone(run.fatal_error("[12:00:00] settings.c:120> ASTRO_ERROR -2"))
 
     def test_summary_is_written_on_pass_and_setup_failure(self):
         for failure in (None, RuntimeError("build failed"), KeyboardInterrupt()):

@@ -1,13 +1,8 @@
 #include "../../src/c/astro/ephemeris.h"
+#include "ephemeris_file.h"
 
 #include <stdio.h>
 #include <stdlib.h>
-
-static bool read_file(void *context, uint32_t offset, void *destination, size_t length) {
-  FILE *file = context;
-  return fseek(file, (long)offset, SEEK_SET) == 0 &&
-         fread(destination, 1, length, file) == length;
-}
 
 int main(int argc, char **argv) {
   if (argc != 2) return 1;

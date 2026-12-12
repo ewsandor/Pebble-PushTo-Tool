@@ -27,6 +27,8 @@ before changing behavior, and update it when you change what it describes.
 - `src/c/pebble_pushto_tool.c`: `main()` and app coordinator (events, selection, filters, banners, flashlight).
 - `src/c/ui/`: main window drawing. `src/c/services/`: settings, location, l10n.
 - `src/c/catalog/`: catalog resources. `src/c/astro/`: time, coordinates, ephemeris, rise/set.
+- `src/c/util/`: shared headers (`bytes.h` little-endian readers, `timer.h` `cancel_timer`, `format.[ch]`
+  fixed-point formatting). `src/c/services/persist_keys.h`: every persist key and the free ranges.
 - `src/pkjs/`: phone side (location, weather, Clay settings page).
 - `catalogs/`, `ephemeris/` and `tools/`: source data and builders. `wscript`
   regenerates `resources/generated/` on every build.
@@ -39,7 +41,13 @@ before changing behavior, and update it when you change what it describes.
 - No hardware FPU: double-precision `libm` is soft-float. Don't use the SDK trig
   lookups for astronomy (not accurate enough). `snprintf` has no `%f`; format
   numbers with fixed-point code.
+- No `<math.h>` library functions in app code: use `src/c/astro/astro_math.h` (sqrt,
+  atan2, sincos, exp/log, floor, lround, fmin/fmax, isfinite).
+  `tools/check_libm.py` fails CI if any libm symbol is linked.
 - Write persist storage only when a value changes; debounce writes caused by user input.
+- Log with `ASTRO_LOG`/`ASTRO_LOG_CODE` (`src/c/logging.h`). Each message text must be unique
+  in `src/c` (`test/tools/test_log_messages.py`): debug logs carry no file:line, and release
+  error logs carry no text.
 - Display resolution (0.01°) is the accuracy threshold for algorithms and data: drop any term or
   precision that cannot change a displayed value, and budget the total of dropped terms against
   `docs/DESIGN.md` §7.9 (not per term).

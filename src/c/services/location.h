@@ -23,6 +23,15 @@ typedef enum {
   LOCATION_ERROR,
 } LocationStatus;
 
+// Why a location request failed. 1 to 3 are the LOC_ERROR codes the phone sends
+// (src/pkjs/index.js); the watch also uses LOCATION_ERR_FAILED for its own failures.
+typedef enum {
+  LOCATION_ERR_NONE = 0,
+  LOCATION_ERR_PROMPT = 1,  // permission not yet asked
+  LOCATION_ERR_DENIED = 2,
+  LOCATION_ERR_FAILED = 3,  // no fix, timeout, disconnect, bad message or unusable outbox
+} LocationError;
+
 typedef void (*LocationChanged)(bool new_fix);
 
 void location_init(LocationChanged changed);
@@ -37,4 +46,3 @@ LocationStatus location_status(time_t now);
 // Horizontal accuracy of the current fix in metres; 0 for a manual location or no fix.
 uint32_t location_accuracy_m(void);
 bool location_denied(void);
-bool location_altitude_known(void);

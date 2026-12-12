@@ -33,9 +33,12 @@ def object_index(objects, catalog, name):
 
 def validate_capture(screen, target, details, banner_message, catalog, index, label,
                      banner, inverted):
+    """Checks a scene capture. A banner capture has no label or coordinates (the app shares
+    their storage with the banner text): for a banner, `label` is not checked here; check it and
+    the coordinates on the main screen afterwards with validate_main_screen."""
     actual_catalog, actual_index, observed = target
-    if (screen[0], screen[1], screen[3], actual_catalog, actual_index) != (
-            str(int(banner)), str(int(inverted)), label, catalog, index):
+    if (screen[0], screen[1], actual_catalog, actual_index) != (
+            str(int(banner)), str(int(inverted)), catalog, index):
         raise AssertionError(f"Unexpected capture: {screen}, {actual_catalog}, {actual_index}")
     if not TIMESTAMP <= observed < TIMESTAMP + 60 or details[3] != "12:00 AM":
         raise AssertionError(f"Capture clock is outside the fixture minute: {observed}, {details[3]}")
@@ -45,7 +48,22 @@ def validate_capture(screen, target, details, banner_message, catalog, index, la
         raise AssertionError(f"Capture is missing the weather fixture: {details}")
     if not banner and not details[5]:
         raise AssertionError("Capture is missing the rise/set event")
+    if not banner:
+        validate_main_screen(screen, target, catalog, index, label)
+
+
+def validate_main_screen(screen, target, catalog, index, label):
+    """The main screen shows the object's label and calculated coordinates."""
+    if (screen[0], screen[3], target[0], target[1]) != ("0", label, catalog, index):
+        raise AssertionError(f"Unexpected main screen: {screen}, {target}")
     run.parse_angles((screen[4], screen[5]), False)
+
+
+def expected_label(obj):
+    """The label in "ID and name" mode (CFG_LABEL_MODE 2), as update_display() builds it. For an
+    object without a name the app shows its type label instead, unless the catalog hides types
+    (the Solar System does); the scenes use only named objects and planets."""
+    return obj["id"] + (": " if obj["id"] and obj["name"] else "") + obj["name"]
 
 
 def wait_for_watch(emulator):
@@ -69,7 +87,9 @@ def wait_for_scene(emulator, settings, require_event):
         screen, _, _ = emulator.capture()
         if emulator.details[2] != "0":
             emulator.capture(location)
-        elif screen[4] != "---.-\N{DEGREE SIGN}" and (not require_event or emulator.details[5]):
+        # Coordinates are only on the main screen: a banner capture leaves them empty.
+        elif screen[0] == "0" and screen[4] not in ("", "---.-\N{DEGREE SIGN}") and \
+                (not require_event or emulator.details[5]):
             return
         if time.monotonic() >= deadline:
             raise TimeoutError("Screenshot scene did not finish calculating without a location warning")
@@ -186,12 +206,15 @@ def generate(platform, pbw, output):
             fixture = {key: value for key, value in settings.items()
                        if key.startswith("WX_")}
             screen, target, _ = grab(emulator, path, banner, fixture)
-            expected_label = objects[catalog][index]["id"]
-            if expected_label and objects[catalog][index]["name"]:
-                expected_label += "  "
-            expected_label += objects[catalog][index]["name"]
+            label = expected_label(objects[catalog][index])
             validate_capture(screen, target, emulator.details, emulator.banner_message,
-                             catalog, index, expected_label, banner, inverted)
+                             catalog, index, label, banner, inverted)
+            if banner:
+                # The banner closes after BANNER_MS; the main screen beneath it shows the
+                # object's label and coordinates.
+                wait_for_scene(emulator, settings, require_event=False)
+                screen, target, _ = emulator.capture()
+                validate_main_screen(screen, target, catalog, index, label)
             with Image.open(path) as image:
                 if image.size != run.SIZES[platform]:
                     raise AssertionError(f"Unexpected image size: {image.size}")
