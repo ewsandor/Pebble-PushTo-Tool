@@ -215,6 +215,35 @@ def apply_bright_star_types(rows):
     return rows
 
 
+# Force the type line of an object shown (True) or hidden (False), whatever the rule decides.
+TYPE_SHOWN_OVERRIDES = {}
+
+# Type -> word in a common name that already says the type, so the banner need not.
+_TYPE_WORDS = {"galaxy": "galax", "planetary_nebula": "planetary",
+               "globular_cluster": "globular", "nebula": "nebula"}
+
+
+def type_hidden(identifier, name, object_type):
+    """True if the banner should not print the type line: the object has a common name and
+    the name already says the type, or the type is "other" (a named oddity)."""
+    if identifier in TYPE_SHOWN_OVERRIDES:
+        return not TYPE_SHOWN_OVERRIDES[identifier]
+    name = name.strip()
+    if not name:
+        return False
+    if object_type == "other":
+        return True
+    word = _TYPE_WORDS.get(object_type)
+    return bool(word) and word in name.casefold()
+
+
+def apply_type_hiding(rows):
+    """Set the hide_type column of rows (1 or blank)."""
+    for row in rows:
+        row["hide_type"] = "1" if type_hidden(row["id"], row["name"], row["type"]) else ""
+    return rows
+
+
 def bright_stars():
     print("Fetching bright stars and IAU names...")
     rows = tap(
@@ -870,6 +899,8 @@ def write_catalog(filename, title, short_title, source, license_name, rows, hidd
                   hide_types=""):
     fields = ("id", "name", "ra_deg", "dec_deg", "pm_ra_mas_yr",
               "pm_dec_mas_yr", "mag", "type")
+    if any("hide_type" in row for row in rows):
+        fields += ("hide_type",)
     path = CATALOG_DIR / filename
     with path.open("w", encoding="utf-8", newline="") as output:
         # The catalog ID is permanent: it keys saved selections on the watch.
@@ -899,20 +930,20 @@ def main():
         "messier.csv", "Messier", "Messier",
         "NASA HEASARC Messier and NGC 2000.0 (NGC 5866 for M102); common names from OpenNGC and Wikipedia Messier object articles",
         "NGC 2000.0: Sky Publishing; OpenNGC CC-BY-SA-4.0; Wikipedia CC-BY-SA-4.0; scientific research only",
-        objects,
+        apply_type_hiding(objects),
     )
     write_catalog(
         "rasc_finest_ngc.csv", "RASC Finest NGC", "Finest NGC",
         "RASC Finest NGC checklist; NASA HEASARC NGC 2000.0; common names from the RASC checklist and OpenNGC",
         "RASC observing-program list; NGC 2000.0: Sky Publishing; OpenNGC CC-BY-SA-4.0; scientific research only",
-        finest_ngc, hidden=True,
+        apply_type_hiding(finest_ngc), hidden=True,
     )
     write_catalog(
         "caldwell.csv", "Caldwell", "Caldwell",
         "Caldwell list: Moore 1995 via OpenNGC and Wikipedia; NASA HEASARC NGC 2000.0; "
         "SIMBAD (CDS) for 4 positions",
         "NGC 2000.0: Sky Publishing; OpenNGC and Wikipedia CC-BY-SA-4.0; scientific research only",
-        caldwell_rows, hidden=True,
+        apply_type_hiding(caldwell_rows), hidden=True,
     )
     write_catalog(
         "constellations.csv", "IAU Constellations", "Constellations",

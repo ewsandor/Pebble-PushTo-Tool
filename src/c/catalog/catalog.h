@@ -33,6 +33,9 @@ typedef struct {
   char short_title[24];
 } Catalog;
 
+// FixedRecord.flags bit 0: do not print this object's type label (DESIGN §8.3).
+#define CATALOG_RECORD_TYPE_HIDDEN 0x01
+
 typedef struct {
   char id[32];
   char name[64];
@@ -45,6 +48,7 @@ typedef struct {
   AstroBodyKind body_kind;
   uint8_t body_index;
   uint8_t type;
+  bool type_hidden;
 } CatalogObject;
 
 bool catalog_init(void);

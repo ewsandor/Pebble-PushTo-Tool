@@ -96,6 +96,53 @@ class FetchCatalogTests(unittest.TestCase):
             self.assertEqual(by_id[identifier]["name"], "")
         self.assertEqual(by_id["M13"]["name"], "Hercules Cluster")
 
+    def test_type_line_hiding_rule(self):
+        hidden = fetch_catalogs.type_hidden
+        for identifier, name, kind in (
+                ("M31", "Andromeda Galaxy", "galaxy"), ("M65", "Leo Triplet Galaxies", "galaxy"),
+                ("M42", "Orion Nebula", "nebula"), ("NGC 1", "Big Planetary", "planetary_nebula"),
+                ("M13", "Great Globular Cluster", "globular_cluster"),
+                ("M24", "Sagittarius Star Cloud", "other")):
+            self.assertTrue(hidden(identifier, name, kind), name)
+        for identifier, name, kind in (
+                ("M57", "Ring Nebula", "planetary_nebula"), ("M13", "Hercules Cluster", "globular_cluster"),
+                ("M16", "Eagle Nebula", "open_cluster"), ("M45", "Pleiades", "open_cluster"),
+                ("M99", "Coma Pinwheel", "galaxy"), ("NGC 5128", "Centaurus A", "galaxy"),
+                ("M73", "Odd Asterism", "asterism"), ("M40", "Winnecke", "double_star"),
+                ("M2", "", "globular_cluster"), ("M40", "  ", "double_star"), ("X", "", "other")):
+            self.assertFalse(hidden(identifier, name, kind), name)
+        with patch.dict(fetch_catalogs.TYPE_SHOWN_OVERRIDES, {"M31": True, "M45": False}):
+            self.assertFalse(hidden("M31", "Andromeda Galaxy", "galaxy"))
+            self.assertTrue(hidden("M45", "Pleiades", "open_cluster"))
+
+    def test_hide_type_column_is_written_and_accepted(self):
+        rows = [fetch_catalogs.fixed_row("M31", "Andromeda Galaxy", 10, 41, object_type="galaxy"),
+                fetch_catalogs.fixed_row("M2", "", 323, -1, object_type="globular_cluster")]
+        fetch_catalogs.apply_type_hiding(rows)
+        self.assertEqual([row["hide_type"] for row in rows], ["1", ""])
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(fetch_catalogs, "CATALOG_DIR", Path(directory)):
+                fetch_catalogs.write_catalog("test.csv", "Test", "Test", "Source", "CC0", rows)
+            text = (Path(directory) / "test.csv").read_text(encoding="utf-8")
+            self.assertIn(",type,hide_type\n", text)
+            build_catalogs._compile_catalog(Path(directory) / "test.csv")
+
+    def test_committed_catalogs_follow_the_type_line_rule(self):
+        for filename in ("messier.csv", "rasc_finest_ngc.csv", "caldwell.csv"):
+            _, rows = read_catalog(filename)
+            for row in rows:
+                expected = "1" if fetch_catalogs.type_hidden(
+                    row["id"], row["name"], row["type"]) else ""
+                self.assertEqual(row["hide_type"], expected, (filename, row["id"]))
+                self.assertFalse(row["hide_type"] and not row["name"], row["id"])
+        _, stars = read_catalog("brightest_stars.csv")
+        self.assertNotIn("hide_type", stars[0])
+        by_id = {row["id"]: row for row in read_catalog("messier.csv")[1]}
+        self.assertEqual(by_id["M31"]["hide_type"], "1")
+        self.assertEqual(by_id["M42"]["hide_type"], "1")
+        for identifier in ("M57", "M13", "M45", "M16", "M92", "M40"):
+            self.assertEqual(by_id[identifier]["hide_type"], "", identifier)
+
     def test_brightest_star_types_are_curated(self):
         types = fetch_catalogs.BRIGHT_STAR_TYPES
         self.assertEqual(len(types), 18)

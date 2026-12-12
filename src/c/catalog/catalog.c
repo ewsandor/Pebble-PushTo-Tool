@@ -164,6 +164,7 @@ bool catalog_object(const Catalog *catalog, uint16_t index, CatalogObject *objec
     object->magnitude_known = magnitude != INT16_MIN;
     object->magnitude = magnitude / 100.0;
     object->type = record[14];
+    object->type_hidden = (record[15] & CATALOG_RECORD_TYPE_HIDDEN) != 0;
     id_offset = u16(record + 16);
     name_offset = u16(record + 18);
   } else {

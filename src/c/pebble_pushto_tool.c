@@ -494,9 +494,10 @@ static void schedule_event(void) {
   }
 }
 
-// Label of the current object's type, or "" if the catalog does not print it.
+// Label of the current object's type, or "" if the record or the catalog hides it.
 static const char *object_type_label(void) {
-  return catalog_type_hidden(&s_catalog, s_object.type) ? "" : l10n_object_type(s_object.type);
+  return s_object.type_hidden || catalog_type_hidden(&s_catalog, s_object.type) ?
+         "" : l10n_object_type(s_object.type);
 }
 
 static void update_display(void) {
@@ -601,8 +602,10 @@ static void update_display(void) {
     s_screen.banner_catalog = s_catalog.title;
     s_screen.banner_catalog_short = s_catalog.short_title;
     s_screen.banner_id = s_object.id;
-    s_screen.banner_name = s_object.name;
-    s_screen.banner_type = object_type_label();
+    // A named object shows its type above the ID; an unnamed one shows it in the name row.
+    const char *type_label = object_type_label();
+    s_screen.banner_name = s_object.name[0] ? s_object.name : type_label;
+    s_screen.banner_type = s_object.name[0] ? type_label : "";
     s_screen.banner_index = s_object_index + 1;
     s_screen.banner_count = s_catalog.count;
     if (!s_screen.no_coordinates && !s_working) {

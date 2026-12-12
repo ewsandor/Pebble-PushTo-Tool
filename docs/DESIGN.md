@@ -1232,6 +1232,8 @@ r_TEME --astro_satellite_equatorial--> RA, Dec of date, distance (AU) --astro_ho
    label is redundant (`# hide_types: star` for Brightest Stars). Records keep their types; an
    unknown type name fails the build. A `solar_system` catalog has the columns
    `id,name,kind,index,type`, where `type` is an object type name.
+   A fixed catalog may add a `hide_type` column: `1` hides that record's type line (§9.3), blank
+   or absent shows it; any other value fails the build, as does `1` on a record with no name.
    A missing common name is left blank. The build rejects a fixed-catalog name that equals an
    object type label (case-insensitive), because the watch shows the label itself (§9.3).
 
@@ -1287,7 +1289,8 @@ FixedRecord (20 bytes)            — provider = FIXED
   int16  pm_dec_mas_yr   μδ      (0 if n/a)
   int16  mag_cmag        V magnitude × 100; INT16_MIN = unknown
   uint8  type            object type code (below)
-  uint8  flags
+  uint8  flags           bit 0 TYPE_HIDDEN: do not print this record's type label (CSV `hide_type` = 1);
+                         bits 1–7 reserved, 0
   uint16 id_str          e.g. "M31", "alf CMa", "And"
   uint16 name_str        e.g. "Andromeda Galaxy", "Sirius", "Andromeda" (0 = none)
 
@@ -1379,7 +1382,13 @@ refactor, not a current extension API.
 | **Caldwell** | C1…C109 in Caldwell order (slug `caldwell`, hidden by default). The Caldwell number is not stored. | ID = parent-catalog designation without zero padding (`NGC 188`, `IC 342`); name = the RASC Finest NGC name if the object is in that list, else the common name from the **Wikipedia** article "Caldwell catalogue" (revision 1383500944, CC-BY-SA-4.0, converted to ASCII), else blank; three Wikipedia names are replaced in `CALDWELL_NAMES` (Double Cluster, R Coronae Australis Nebula, Southern Pleiades) because the originals join several names or contain abbreviations; J2000 position; V magnitude; type. **Four objects are not in NGC/IC**: C9 `Sh2-155` Cave Nebula, C14 `NGC 869/884` Double Cluster (the mean direction of the two clusters), C41 `Mel 25` Hyades and C99 `C99` Coalsack Nebula; their positions come from SIMBAD (CDS; its CfA mirror when CDS is down), the magnitude from the OpenNGC addendum where present (otherwise unknown). **C37 is NGC 6885**, **C49 is NGC 2237** (Rosette Nebula) and **C50 is NGC 2244** (the cluster in it), as in Moore's list; OpenNGC tags NGC 6882 (the same cluster complex), NGC 2238 and NGC 2239 (a duplicate of NGC 2244). | The C-number list from **OpenNGC** v20260501 (CC-BY-SA-4.0), pinned and cross-checked against the hard-coded table in `tools/fetch_catalogs.py`, which fails on any mismatch. Wikipedia's C-number list is also checked against the table and agrees for all 109. Positions, magnitudes and types of NGC/IC objects use the same rules and sources as RASC Finest NGC (**NASA HEASARC NGC 2000.0**, magnitude falling back to OpenNGC V), so objects in both catalogs are identical. Every position is also checked against SIMBAD (CDS, via its CfA mirror when CDS is down) and OpenNGC; the tool fails if one is more than 1° from SIMBAD. |
 | **IAU Constellations** | All 88, alphabetical by Latin name | ID = IAU 3-letter abbreviation; name = Latin name; center | **IAU** official boundaries (Delporte 1930), as digitized by Davenhall & Leggett (1989), CDS VizieR VI/49. The center is the **area centroid on the sphere of the J2000 boundary polygon**, computed by the tool. **Serpens** uses the centroid of **Serpens Caput**, the larger part (ID `Ser`, 88 entries in total). |
 
-A missing common name is stored blank, not as the type label. The watch prints the type label
+A missing common name is stored blank, not as the type label. In Messier, RASC Finest NGC and
+Caldwell, `type_hidden()` in `tools/fetch_catalogs.py` sets `hide_type` when the name is non-blank
+and already says the type: a galaxy named with "galax", a planetary nebula with "planetary", a
+globular cluster with "globular", a nebula with "nebula", or any named `other` object. All other
+objects keep the type line (open clusters, "Ring Nebula", "Hercules Cluster", "Eagle Nebula",
+"Centaurus A"). `TYPE_SHOWN_OVERRIDES` forces a show or hide for one ID. Messier: 29 named
+objects hide the type, 32 show it; RASC Finest NGC 22 and 28; Caldwell 32 and 30. The watch prints the type label
 itself where it is useful and the catalog does not hide it (§9.2, §9.3). Brightest Stars hides
 `star`, Solar System hides `planet`, `moon` and `star`, and IAU Constellations hides
 `constellation` (`# hide_types:`, §8.2).
@@ -1507,9 +1516,9 @@ migration costs six `persist_exists` calls. `test/astro/test_selection.c` covers
 | Row | Content | Font |
 |---|---|---|
 | Title | Catalog title (left); position in the catalog, e.g. `31 / 110` (right). On round screens the title is centered with the position below it | Gothic 18 Bold, 14 Bold if needed |
-| Type | Object type label (§8.3); empty if the catalog hides the type | Gothic 24 (emery, gabbro) or Gothic 18 |
+| Type | Object type label (§8.3); empty if hidden or if the object has no common name (the label is then in the name row) | Gothic 24 (emery, gabbro) or Gothic 18 |
 | ID | Catalog ID, or the common name if there is no ID | Largest fitted font, beginning with Bitham 42 Bold |
-| Name | Common name; up to two lines; empty if there is none | Largest fitted Gothic 28, 24 or 18 Bold, then ellipsis |
+| Name | Common name, or the type label if there is no name and the type is not hidden; up to two lines | Largest fitted Gothic 28, 24 or 18 Bold, then ellipsis |
 | Preview (emery and gabbro only) | Whole-degree azimuth and elevation, plus magnitude when enabled and known, e.g. `AZ 123°  EL -4°  MAG 5.2`, at the bottom edge; hidden when current coordinates are unavailable | Fitted Gothic 18 or 14 |
 
 * The banner is shown for 1.5 s after the object or catalog changes, then dismissed by a timer.
@@ -1521,6 +1530,10 @@ migration costs six `persist_exists` calls. `test/astro/test_selection.c` covers
   Bold and then falls back to the catalog's short title (`# short_title:`) if it does not fit.
 * The ID uses the largest font that fits the width. The name uses the largest font whose wrapped
   text fits its two-line row, then ends with an ellipsis.
+* The type row is shown only when the name does not already say it. An object with a common name
+  shows the type above the ID unless the catalog (§8.2) or the record (`hide_type`) hides it; an
+  object with no common name shows the type label in the name row, in the name font, with the type
+  row empty.
 * The type label is not in the catalog data: it comes from the object's type code through `l10n`
   (§11) and is left out when the catalog hides the type (§8.2). In Brightest Stars, Sirius shows
   no type line, Rigel shows "Double star"; in Solar System, Mars shows none and Ceres shows
@@ -1720,10 +1733,11 @@ footer or temperature (§9.4); aplite is not supported (§3.2).
 
 ![Banner on all platforms](images/sheets/banner.png)
 
-![Banner rows with the object type, on emery and flint](images/sheets/banner_object_type.png)
+![Banner rows with the object type, on emery, gabbro and flint](images/sheets/banner_object_type.png)
 
-The second sheet is a mockup with sample values: it shows the type row above the ID, the name
-rows and the preview at the bottom.
+The second sheet is captured from the emulator with the real catalogs: the type row above the ID
+when the name does not already say it, the type in the name row for an object without a common
+name, and the preview at the bottom.
 
 **0.01° mode**
 

@@ -86,6 +86,25 @@ class CatalogBuilderTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unknown object type 'comet'"):
             mask("# hide_types: star, comet\n")
 
+    def test_hide_type_column_sets_the_record_flag(self):
+        text = HEADER.rstrip("\n") + ",hide_type\n"
+        pack = self.build(text + "A,Andromeda Galaxy,1,0,,,,galaxy,1\nB,Other,2,0,,,,galaxy,\n"
+                          "C,,3,0,,,,galaxy,\n")
+        offset = struct.unpack_from("<IIBBH", pack, 8)[0]
+        records = struct.unpack_from("<HHIIHHHH", pack, offset)[2]
+        flags = [struct.unpack_from("<iihhhBBHH", pack, offset + records + 20 * i)[6]
+                 for i in range(3)]
+        self.assertEqual(flags, [builder.TYPE_HIDDEN, 0, 0])
+        self.assertEqual(builder.TYPE_HIDDEN, 1)
+        # An absent column leaves every flag clear.
+        pack = self.build(HEADER + "A,Andromeda Galaxy,1,0,,,,galaxy\n")
+        self.assertEqual(struct.unpack_from("<iihhhBBHH", pack, offset + records)[6], 0)
+        for bad in ("2", "0", "yes"):
+            with self.assertRaisesRegex(ValueError, "hide_type must be 1 or blank"):
+                self.build(text + f"A,Andromeda Galaxy,1,0,,,,galaxy,{bad}\n")
+        with self.assertRaisesRegex(ValueError, "hides its type but has no name"):
+            self.build(text + "A,,1,0,,,,galaxy,1\n")
+
     def test_rejects_a_name_equal_to_a_type_label(self):
         with self.assertRaisesRegex(ValueError, "type label"):
             self.build(HEADER + "A,globular CLUSTER,1,0,,,,globular_cluster\n")

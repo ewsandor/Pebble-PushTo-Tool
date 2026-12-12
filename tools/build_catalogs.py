@@ -22,6 +22,8 @@ FIXED_RECORD = struct.Struct("<iihhhBBHH")
 # kind, index, ID offset, name offset, object type
 BODY_RECORD = struct.Struct("<BBHHB9x")
 UNKNOWN_MAGNITUDE = -32768
+# FixedRecord.flags bit 0: do not print the type label for this record (CSV `hide_type` = 1).
+TYPE_HIDDEN = 0x01
 PROVIDERS = {"fixed": 0, "solar_system": 1}
 BODY_KINDS = {"sun": 0, "moon": 1, "planet": 2, "pluto": 3, "minor": 4}
 CATALOG_FLAGS = {"bypass_filters": 0x01, "fast_mover": 0x02}
@@ -213,10 +215,16 @@ def _compile_catalog(path):
             object_type = row.get("type", "").strip()
             if object_type not in OBJECT_TYPES:
                 raise ValueError(f"{path}: unknown object type {object_type!r}")
+            hide_type = row.get("hide_type", "").strip()
+            if hide_type not in ("", "1"):
+                raise ValueError(f"{path}: hide_type must be 1 or blank in row {row_number}")
+            if hide_type == "1" and not name:
+                raise ValueError(f"{path}: row {row_number} hides its type but has no name")
             records.extend(record_format.pack(
                 round(ra * 3600000), round(dec * 3600000),
                 round(pm_ra), round(pm_dec), round(mag * 100),
-                OBJECT_TYPES[object_type], 0, id_offset, name_offset))
+                OBJECT_TYPES[object_type], TYPE_HIDDEN if hide_type == "1" else 0,
+                id_offset, name_offset))
         else:
             kind = row.get("kind", "").strip()
             if kind not in BODY_KINDS:
