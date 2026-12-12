@@ -55,19 +55,6 @@ typedef struct {
   AstroBodyPosition position;
 } PositionCache;
 
-/* A Solar System cache entry (DESIGN §12.2): PositionCache flattened, with the flags in one byte,
- * so an entry takes 40 B instead of 48 B. Every value is stored unchanged. */
-typedef struct {
-  AstroEquatorial equatorial;
-  double magnitude;
-  time_t calculated;
-  uint16_t element_age_days;
-  bool valid : 1;
-  bool magnitude_known : 1;
-  bool outside_minor_epochs : 1;
-} SolarCacheEntry;
-_Static_assert(sizeof(SolarCacheEntry) <= 40, "Solar System cache entry grew");
-
 typedef struct {
   AstroEventPositions positions;
   AstroObserver observer;
@@ -119,7 +106,7 @@ static AppTimer *s_load_timer;
 static bool s_loading_banner;
 static uint16_t s_object_index;
 static bool s_object_valid;
-static SolarCacheEntry s_solar_cache[SOLAR_CACHE_SIZE];
+static PositionCache s_solar_cache[SOLAR_CACHE_SIZE];
 static PositionCache s_current;
 static AstroHorizontal s_horizontal;
 static bool s_horizontal_valid;
@@ -264,12 +251,12 @@ static AstroEphemeris *ephemeris(void) {
 }
 
 // The cached position of Solar System entry `index` of `catalog`, or NULL if it has no slot.
-static SolarCacheEntry *solar_cache_slot(const Catalog *catalog, uint32_t index) {
+static PositionCache *solar_cache_slot(const Catalog *catalog, uint32_t index) {
   return catalog == &s_catalog && catalog->provider == CATALOG_SOLAR_SYSTEM &&
          index < SOLAR_CACHE_SIZE ? &s_solar_cache[index] : NULL;
 }
 
-static bool solar_cached(const SolarCacheEntry *cache, const CatalogObject *object, time_t now) {
+static bool solar_cached(const PositionCache *cache, const CatalogObject *object, time_t now) {
   return cache->valid && now >= cache->calculated &&
          now - cache->calculated < (time_t)position_validity(object);
 }
@@ -277,15 +264,9 @@ static bool solar_cached(const SolarCacheEntry *cache, const CatalogObject *obje
 static bool apparent_for(const Catalog *catalog, const CatalogObject *object,
                          uint16_t index, time_t now, AstroBodyPosition *result) {
   if (!clock_valid(now)) return false;
-  SolarCacheEntry *cache = solar_cache_slot(catalog, index);
+  PositionCache *cache = solar_cache_slot(catalog, index);
   if (cache && solar_cached(cache, object, now)) {
-    *result = (AstroBodyPosition){
-      .equatorial = cache->equatorial,
-      .magnitude = cache->magnitude,
-      .magnitude_known = cache->magnitude_known,
-      .outside_minor_epochs = cache->outside_minor_epochs,
-      .element_age_days = cache->element_age_days,
-    };
+    *result = cache->position;
     return true;
   }
   time_t start_s, end_s;
@@ -298,15 +279,7 @@ static bool apparent_for(const Catalog *catalog, const CatalogObject *object,
   if (cache) {
     time_ms(&end_s, &end_ms);
     if ((end_s - start_s) * 1000 + end_ms - start_ms > WORKING_THRESHOLD_MS) s_slow_positions = true;
-    *cache = (SolarCacheEntry){
-      .equatorial = result->equatorial,
-      .magnitude = result->magnitude,
-      .calculated = now,
-      .element_age_days = result->element_age_days,
-      .valid = true,
-      .magnitude_known = result->magnitude_known,
-      .outside_minor_epochs = result->outside_minor_epochs,
-    };
+    *cache = (PositionCache){.valid = true, .calculated = now, .position = *result};
   }
   return true;
 }
@@ -798,7 +771,7 @@ static SearchStatus find_object(const Catalog *catalog, uint16_t start, int dire
       .magnitude = result->object.magnitude,
       .magnitude_known = result->object.magnitude_known,
     };
-    const SolarCacheEntry *slot = solar_cache_slot(catalog, (uint32_t)candidate_index);
+    const PositionCache *slot = solar_cache_slot(catalog, (uint32_t)candidate_index);
     if (s_search_yield && slot && !solar_cached(slot, &result->object, now)) {
       // Calculate one uncached position per pass so button releases can cancel held steps.
       if (s_search_calculated) {
@@ -873,7 +846,7 @@ static NOINLINE bool prefetch_neighbour(void) {
     uint16_t index = (s_object_index + (step ? s_catalog.count - 1 : 1)) % s_catalog.count;
     CatalogObject object;
     AstroBodyPosition position;
-    const SolarCacheEntry *slot = solar_cache_slot(&s_catalog, index);
+    const PositionCache *slot = solar_cache_slot(&s_catalog, index);
     if (!slot || index == s_object_index) continue;
     if (!catalog_object(&s_catalog, index, &object)) return false;
     if (solar_cached(slot, &object, now)) continue;
@@ -1210,7 +1183,7 @@ static NOINLINE bool step_may_be_slow(int direction) {
   for (uint16_t step = 1; step <= (filtered ? s_catalog.count : 1); ++step) {
     uint16_t index = (s_object_index + direction * step + s_catalog.count * 2) % s_catalog.count;
     CatalogObject object;
-    const SolarCacheEntry *slot = solar_cache_slot(&s_catalog, index);
+    const PositionCache *slot = solar_cache_slot(&s_catalog, index);
     if (!slot || !catalog_object(&s_catalog, index, &object) ||
         !solar_cached(slot, &object, now)) {
       return true;

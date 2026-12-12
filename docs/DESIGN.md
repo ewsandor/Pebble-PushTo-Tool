@@ -758,10 +758,8 @@ Time arguments are **JD(UT)** for Earth rotation and **JDE(TT)** for ephemerides
 ### 7.1 Pointing pipeline (two-rate)
 
 The expensive part, the apparent RA/Dec, changes slowly. The app coordinator caches the selected
-object's apparent position and uses a separate 14-entry solar-system cache. Its entries
-(`SolarCacheEntry`, 40 B instead of 48 B) hold the apparent RA/Dec, distance and magnitude as
-doubles, the calculation time, the minor-planet element age and three one-bit flags; every value is
-stored unchanged, so a cache hit is bit-identical to the calculation (§7.9). After a Solar System
+object's apparent position and uses a separate 14-entry solar-system cache (48 B entries, doubles
+as computed, so a cache hit is bit-identical to the calculation; §7.9). After a Solar System
 selection settles, an idle prefetch computes the positions of the next and previous catalog
 entries (raw neighbours, filters not applied) into that cache, one per timer callback, so the next
 single step is normally a cache hit. It starts 300 ms after the selection (100 ms without
@@ -1144,7 +1142,8 @@ satellite's Az/El. No formatted value changed: Az and El at 0.1° and 0.01°, th
 degrees, magnitudes at 0.1 and rise/set times to the minute. The term is negligible against the
 0.002° ephemeris share and the constants above.
 
-**Solar System cache (issue #120): no error.** The cache keeps every value as computed (§7.1). A
+**Solar System cache (issue #120): no error.** The cache keeps every value as computed (§7.1).
+Repacking only its flags (40 B entries) saved 48 B of heap and was not kept, for simpler code. A
 float cache (RA, Dec, distance and magnitude as float32, 28 B entries) was measured and rejected:
 float rounding is at most 1.37·10⁻⁵° in RA (ulp 2⁻²¹ rad for RA ≥ 4 rad), 3.4·10⁻⁶° in Dec,
 6·10⁻⁸ relative in distance (6·10⁻⁸° of lunar parallax) and 9.5·10⁻⁷ in magnitude, but azimuth
@@ -2419,30 +2418,25 @@ to `__indirect_call` and to `resource_load_byte_range` has the same depth as bef
 no longer store their text: an error prints `ASTRO_ERROR` (or `ASTRO_ERROR <code>`) after the SDK's
 `file.c:line` (§5.5), which removes about 50 message strings. (B) Debug builds pass an empty file
 name and line 0, which removes the file-name strings and line arguments. (C) The Solar System cache
-entry shrinks from 48 B to 40 B (§7.1): `.bss` falls by 112 B, and the field-wise copies add 64–72 B
-of `.text`. (D) The label, azimuth and elevation move into the main-screen side of the
+is unchanged: lossy entries failed §7.9, and a flag repack (48 B) was not kept. (D) The label, azimuth and elevation move into the main-screen side of the
 `ScreenState` union (§9.3): each of the three buffers shrinks from 416 B to 288 B (`.bss` −384 B),
 and `update_display` grows by 48 B. Release, LTO, SDK 4.44, against `main` 10574ce
 (text/data/bss; free heap at load after each step):
 
-| Platform | Before | After (A–D) | Free heap before | A + B | + C | + D |
+| Platform | Before | After (A, B, D) | Free heap before | A + B | + C (not kept) | Final (A, B, D) |
 |---|---:|---:|---:|---:|---:|---:|
-| flint | 53,578/304/3,312 B | 50,927/304/2,816 B | 8,342 B | 11,105 B | 11,153 B | 11,489 B |
-| basalt, diorite | 53,474/304/3,308 B | 50,823/304/2,812 B | 8,450 B | 11,213 B | 11,261 B | 11,597 B |
-| chalk | 53,117/304/3,316 B | 50,458/304/2,820 B | 8,799 B | 11,562 B | 11,610 B | 11,954 B |
-| emery | 61,075/556/3,376 B | 58,369/556/2,880 B | 66,065 B | 68,875 B | 68,915 B | 69,267 B |
-| gabbro | 60,982/556/3,416 B | 58,268/556/2,920 B | 66,118 B | 68,928 B | 68,968 B | 69,328 B |
+| flint | 53,578/304/3,312 B | 50,863/304/2,928 B | 8,342 B | 11,105 B | 11,153 B | 11,441 B |
+| basalt, diorite | 53,474/304/3,308 B | 50,759/304/2,924 B | 8,450 B | 11,213 B | 11,261 B | 11,549 B |
+| chalk | 53,117/304/3,316 B | 50,394/304/2,932 B | 8,799 B | 11,562 B | 11,610 B | 11,906 B |
+| emery | 61,075/556/3,376 B | 58,297/556/2,992 B | 66,065 B | 68,875 B | 68,915 B | 69,227 B |
+| gabbro | 60,982/556/3,416 B | 58,196/556/3,032 B | 66,118 B | 68,928 B | 68,968 B | 69,288 B |
 
-Debug (non-LTO), free heap at load before → after B → C → D: flint 3,160 → 3,224 → 3,272 →
-3,664 B; basalt and diorite 3,268 → 3,332 → 3,380 → 3,772 B; chalk 3,748 → 3,812 → 3,860 →
-4,252 B; emery 60,912 → 61,008 → 61,056 → 61,448 B; gabbro 61,072 → 61,168 → 61,216 → 61,608 B.
-B saves only 64–96 B of `.text`: each call still passes a file-name
-pointer and a line number, now to one shared empty string and 0. Stack (`pebble-stack` static
-analysis, release LTO, flint and emery): `apparent_for` falls from 104 B to 64 B and
-`calculate_position` from 72 B to 64 B, so the chains to `__indirect_call` shrink by 40–48 B
-(flint and emery: 840 B to 800 B from `navigation_pressed`, 976/960 B to 928/912 B from `main`) and
-the chains to `resource_load_byte_range` are unchanged or 8 B shorter. D leaves every chain
-unchanged; `canvas_update` is 272 B and `update_display` 104 B on emery.
+Debug (non-LTO), free heap at load, before → final: flint 3,160 → 3,616 B; basalt and diorite
+3,268 → 3,724 B; chalk 3,748 → 4,204 B; emery 60,912 → 61,400 B; gabbro 61,072 → 61,560 B.
+B saves only 64–96 B of `.text`: each call still passes a file-name pointer and a line number, now
+to one shared empty string and 0. Stack (`pebble-stack` static analysis, release LTO, flint and
+emery) is unchanged from 10574ce: 840 B to `__indirect_call`, 352/392 B to
+`resource_load_byte_range`, deepest chain 1,036/1,060 B; `canvas_update` falls to 272 B.
 
 ### 12.3 Power
 
