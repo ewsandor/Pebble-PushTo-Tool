@@ -466,6 +466,14 @@ Pebble-PushTo-Tool/
   is **east-positive** throughout. Meeus uses west-positive, and every conversion point documents
   this.
 * No heap allocation in `astro/`. The app allocates only at window load.
+* Logging goes through `ASTRO_LOG` and `ASTRO_LOG_CODE` (`src/c/logging.h`). Debug builds print
+  every message, errors with the prefix `ASTRO_ERROR`, without the file name and line (`pebble
+  logs` shows `:0>`); a module can opt back in with `#define ASTRO_LOG_FILE_LINE` before it
+  includes the header. Release builds print only errors and drop their text: `ASTRO_ERROR`, or
+  `ASTRO_ERROR <code>` for `ASTRO_LOG_CODE` (an AppMessage, dictionary or persist result), after
+  the SDK's `file.c:line`, which identifies the call. Every message text in `src/c` is unique
+  (`test/tools/test_log_messages.py`), so a debug line names its call site. The emulator runner
+  detects errors by the `ASTRO_ERROR` marker in both builds.
 
 ---
 
@@ -750,7 +758,10 @@ Time arguments are **JD(UT)** for Earth rotation and **JDE(TT)** for ephemerides
 ### 7.1 Pointing pipeline (two-rate)
 
 The expensive part, the apparent RA/Dec, changes slowly. The app coordinator caches the selected
-object's apparent position and uses a separate 14-entry solar-system cache. After a Solar System
+object's apparent position and uses a separate 14-entry solar-system cache. Its entries
+(`SolarCacheEntry`, 40 B instead of 48 B) hold the apparent RA/Dec, distance and magnitude as
+doubles, the calculation time, the minor-planet element age and three one-bit flags; every value is
+stored unchanged, so a cache hit is bit-identical to the calculation (§7.9). After a Solar System
 selection settles, an idle prefetch computes the positions of the next and previous catalog
 entries (raw neighbours, filters not applied) into that cache, one per timer callback, so the next
 single step is normally a cache hit. It starts 300 ms after the selection (100 ms without
@@ -1132,6 +1143,22 @@ SGP4 (Vallado's vectors) 3.6·10⁻¹² km in position and 3.6·10⁻¹⁵ km/s 
 satellite's Az/El. No formatted value changed: Az and El at 0.1° and 0.01°, the banner's whole
 degrees, magnitudes at 0.1 and rise/set times to the minute. The term is negligible against the
 0.002° ephemeris share and the constants above.
+
+**Solar System cache (issue #120): no error.** The cache keeps every value as computed (§7.1). A
+float cache (RA, Dec, distance and magnitude as float32, 28 B entries) was measured and rejected:
+float rounding is at most 1.37·10⁻⁵° in RA (ulp 2⁻²¹ rad for RA ≥ 4 rad), 3.4·10⁻⁶° in Dec,
+6·10⁻⁸ relative in distance (6·10⁻⁸° of lunar parallax) and 9.5·10⁻⁷ in magnitude, but azimuth
+divides the sky error by cos El. Against double entries over 1950–2100 (14,857 dates, the 14
+Solar System entries, 12 observers, refraction on and off; 5·10⁶ samples per build) it moved Az by
+up to 0.0088° (0.0032° below El 89°) and El by 1.4·10⁻⁵° in the full build (0.033° and 0.64° in the
+low-memory build, where a perturbation crossed the refraction cut-off), and changed 1,776 azimuths
+and 1,034 elevations at 0.01°, 208 and 97 at 0.1°, 24 banner degrees and 4 refresh intervals (full
+build; the low-memory build is similar). A 32-bit fixed-point RA/Dec (float distance and magnitude)
+stays below 7.5·10⁻⁵° in Az and 9.2·10⁻⁸° in El but still changed 19 (full) and 20 (low-memory)
+values at 0.01° and one banner degree, so it was rejected too: any lossy entry
+changes a displayed digit with a probability of about 2Δ/resolution per value. Rates, error
+estimates and rise/set do not amplify the cache: rise/set samples call the ephemeris directly, and
+the error estimate reads only the distance and the exact element age.
 
 The displayed digits always have the resolution the user chose (§9.6); the budget does not change
 them. It decides how often the position is recomputed (§6.2) and when the error is shown next to
@@ -1699,16 +1726,17 @@ it on again is unreliable, so "phone out of reach" is a phone that ignores reque
 **Screen state and transitions.** The coordinator (`update_display`) fills one `ScreenState`
 (`src/c/ui/main_window.h`) and passes it to `ui_update`, which copies it by value into one of two
 `s_snapshots` so the outgoing screen can still be drawn while the next is built. A screen is
-drawn either as the main screen or as a banner, so the two share storage in a union: the error
-markers, rise/set and magnitude are valid only while `banner` is false, the banner text (catalog
-title, short title, ID, name, AZ/EL preview) only while it is true, and a banner's
-`banner_message` (128 B) shares storage with the object texts (`has_message` says which). The
-label, azimuth and elevation stay outside the union: `test/emulator/store_screenshots.py` reads
-them from a banner capture. The strings are copied in, so a snapshot is a struct copy and holds no
-pointers except to static `l10n` strings (`reason`, `banner_type`). The three `ScreenState`
-buffers (the coordinator's, the shown screen and the one a transition replaces) are 416 B each.
-The `TEST_SCREEN` and `TEST_DETAIL` capture lines print the markers, rise/set and magnitude as
-empty while a banner is shown (no acceptance case reads them then). Durations and curves of the four transitions are in the
+drawn either as the main screen or as a banner, so the two share storage in a union: the label,
+azimuth, elevation, error markers, rise/set and magnitude are valid only while `banner` is false
+(`update_display` fills them only then), the banner text (catalog title, short title, ID, name,
+AZ/EL preview) only while it is true, and a banner's `banner_message` (128 B) shares storage with
+the object texts (`has_message` says which). The strings are copied in, so a snapshot is a struct
+copy and holds no pointers except to static `l10n` strings (`reason`, `banner_type`). The three
+`ScreenState` buffers (the coordinator's, the shown screen and the one a transition replaces) are
+288 B each (416 B before issue #120 moved the label and coordinates into the union). The
+`TEST_SCREEN` and `TEST_DETAIL` capture lines print the label, coordinates, markers, rise/set and
+magnitude as empty while a banner is shown; `test/emulator/store_screenshots.py` checks a banner
+scene's label and coordinates on the main screen after the banner closes. Durations and curves of the four transitions are in the
 `s_transition_timing` table; the runtime "animations" setting still turns them off.
 
 ### 9.4 Main screen — Pebble 2 Duo (flint, 144×168) and Round 2 (gabbro, 260×260)
@@ -2386,6 +2414,35 @@ reason is a pointer. Release, LTO, SDK 4.44, against `main` 85e20f8:
 Stack (`pebble-stack` static analysis, release LTO, flint and emery) is unchanged: every chain
 to `__indirect_call` and to `resource_load_byte_range` has the same depth as before, and
 `canvas_update` stays at 336 B.
+
+**Smaller logs, Solar System cache and screen state (issue #120).** (A) Release builds keep only error logs and
+no longer store their text: an error prints `ASTRO_ERROR` (or `ASTRO_ERROR <code>`) after the SDK's
+`file.c:line` (§5.5), which removes about 50 message strings. (B) Debug builds pass an empty file
+name and line 0, which removes the file-name strings and line arguments. (C) The Solar System cache
+entry shrinks from 48 B to 40 B (§7.1): `.bss` falls by 112 B, and the field-wise copies add 64–72 B
+of `.text`. (D) The label, azimuth and elevation move into the main-screen side of the
+`ScreenState` union (§9.3): each of the three buffers shrinks from 416 B to 288 B (`.bss` −384 B),
+and `update_display` grows by 48 B. Release, LTO, SDK 4.44, against `main` 10574ce
+(text/data/bss; free heap at load after each step):
+
+| Platform | Before | After (A–D) | Free heap before | A + B | + C | + D |
+|---|---:|---:|---:|---:|---:|---:|
+| flint | 53,578/304/3,312 B | 50,927/304/2,816 B | 8,342 B | 11,105 B | 11,153 B | 11,489 B |
+| basalt, diorite | 53,474/304/3,308 B | 50,823/304/2,812 B | 8,450 B | 11,213 B | 11,261 B | 11,597 B |
+| chalk | 53,117/304/3,316 B | 50,458/304/2,820 B | 8,799 B | 11,562 B | 11,610 B | 11,954 B |
+| emery | 61,075/556/3,376 B | 58,369/556/2,880 B | 66,065 B | 68,875 B | 68,915 B | 69,267 B |
+| gabbro | 60,982/556/3,416 B | 58,268/556/2,920 B | 66,118 B | 68,928 B | 68,968 B | 69,328 B |
+
+Debug (non-LTO), free heap at load before → after B → C → D: flint 3,160 → 3,224 → 3,272 →
+3,664 B; basalt and diorite 3,268 → 3,332 → 3,380 → 3,772 B; chalk 3,748 → 3,812 → 3,860 →
+4,252 B; emery 60,912 → 61,008 → 61,056 → 61,448 B; gabbro 61,072 → 61,168 → 61,216 → 61,608 B.
+B saves only 64–96 B of `.text`: each call still passes a file-name
+pointer and a line number, now to one shared empty string and 0. Stack (`pebble-stack` static
+analysis, release LTO, flint and emery): `apparent_for` falls from 104 B to 64 B and
+`calculate_position` from 72 B to 64 B, so the chains to `__indirect_call` shrink by 40–48 B
+(flint and emery: 840 B to 800 B from `navigation_pressed`, 976/960 B to 928/912 B from `main`) and
+the chains to `resource_load_byte_range` are unchanged or 8 B shorter. D leaves every chain
+unchanged; `canvas_update` is 272 B and `update_display` 104 B on emery.
 
 ### 12.3 Power
 

@@ -55,6 +55,19 @@ typedef struct {
   AstroBodyPosition position;
 } PositionCache;
 
+/* A Solar System cache entry (DESIGN §12.2): PositionCache flattened, with the flags in one byte,
+ * so an entry takes 40 B instead of 48 B. Every value is stored unchanged. */
+typedef struct {
+  AstroEquatorial equatorial;
+  double magnitude;
+  time_t calculated;
+  uint16_t element_age_days;
+  bool valid : 1;
+  bool magnitude_known : 1;
+  bool outside_minor_epochs : 1;
+} SolarCacheEntry;
+_Static_assert(sizeof(SolarCacheEntry) <= 40, "Solar System cache entry grew");
+
 typedef struct {
   AstroEventPositions positions;
   AstroObserver observer;
@@ -106,7 +119,7 @@ static AppTimer *s_load_timer;
 static bool s_loading_banner;
 static uint16_t s_object_index;
 static bool s_object_valid;
-static PositionCache s_solar_cache[SOLAR_CACHE_SIZE];
+static SolarCacheEntry s_solar_cache[SOLAR_CACHE_SIZE];
 static PositionCache s_current;
 static AstroHorizontal s_horizontal;
 static bool s_horizontal_valid;
@@ -251,12 +264,12 @@ static AstroEphemeris *ephemeris(void) {
 }
 
 // The cached position of Solar System entry `index` of `catalog`, or NULL if it has no slot.
-static PositionCache *solar_cache_slot(const Catalog *catalog, uint32_t index) {
+static SolarCacheEntry *solar_cache_slot(const Catalog *catalog, uint32_t index) {
   return catalog == &s_catalog && catalog->provider == CATALOG_SOLAR_SYSTEM &&
          index < SOLAR_CACHE_SIZE ? &s_solar_cache[index] : NULL;
 }
 
-static bool solar_cached(const PositionCache *cache, const CatalogObject *object, time_t now) {
+static bool solar_cached(const SolarCacheEntry *cache, const CatalogObject *object, time_t now) {
   return cache->valid && now >= cache->calculated &&
          now - cache->calculated < (time_t)position_validity(object);
 }
@@ -264,9 +277,15 @@ static bool solar_cached(const PositionCache *cache, const CatalogObject *object
 static bool apparent_for(const Catalog *catalog, const CatalogObject *object,
                          uint16_t index, time_t now, AstroBodyPosition *result) {
   if (!clock_valid(now)) return false;
-  PositionCache *cache = solar_cache_slot(catalog, index);
+  SolarCacheEntry *cache = solar_cache_slot(catalog, index);
   if (cache && solar_cached(cache, object, now)) {
-    *result = cache->position;
+    *result = (AstroBodyPosition){
+      .equatorial = cache->equatorial,
+      .magnitude = cache->magnitude,
+      .magnitude_known = cache->magnitude_known,
+      .outside_minor_epochs = cache->outside_minor_epochs,
+      .element_age_days = cache->element_age_days,
+    };
     return true;
   }
   time_t start_s, end_s;
@@ -279,7 +298,15 @@ static bool apparent_for(const Catalog *catalog, const CatalogObject *object,
   if (cache) {
     time_ms(&end_s, &end_ms);
     if ((end_s - start_s) * 1000 + end_ms - start_ms > WORKING_THRESHOLD_MS) s_slow_positions = true;
-    *cache = (PositionCache){.valid = true, .calculated = now, .position = *result};
+    *cache = (SolarCacheEntry){
+      .equatorial = result->equatorial,
+      .magnitude = result->magnitude,
+      .calculated = now,
+      .element_age_days = result->element_age_days,
+      .valid = true,
+      .magnitude_known = result->magnitude_known,
+      .outside_minor_epochs = result->outside_minor_epochs,
+    };
   }
   return true;
 }
@@ -452,7 +479,7 @@ static void event_callback(void *context) {
       s_event_timer = app_timer_register(1, event_callback, NULL);
       if (!s_event_timer) {
         s_event_calculated = time(NULL);
-        ASTRO_LOG(APP_LOG_LEVEL_ERROR, "Could not schedule rise/set calculation");
+        ASTRO_LOG(APP_LOG_LEVEL_ERROR, "Could not schedule next rise/set sample");
       }
       return;
     }
@@ -514,7 +541,8 @@ static void update_display(void) {
   s_screen.flashlight = s_flashlight_on;
   s_screen.animate = s_settings.animations;
   s_screen.reason = "";
-  // The error markers, rise/set and magnitude share storage with the banner text in ScreenState.
+  // The label, coordinates, error markers, rise/set and magnitude share storage with the banner
+  // text in ScreenState.
   bool main_text = !s_banner_active;
   if (s_settings.show_time && clock_valid(now)) {
     format_time(s_screen.clock, sizeof(s_screen.clock), now);
@@ -526,7 +554,7 @@ static void update_display(void) {
     snprintf(s_screen.temperature + length, sizeof(s_screen.temperature) - length, DEG "%c",
              s_temperature_unit ? 'F' : 'C');
   }
-  if (s_object_valid) {
+  if (main_text && s_object_valid) {
     // Without a common name, the type label stands in for it unless the catalog hides it.
     const char *shown_name = s_object.name[0] ? s_object.name : object_type_label();
     if (s_settings.label_mode == 0) {
@@ -565,23 +593,25 @@ static void update_display(void) {
     s_screen.icon = STATUS_ICON_LOCATION;
     s_screen.reason = l10n(STR_NO_GPS);
   }
-  if (s_horizontal_valid) {
-    if (s_horizontal.azimuth_defined) {
+  if (s_horizontal_valid && !s_horizontal.azimuth_defined) s_screen.icon = STATUS_ICON_WARNING;
+  if (main_text) {
+    if (s_horizontal_valid && s_horizontal.azimuth_defined) {
       format_angle(s_screen.azimuth, sizeof(s_screen.azimuth), s_horizontal.azimuth_deg, true);
-      if (main_text && s_error_valid) {
+      if (s_error_valid) {
         set_marker(s_screen.az_marker, sizeof(s_screen.az_marker), s_label_az, s_total_az_deg);
       }
     } else {
       format_angle_placeholder(s_screen.azimuth, sizeof(s_screen.azimuth));
-      s_screen.icon = STATUS_ICON_WARNING;
     }
-    format_angle(s_screen.elevation, sizeof(s_screen.elevation), s_horizontal.elevation_deg, false);
-    if (main_text && s_error_valid) {
-      set_marker(s_screen.el_marker, sizeof(s_screen.el_marker), s_label_el, s_total_el_deg);
+    if (s_horizontal_valid) {
+      format_angle(s_screen.elevation, sizeof(s_screen.elevation), s_horizontal.elevation_deg,
+                   false);
+      if (s_error_valid) {
+        set_marker(s_screen.el_marker, sizeof(s_screen.el_marker), s_label_el, s_total_el_deg);
+      }
+    } else {
+      format_angle_placeholder(s_screen.elevation, sizeof(s_screen.elevation));
     }
-  } else {
-    format_angle_placeholder(s_screen.azimuth, sizeof(s_screen.azimuth));
-    format_angle_placeholder(s_screen.elevation, sizeof(s_screen.elevation));
   }
   if (main_text && !s_screen.no_coordinates && s_settings.show_event && s_event_valid) {
     if (s_event.kind == ASTRO_EVENT_RISE || s_event.kind == ASTRO_EVENT_SET) {
@@ -768,7 +798,7 @@ static SearchStatus find_object(const Catalog *catalog, uint16_t start, int dire
       .magnitude = result->object.magnitude,
       .magnitude_known = result->object.magnitude_known,
     };
-    const PositionCache *slot = solar_cache_slot(catalog, (uint32_t)candidate_index);
+    const SolarCacheEntry *slot = solar_cache_slot(catalog, (uint32_t)candidate_index);
     if (s_search_yield && slot && !solar_cached(slot, &result->object, now)) {
       // Calculate one uncached position per pass so button releases can cancel held steps.
       if (s_search_calculated) {
@@ -843,7 +873,7 @@ static NOINLINE bool prefetch_neighbour(void) {
     uint16_t index = (s_object_index + (step ? s_catalog.count - 1 : 1)) % s_catalog.count;
     CatalogObject object;
     AstroBodyPosition position;
-    const PositionCache *slot = solar_cache_slot(&s_catalog, index);
+    const SolarCacheEntry *slot = solar_cache_slot(&s_catalog, index);
     if (!slot || index == s_object_index) continue;
     if (!catalog_object(&s_catalog, index, &object)) return false;
     if (solar_cached(slot, &object, now)) continue;
@@ -868,7 +898,7 @@ static void prefetch_callback(void *context) {
   if (!busy && !prefetch_neighbour()) return;
   s_prefetch_timer = app_timer_register(busy ? PREFETCH_RETRY_MS : PREFETCH_NEXT_MS,
                                         prefetch_callback, NULL);
-  if (!s_prefetch_timer) ASTRO_LOG(APP_LOG_LEVEL_ERROR, "Could not schedule prefetch");
+  if (!s_prefetch_timer) ASTRO_LOG(APP_LOG_LEVEL_ERROR, "Could not schedule next prefetch");
 }
 
 static void schedule_prefetch(void) {
@@ -1180,7 +1210,7 @@ static NOINLINE bool step_may_be_slow(int direction) {
   for (uint16_t step = 1; step <= (filtered ? s_catalog.count : 1); ++step) {
     uint16_t index = (s_object_index + direction * step + s_catalog.count * 2) % s_catalog.count;
     CatalogObject object;
-    const PositionCache *slot = solar_cache_slot(&s_catalog, index);
+    const SolarCacheEntry *slot = solar_cache_slot(&s_catalog, index);
     if (!slot || !catalog_object(&s_catalog, index, &object) ||
         !solar_cached(slot, &object, now)) {
       return true;
@@ -1372,7 +1402,7 @@ static void inbox_received(DictionaryIterator *iterator, void *context) {
 
 static void inbox_dropped(AppMessageResult reason, void *context) {
   (void)context;
-  ASTRO_LOG(APP_LOG_LEVEL_ERROR, "Incoming message dropped: %d", (int)reason);
+  ASTRO_LOG_CODE(APP_LOG_LEVEL_ERROR, "Incoming message dropped", reason);
 }
 
 static void outbox_failed(DictionaryIterator *iterator, AppMessageResult reason, void *context) {
@@ -1427,7 +1457,9 @@ static NOINLINE void init(void) {
   app_message_register_inbox_dropped(inbox_dropped);
   app_message_register_outbox_failed(outbox_failed);
   AppMessageResult result = app_message_open(512, 64);
-  if (result != APP_MSG_OK) ASTRO_LOG(APP_LOG_LEVEL_ERROR, "Could not open AppMessage: %d", (int)result);
+  if (result != APP_MSG_OK) {
+    ASTRO_LOG_CODE(APP_LOG_LEVEL_ERROR, "Could not open AppMessage", result);
+  }
   if (catalog_phone_supported()) catalog_sync_init(catalog_loaded, directory_changed);
   location_init(location_changed);
   connection_service_subscribe((ConnectionHandlers){.pebble_app_connection_handler = connection_changed});

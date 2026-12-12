@@ -14,10 +14,9 @@ typedef enum {
 
 // Self-contained: ui_update() copies it, so the caller may change its own state afterwards.
 // A screen is drawn either as the main screen or as a banner, so their texts share storage:
-// the markers, rise/set and magnitude are valid only while `banner` is false, the banner text
-// only while it is true. `banner_message` and the object texts of a banner share storage too:
-// `has_message` says which. The label and coordinates stay valid during a banner: the store
-// screenshot check reads them from a banner capture (test/emulator/store_screenshots.py).
+// the label, coordinates, markers, rise/set and magnitude are valid only while `banner` is
+// false, the banner text only while it is true. `banner_message` and the object texts of a
+// banner share storage too: `has_message` says which.
 typedef struct {
   bool inverted;
   bool precise;  // 0.01 degree digits (else 0.1).
@@ -37,11 +36,11 @@ typedef struct {
   const char *banner_type;
   uint16_t banner_index;
   uint16_t banner_count;
-  char label[100];
-  char azimuth[24];
-  char elevation[24];
   union {
     struct {  // main screen (banner false)
+      char label[100];
+      char azimuth[24];
+      char elevation[24];
       // The estimated error, such as "(±0.025)", when it exceeds half the last digit; else empty.
       char az_marker[12], el_marker[12];
       char event[32];

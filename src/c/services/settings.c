@@ -117,7 +117,7 @@ bool settings_apply(Settings *settings, DictionaryIterator *iterator) {
   *settings = next;
   int written = persist_write_data(SETTINGS_KEY, settings, sizeof(*settings));
   if (written != (int)sizeof(*settings)) {
-    ASTRO_LOG(APP_LOG_LEVEL_ERROR, "Could not persist settings: %d", written);
+    ASTRO_LOG_CODE(APP_LOG_LEVEL_ERROR, "Could not persist settings", written);
   }
   return true;
 }

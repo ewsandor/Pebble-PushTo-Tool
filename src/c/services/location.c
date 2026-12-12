@@ -215,7 +215,7 @@ void location_process_message(DictionaryIterator *iterator) {
   cancel_timer(&s_timeout_timer);
   int written = persist_write_data(LOCATION_KEY, &s_fix, sizeof(s_fix));
   if (written != (int)sizeof(s_fix)) {
-    ASTRO_LOG(APP_LOG_LEVEL_ERROR, "Could not persist location: %d", written);
+    ASTRO_LOG_CODE(APP_LOG_LEVEL_ERROR, "Could not persist location", written);
   }
   if (!s_fix.altitude_known) {
     ASTRO_LOG(APP_LOG_LEVEL_WARNING, "GPS altitude unavailable; assuming sea level");

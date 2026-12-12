@@ -28,7 +28,7 @@ static void save(void) {
   memcpy(record + 1, s_hidden, sizeof(s_hidden));
   int written = persist_write_data(HIDDEN_CATALOGS_KEY, record, sizeof(record));
   if (written != (int)sizeof(record)) {
-    ASTRO_LOG(APP_LOG_LEVEL_ERROR, "Could not persist hidden catalogs: %d", written);
+    ASTRO_LOG_CODE(APP_LOG_LEVEL_ERROR, "Could not persist hidden catalogs", written);
   }
 }
 

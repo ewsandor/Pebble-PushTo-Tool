@@ -45,6 +45,9 @@ before changing behavior, and update it when you change what it describes.
   atan2, sincos, exp/log, floor, lround, fmin/fmax, isfinite).
   `tools/check_libm.py` fails CI if any libm symbol is linked.
 - Write persist storage only when a value changes; debounce writes caused by user input.
+- Log with `ASTRO_LOG`/`ASTRO_LOG_CODE` (`src/c/logging.h`). Each message text must be unique
+  in `src/c` (`test/tools/test_log_messages.py`): debug logs carry no file:line, and release
+  error logs carry no text.
 - Display resolution (0.01°) is the accuracy threshold for algorithms and data: drop any term or
   precision that cannot change a displayed value, and budget the total of dropped terms against
   `docs/DESIGN.md` §7.9 (not per term).

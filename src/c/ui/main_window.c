@@ -738,13 +738,13 @@ static void canvas_update(Layer *layer, GContext *context) {
     draw_band_edges(context, visible, bounds.size);
   }
   if (s_capture && snapshot == &s_snapshots[s_current]) {
-    // The markers, rise/set and magnitude share storage with the banner text: they read as
-    // empty during a banner.
+    // The label, coordinates, markers, rise/set and magnitude share storage with the banner
+    // text: they read as empty during a banner.
     const bool main = !s_screen->banner;
     APP_LOG(APP_LOG_LEVEL_INFO, "TEST_SCREEN %lu %d %d %d %s|%s|%s |%s|%s",
       (unsigned long)s_capture, s_screen->banner, s_screen->inverted,
-      s_screen->precise, s_screen->label,
-      s_screen->azimuth, s_screen->elevation,
+      s_screen->precise, main ? s_screen->label : "",
+      main ? s_screen->azimuth : "", main ? s_screen->elevation : "",
       main ? s_screen->az_marker : "", main ? s_screen->el_marker : "");
     APP_LOG(APP_LOG_LEVEL_INFO, "TEST_DETAIL %lu %d %d %d %s|%s|%s|%s|%s",
       (unsigned long)s_capture, s_screen->flashlight, s_screen->filter_notice,
