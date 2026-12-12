@@ -70,7 +70,6 @@ OBJECT_TYPE_LABELS = {
     "variable_star": "Variable star",
     "multiple_star": "Multiple star",
 }
-# Only fixed catalogs are checked: the Solar System body "Moon" is legitimately named so.
 _LABEL_NAMES = {label.casefold() for label in OBJECT_TYPE_LABELS.values()}
 
 
@@ -193,7 +192,7 @@ def _compile_catalog(path):
         name = row.get("name", "").strip()
         if len(object_id.encode("utf-8")) > 31 or len(name.encode("utf-8")) > 63:
             raise ValueError(f"{path}: ID or name exceeds watch buffer in row {row_number}")
-        if provider == "fixed" and name.casefold() in _LABEL_NAMES:
+        if name.casefold() in _LABEL_NAMES:
             raise ValueError(f"{path}: name {name!r} in row {row_number} is an object "
                              "type label; leave a missing common name blank")
         identity = object_id or name

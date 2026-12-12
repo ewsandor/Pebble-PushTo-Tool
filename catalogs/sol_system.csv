@@ -6,17 +6,17 @@
 # license: LicenseRef-Source-Terms
 # hide_types: planet, moon, star
 id,name,kind,index,type
-,Sun,sun,0,star
-,Mercury,planet,0,planet
-,Venus,planet,1,planet
-,Moon,moon,0,moon
-,Mars,planet,3,planet
-,Jupiter,planet,4,planet
-,Saturn,planet,5,planet
-,Uranus,planet,6,planet
-,Neptune,planet,7,planet
-,Pluto,pluto,0,dwarf_planet
-,Vesta,minor,0,asteroid
-,Juno,minor,1,asteroid
-,Ceres,minor,2,dwarf_planet
-,Pallas,minor,3,asteroid
+Sun,,sun,0,star
+Mercury,,planet,0,planet
+Venus,,planet,1,planet
+Moon,,moon,0,moon
+Mars,,planet,3,planet
+Jupiter,,planet,4,planet
+Saturn,,planet,5,planet
+Uranus,,planet,6,planet
+Neptune,,planet,7,planet
+Pluto,,pluto,0,dwarf_planet
+Vesta,,minor,0,asteroid
+Juno,,minor,1,asteroid
+Ceres,,minor,2,dwarf_planet
+Pallas,,minor,3,asteroid

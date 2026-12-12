@@ -109,12 +109,17 @@ class CatalogBuilderTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "type label"):
             self.build(HEADER + "A,globular CLUSTER,1,0,,,,globular_cluster\n")
         self.build(HEADER + "A,,1,0,,,,globular_cluster\n")
+        with self.assertRaisesRegex(ValueError, "type label"):
+            self.build("\n".join(("# id: bodies", "# title: Bodies", "# short_title: Bodies",
+                                   "# provider: solar_system", "# source: Test",
+                                   "# license: CC0-1.0", "id,name,kind,index,type",
+                                   ",Moon,moon,0,moon", "")))
 
     def test_solar_system_records_carry_the_type(self):
         body = "\n".join(("# id: bodies", "# title: Bodies", "# short_title: Bodies",
                           "# provider: solar_system", "# source: Test", "# license: CC0-1.0",
-                          "id,name,kind,index,type", ",Moon,moon,0,moon",
-                          ",Ceres,minor,2,dwarf_planet", ""))
+                          "id,name,kind,index,type", "Moon,,moon,0,moon",
+                          "Ceres,,minor,2,dwarf_planet", ""))
         pack = self.build(body)
         offset = struct.unpack_from("<IIBBH", pack, 8)[0]
         header = struct.unpack_from("<HHIIHHHH", pack, offset)
@@ -125,7 +130,7 @@ class CatalogBuilderTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unknown object type"):
             self.build(body.replace("moon\n", "satellite\n"))
         with self.assertRaisesRegex(ValueError, "unknown object type"):
-            self.build("\n".join(body.split("\n")[:6] + ["id,name,kind,index", ",Moon,moon,0", ""]))
+            self.build("\n".join(body.split("\n")[:6] + ["id,name,kind,index", "Moon,,moon,0", ""]))
 
     def test_rejects_invalid_coordinates_and_duplicates(self):
         with self.assertRaisesRegex(ValueError, "ra_deg"):
