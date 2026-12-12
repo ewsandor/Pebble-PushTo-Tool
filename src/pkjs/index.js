@@ -767,9 +767,37 @@ function phoneCatalogsFromResponse(response) {
   return true;
 }
 
+/* Test hook: a settings-page response that holds {"satellitesTest": {"omm": [OMM objects], "mute":
+ * bool}} turns satellites on with those satellites, cached as if fetched now (no CelesTrak
+ * request: the emulator's phone cannot reach it), and sends the directory. An empty "omm" list
+ * turns satellites off again. "mute": true makes the phone ignore catalog requests (until the
+ * next start). The enabled state and list are saved as the settings page would. Used only by
+ * test/emulator/run.py; the settings page never produces such a response. */
+function satellitesFromResponse(response) {
+  var parsed;
+  try {
+    parsed = JSON.parse(decodeURIComponent(response));
+  } catch (error) {
+    return false;
+  }
+  if (!parsed || !parsed.satellitesTest || typeof parsed.satellitesTest !== 'object') return false;
+  if (!satellites) {
+    console.log('This watch does not hold satellites');
+    return true;
+  }
+  phoneMuted = parsed.satellitesTest.mute === true;
+  var accepted = satellites.seedForTest(parsed.satellitesTest.omm);
+  // Saved like the settings page would, so that the satellites survive an app restart.
+  settings.satellites = accepted.length ? 1 : 0;
+  if (accepted.length) settings.satelliteIds = accepted;
+  saveSettings();
+  return true;
+}
+
 Pebble.addEventListener('showConfiguration', showSettings);
 
 Pebble.addEventListener('webviewclosed', function(event) {
   if (!event || !event.response) return;
-  if (!phoneCatalogsFromResponse(event.response)) saveSettingsPage(event.response);
+  if (phoneCatalogsFromResponse(event.response) || satellitesFromResponse(event.response)) return;
+  saveSettingsPage(event.response);
 });

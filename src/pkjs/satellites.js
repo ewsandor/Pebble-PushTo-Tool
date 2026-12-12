@@ -442,7 +442,38 @@ function createSatellites(services) {
     });
   }
 
-  return {configure: configure, trigger: start, statusLines: statusLines, entry: entry,
+  /* Test hook (index.js satellitesFromResponse): turns satellites on with exactly the satellites
+   * of the given OMM objects, cached as if fetched now (a bare NORAD number is a satellite with no
+   * elements yet). No network request is made. Returns the NORAD numbers that were accepted. */
+  function seedForTest(omms) {
+    var accepted = [];
+    var items = {};
+    (Array.isArray(omms) ? omms : []).forEach(function(omm) {
+      var id = typeof omm === 'number' ? omm : omm && omm.NORAD_CAT_ID;
+      if (!validNorad(id) || accepted.indexOf(id) !== -1) return;
+      if (typeof omm === 'number') {
+        accepted.push(id);
+        items[id] = {status: 'failed', attemptAt: services.now()};
+        return;
+      }
+      var result = parseResponse(200, JSON.stringify([omm]), id);
+      if (result.status !== 'ok') {
+        services.log('Satellite test seed ' + id + ' refused: ' + result.reason);
+        return;
+      }
+      accepted.push(id);
+      items[id] = {name: result.name, status: 'ok', elements: result.elements,
+                   fetchedAt: services.now(), attemptAt: services.now()};
+    });
+    store.items = items;
+    enabled = accepted.length > 0;
+    ids = accepted.length ? accepted : defaultIds();
+    save();
+    publish(false);
+    return accepted;
+  }
+
+  return {configure: configure, trigger: start, seedForTest: seedForTest, statusLines: statusLines, entry: entry,
           isEnabled: function() { return enabled; }, list: function() { return ids.slice(); }};
 }
 

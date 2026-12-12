@@ -46,6 +46,7 @@ INTERACTIONS = {
     "ui-flashlight": ("navigation", "sanity"),
     "ui-catalog-visibility": ("navigation", "sanity"),
     "ui-phone-catalog": ("navigation", "sanity"),
+    "ui-satellite-elements": ("navigation", "sanity"),
     "ui-location-refresh": ("navigation", "sanity"),
     "ui-main-layout": ("display", "sanity"),
     "ui-weather": ("weather", "sanity"),
@@ -110,6 +111,10 @@ def hidden_list(*ids):
 PHONE_SMALL_ROWS, PHONE_BIG_ROWS = 6, 160
 # Platforms that hold catalogs from the phone: PHONE_CATALOG_PLATFORMS in wscript.
 PHONE_CATALOG_PLATFORMS = ("emery", "gabbro")
+# Platforms with satellites: SATELLITE_PLATFORMS in wscript. The debug identity logs the SAT lines.
+SATELLITE_PLATFORMS = ("emery", "gabbro")
+DEBUG_UUID = "7a86959b-99d5-4c48-b075-9ae23c165744"
+SAT_LINE = re.compile(r"SAT (\d+) age=(-?\d+\.\d)h req=([01]) el=(-?\d+\.\d\d) az=(\d+\.\d\d)")
 
 
 def phone_catalog_csv(slug, title, rows):
@@ -766,10 +771,14 @@ print("TEST_INTERACTIONS_COMPLETE")
         Bluetooth switch cannot be used: the pebble tool cannot talk to the watch while it is
         off, so nothing could be driven or read until it was on again.)
         """
+        self.inject_settings_response(
+            {"phoneCatalogs": [{"id": item[0], "csv": item[1]} for item in items], "mute": mute},
+            f"phone catalogs {[item[0] for item in items]}")
+
+    def inject_settings_response(self, payload, label):
+        """Gives the phone side a settings page response made of `payload` (test hooks only)."""
         import urllib.parse
-        response = urllib.parse.quote(json.dumps(
-            {"phoneCatalogs": [{"id": item[0], "csv": item[1]} for item in items],
-             "mute": mute}))
+        response = urllib.parse.quote(json.dumps(payload))
         script = f"""def inject():
     from libpebble2.communication.transports.websocket import MessageTargetPhone
     import time
@@ -783,15 +792,25 @@ print("TEST_INTERACTIONS_COMPLETE")
 inject()
 """
         args = self.args("repl")
-        self.commands.write(" ".join(args) + f" # phone catalogs {[item[0] for item in items]}\n")
+        self.commands.write(" ".join(args) + f" # {label}\n")
         self.commands.flush()
         result = subprocess.run(args, input=script, cwd=ROOT, env=self.env, text=True,
                                 capture_output=True, timeout=60)
         self.commands.write(result.stdout + result.stderr)
         self.commands.flush()
         if result.returncode or "TEST_PHONE_CATALOGS_SENT" not in result.stdout:
-            raise RuntimeError(f"Phone catalog injection failed; see {self.output / 'commands.log'}")
+            raise RuntimeError(f"Settings response injection failed; see {self.output / 'commands.log'}")
         time.sleep(3)
+
+    def set_satellites(self, omms, mute=False):
+        """Turns satellites on with the satellites of the OMM objects `omms` (an NORAD number
+        stands for a satellite the phone has no elements for yet); an empty list turns them off.
+
+        The phone side has a test hook for this (satellitesFromResponse in src/pkjs/index.js): the
+        emulator's phone cannot reach CelesTrak, so it seeds the cache instead of fetching.
+        """
+        self.inject_settings_response({"satellitesTest": {"omm": omms, "mute": mute}},
+                                      f"satellites {[o if isinstance(o, int) else o['NORAD_CAT_ID'] for o in omms]}")
 
     def persist_writes(self, n=None):
         """Cache writes the app has made, as of capture `n` (the latest by default)."""
@@ -934,6 +953,145 @@ inject()
         if self.selection[0] >= count:
             raise AssertionError(f"Removing the phone catalogs left catalog {self.selection[0]} open")
 
+    def satellite_omms(self):
+        """ISS and Hubble OMM objects from the phone fixtures, nudged by a different amount each
+        run so that their elements blob differs from any copy an earlier run left on the watch."""
+        fixtures = ROOT / "test" / "pkjs" / "fixtures"
+        omms = [json.loads((fixtures / name).read_text())[0]
+                for name in ("celestrak_iss_2026-12-12.json", "celestrak_hst_2026-12-12.json")]
+        nudge = (int(time.time()) % 100000) * 1e-6  # degrees of mean anomaly, below 0.1
+        for omm in omms:
+            omm["MEAN_ANOMALY"] = round(omm["MEAN_ANOMALY"] + nudge, 6)
+        return omms
+
+    def satellite_requests(self):
+        return len(re.findall(r"SAT req 2\b", self.logs()))
+
+    def check_satellite_elements(self, objects):
+        """Satellite elements (#106): off by default, blob 1 only on demand, one request, cache.
+
+        The debug build logs `SAT req 2` when it asks the phone for the elements and a
+        `SAT <norad> age= req= el= az=` line from one SGP4 propagation. The phone cannot reach
+        CelesTrak from the emulator, so the phone side seeds its cache from OMM objects (test
+        hook). Other platforms hold no satellites: nothing is sent and Select cycles built-ins.
+        """
+        count = len(objects)
+        sat = count
+        debug = self.uuid == DEBUG_UUID
+        omms = self.satellite_omms()
+        try:
+            self.set_satellites([])  # a failed earlier run may have left them on
+            self.capture({"CFG_BANNER": 0})
+            self.navigate(0, 0, objects)
+            visible = 0
+            while visible < count:
+                visible += 1
+                self.select_quickly(1)
+                if self.selection[0] == 0:
+                    break
+            if self.platform not in SATELLITE_PLATFORMS:
+                # The phone sends no directory and the cycle is unchanged.
+                self.set_satellites(omms)
+                self.select_quickly(visible)
+                if self.selection[0] != 0 or "TEST_PERSIST" in self.logs():
+                    raise AssertionError("A watch without satellites listed a catalog: "
+                                         f"{self.selection}")
+                return
+            # (a) Off by default: no Satellites catalog, nothing fetched from CelesTrak.
+            self.select_quickly(visible)
+            if self.selection[0] != 0 or max(self.visited) >= count:
+                raise AssertionError(f"Satellites are off but Select visited {self.visited}")
+            log = self.logs()
+            if "phone companion ready" not in log:
+                raise AssertionError("The phone side log is missing; cannot check for requests")
+            if re.search(r"celestrak|SAT ", log, re.IGNORECASE):
+                raise AssertionError("Satellites are off but the log mentions CelesTrak or SAT")
+            # The phone has the satellites but no elements for them yet: the catalog opens
+            # (blob 0 only) and the watch has nothing to request.
+            self.set_satellites([25544, 20580])
+            self.capture(BASE_SETTINGS)  # the catalog is hidden by default; show every catalog
+            written = self.persist_writes()
+            # (b) Cycling past the catalog within the hold time loads nothing and requests nothing.
+            self.select_quickly(visible + 1)
+            if self.selection[0] != 0 or sat not in self.visited:
+                raise AssertionError(f"Select did not pass the Satellites catalog: {self.visited}")
+            time.sleep(2)
+            self.capture()
+            if self.persist_writes() != written or self.satellite_requests():
+                raise AssertionError("Passing the Satellites catalog wrote to the cache or "
+                                     f"requested elements: {self.persist_writes()} writes, "
+                                     f"{self.satellite_requests()} requests")
+            self.select_quickly(visible)
+            deadline = time.monotonic() + 20
+            while time.monotonic() < deadline and (self.selection[0] != sat or not self.persist_writes()):
+                time.sleep(1)
+                self.capture()
+            time.sleep(2.5)
+            _, (catalog, obj, _), _ = self.capture()
+            if (catalog, obj) != (sat, 0):
+                raise AssertionError(f"The Satellites catalog did not open at its first satellite: {(catalog, obj)}")
+            if self.satellite_requests():
+                raise AssertionError("Elements were requested although the phone has none")
+            if not debug:
+                return
+            # (e) Phone out of reach, nothing cached: the request ends by timeout, nothing is
+            # written and the app keeps running.
+            written = self.persist_writes()
+            self.set_satellites(omms, mute=True)
+            time.sleep(9)
+            self.capture()
+            if self.satellite_requests() != 1:
+                raise AssertionError(f"Expected one blob 1 request, got {self.satellite_requests()}")
+            if self.persist_writes() != written or SAT_LINE.search(self.logs()):
+                raise AssertionError("A muted phone left elements or writes: "
+                                     f"{self.persist_writes()} writes, was {written}")
+            # (c) The phone answers again. Staying on a satellite for the hold time requests the
+            # elements once; they arrive and one propagation is logged.
+            self.set_satellites(omms)
+            self.quick_interactions([("click", "down", 0.1), ("wait", 0.4), ("click", "up", 0.1)])
+            deadline = time.monotonic() + 40
+            while time.monotonic() < deadline and not SAT_LINE.search(self.logs()):
+                time.sleep(1)
+            lines = SAT_LINE.findall(self.logs())
+            if not lines:
+                raise AssertionError("No SAT line after the elements should have arrived")
+            norad, age, requested, elevation, azimuth = lines[-1]
+            if (norad != "25544" or requested != "1" or not -90 <= float(elevation) <= 90 or
+                    not 0 <= float(azimuth) < 360):
+                raise AssertionError(f"Implausible SAT line: {lines[-1]}")
+            time.sleep(3)
+            self.capture()
+            if self.satellite_requests() != 2:
+                raise AssertionError(f"Expected exactly one more request, got {self.satellite_requests()} in all")
+            written = self.persist_writes()
+            if not written:
+                raise AssertionError("The elements were not written to the cache")
+            self.run("screenshot", "--scale", 1, "--no-open", self.output / "satellite.png")
+            # (d) After an app restart the elements are there with no new request or write.
+            requests, shown = self.satellite_requests(), len(SAT_LINE.findall(self.logs()))
+            self.set_app_running(False)
+            self.set_app_running(True)
+            time.sleep(1)
+            self.capture()
+            deadline = time.monotonic() + 15
+            while time.monotonic() < deadline and len(SAT_LINE.findall(self.logs())) == shown:
+                time.sleep(1)
+            lines = SAT_LINE.findall(self.logs())
+            if len(lines) == shown or lines[-1][0] != "25544" or lines[-1][2] != "0":
+                raise AssertionError(f"No SAT line without a request after the restart: {lines[shown:]}")
+            time.sleep(3)
+            self.capture()
+            if (self.selection[0] != sat or self.satellite_requests() != requests or
+                    self.persist_writes() != 0):
+                raise AssertionError("Restart requested or wrote elements: "
+                                     f"{self.selection}, {self.satellite_requests() - requests} "
+                                     f"requests, {self.persist_writes()} writes")
+        finally:
+            self.set_satellites([])
+            self.capture(BASE_SETTINGS)
+        if self.selection[0] >= count:
+            raise AssertionError(f"Turning satellites off left catalog {self.selection[0]} open")
+
     def check_interaction(self, name, reference, objects):
         # Reset settings and location so each named case can be run on its own.
         _, (_, _, now), _ = self.capture(BASE_SETTINGS)
@@ -961,6 +1119,8 @@ inject()
             self.check_catalog_visibility(objects)
         elif name == "ui-phone-catalog":
             self.check_phone_catalog(objects)
+        elif name == "ui-satellite-elements":
+            self.check_satellite_elements(objects)
         elif name == "ui-repeat":
             self.navigate(1, 0, objects)
             self.capture({"CFG_BANNER": 1})
@@ -1284,8 +1444,7 @@ def run_suite(args, project, platforms, output):
             shutil.copyfile(packages[0], pbw)
         with zipfile.ZipFile(pbw) as package:
             appinfo = json.loads(package.read("appinfo.json"))
-        expected_uuid = (project["pebble"]["uuid"] if mode == "release" else
-                         "7a86959b-99d5-4c48-b075-9ae23c165744")
+        expected_uuid = project["pebble"]["uuid"] if mode == "release" else DEBUG_UUID
         if appinfo["uuid"] != expected_uuid:
             raise ValueError(f"PBW does not match {mode} identity")
         for platform in platforms:

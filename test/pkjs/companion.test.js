@@ -315,6 +315,35 @@ async function satelliteTests() {
     assert.equal(JSON.stringify(other.fakes.clay.config).includes('SATELLITES'), supported, platform);
     assert.equal(storage['pebble-pushto-tool.satellites.v1'] !== undefined, supported, platform);
   }
+
+  // Test hook: a "satellitesTest" page response seeds the cache from OMM objects with no request,
+  // sends the directory with the catalog and its elements blob, and "mute" silences requests.
+  const hst = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'celestrak_hst_2026-12-12.json'), 'utf8'));
+  const hook = (omm, mute) => encodeURIComponent(JSON.stringify({satellitesTest: {omm, mute}}));
+  const seededRequests = [];
+  class CountingXhr extends FakeXhr {
+    send() { seededRequests.push(this); super.send(); }
+  }
+  c = startCompanion({}, TEST_CREDITS, false, 'emery', {XMLHttpRequest: CountingXhr});
+  await wait();
+  c.listeners.webviewclosed({response: hook([JSON.parse(ISS)[0], hst[0]], false)});
+  await wait(1400);
+  assert.equal(seededRequests.length, 0, 'the test hook makes no network request');
+  assert.equal(directories(c).length, 1);
+  const seeded = directories(c).at(-1).CAT_DIRECTORY;
+  assert.equal(seeded[0], 1);
+  assert.equal(seeded[1] | (seeded[2] << 8), 0xFFF0);
+  c.listeners.appmessage({payload: {CAT_REQUEST: [0xF0, 0xFF, 2]}});
+  assert.deepEqual(c.sent.at(-1).CAT_BEGIN.slice(0, 3), [0xF0, 0xFF, 1], 'blob 1 is answered from the seed');
+  const before = c.sent.length;
+  c.listeners.webviewclosed({response: hook([JSON.parse(ISS)[0]], true)});
+  c.listeners.appmessage({payload: {CAT_REQUEST: [0xF0, 0xFF, 2]}});
+  assert.equal(c.sent.slice(before).filter(m => m.CAT_BEGIN).length, 0, 'a muted phone ignores requests');
+  c.listeners.webviewclosed({response: hook([], false)});
+  assert.equal(directories(c).at(-1).CAT_DIRECTORY[0], 0, 'an empty list turns satellites off');
+  const other = start({}, 'flint');
+  other.listeners.webviewclosed({response: hook([JSON.parse(ISS)[0]], false)});
+  assert.equal(other.sent.some(m => m.CAT_DIRECTORY), false, 'flint holds no satellites');
 }
 
 async function main() {
