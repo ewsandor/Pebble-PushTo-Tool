@@ -180,6 +180,70 @@ def fixed_row(identifier, name, ra, dec, mag=None, pmra=0, pmdec=0,
     }
 
 
+# Brightest Stars types by catalog ID; every other star is "star". bright_stars() fails if an
+# ID is not in the catalog.
+BRIGHT_STAR_TYPES = {
+    "bet Ori": "double_star",      # Rigel
+    "zet UMa": "double_star",      # Mizar
+    "gam1 And": "double_star",     # Almach
+    "gam1 Leo": "double_star",     # Algieba
+    "eps Boo": "double_star",      # Izar
+    "alf UMi": "double_star",      # Polaris
+    "del Ori": "double_star",      # Mintaka
+    "zet Ori": "double_star",      # Alnitak
+    "bet1 Sco": "double_star",     # Acrab
+    "gam2 Vel": "double_star",
+    "alf1 Cen": "double_star",     # Rigil Kentaurus
+    "alf1 Cru": "double_star",     # Acrux
+    "alf Gem": "multiple_star",    # Castor
+    "alf Ori": "variable_star",    # Betelgeuse
+    "bet Per": "variable_star",    # Algol
+    "gam Cas": "variable_star",
+    "del Sco": "variable_star",    # Dschubba
+    "alf Sco": "variable_star",    # Antares
+}
+
+
+def apply_bright_star_types(rows):
+    """Set the type of the hand-picked stars; fail if a listed ID is missing."""
+    by_id = {row["id"]: row for row in rows}
+    missing = sorted(set(BRIGHT_STAR_TYPES) - set(by_id))
+    if missing:
+        raise ValueError(f"Brightest Stars types name missing IDs: {missing}")
+    for identifier, object_type in BRIGHT_STAR_TYPES.items():
+        by_id[identifier]["type"] = object_type
+    return rows
+
+
+# Force the type line of an object shown (True) or hidden (False), whatever the rule decides.
+TYPE_SHOWN_OVERRIDES = {}
+
+# Type -> word in a common name that already says the type, so the banner need not.
+_TYPE_WORDS = {"galaxy": "galax", "planetary_nebula": "planetary",
+               "globular_cluster": "globular", "nebula": "nebula"}
+
+
+def type_hidden(identifier, name, object_type):
+    """True if the banner should not print the type line: the object has a common name and
+    the name already says the type, or the type is "other" (a named oddity)."""
+    if identifier in TYPE_SHOWN_OVERRIDES:
+        return not TYPE_SHOWN_OVERRIDES[identifier]
+    name = name.strip()
+    if not name:
+        return False
+    if object_type == "other":
+        return True
+    word = _TYPE_WORDS.get(object_type)
+    return bool(word) and word in name.casefold()
+
+
+def apply_type_hiding(rows):
+    """Set the hide_type column of rows (1 or blank)."""
+    for row in rows:
+        row["hide_type"] = "1" if type_hidden(row["id"], row["name"], row["type"]) else ""
+    return rows
+
+
 def bright_stars():
     print("Fetching bright stars and IAU names...")
     rows = tap(
@@ -203,7 +267,7 @@ def bright_stars():
                                 star["ra"], star["dec"], star["vmag"],
                                 star["pmra"] * 1000, star["pmdec"] * 1000,
                                 "star"))
-    return result
+    return apply_bright_star_types(result)
 
 
 MESSIER_NAMES = {
@@ -258,19 +322,6 @@ MESSIER_TYPES = {
     73: "asterism",
 }
 
-OBJECT_TYPE_NAMES = {
-    "star": "Star",
-    "galaxy": "Galaxy",
-    "open_cluster": "Open cluster",
-    "globular_cluster": "Globular cluster",
-    "nebula": "Nebula",
-    "planetary_nebula": "Planetary nebula",
-    "constellation": "Constellation",
-    "double_star": "Double star",
-    "asterism": "Asterism",
-    "other": "Deep-sky object",
-}
-
 RASC_NAME_OVERRIDES = {
     "NGC 891": "Silver Needle Galaxy",
     "NGC 7662": "Blue Snowball Nebula",
@@ -300,11 +351,6 @@ RASC_NAME_OVERRIDES = {
 RASC_TYPES = {
     "NGC 281": "open_cluster", "NGC 1931": "open_cluster", "NGC 7129": "nebula",
 }
-
-
-def display_name(name, object_type):
-    """Use a readable object-type label when no common name is available."""
-    return name.strip() if name and name.strip() else OBJECT_TYPE_NAMES[object_type]
 
 
 NGC2000_TYPES = {
@@ -411,9 +457,7 @@ def messier():
              "Pl": "planetary_nebula", "E": "galaxy", "Ir": "galaxy",
              "S": "galaxy", "SNR": "nebula", "HII": "nebula",
              "RfN": "nebula", "Neb": "nebula", "Other": "other"}
-    return [fixed_row(f"M{i}", display_name(
-                          MESSIER_NAMES.get(i, ""),
-                          MESSIER_TYPES.get(i, types.get(by_id[i]["object_type"], "other"))),
+    return [fixed_row(f"M{i}", MESSIER_NAMES.get(i, ""),
                       by_id[i]["ra"],
                       by_id[i]["dec"], by_id[i]["vmag"],
                       object_type=MESSIER_TYPES.get(
@@ -492,10 +536,8 @@ def rasc_finest_ngc():
     by_id = ngc_catalog_rows(identifiers, RASC_TYPES)
     return [
         fixed_row(
-            identifier, display_name(
-                RASC_NAME_OVERRIDES.get(identifier, rows_by_id[identifier].get("name", "")),
-                by_id[identifier][0]["type"],
-            ),
+            identifier,
+            RASC_NAME_OVERRIDES.get(identifier, rows_by_id[identifier].get("name", "")).strip(),
             by_id[identifier][0]["ra"], by_id[identifier][0]["dec"],
             by_id[identifier][1], object_type=by_id[identifier][0]["type"],
         )
@@ -834,7 +876,7 @@ def caldwell(rasc_rows):
             if rasc_names[identifier] != name and name:
                 rasc_differs.append((identifier, rasc_names[identifier], name))
             name = rasc_names[identifier]
-        name = display_name(name, object_type)
+        name = name.strip()
         if ABBREVIATED_NAME.search(name):
             raise ValueError(f"{identifier}: name {name!r} looks abbreviated; curate it")
         if number not in CALDWELL_SPECIAL:
@@ -853,14 +895,18 @@ def caldwell(rasc_rows):
     return rows
 
 
-def write_catalog(filename, title, short_title, source, license_name, rows, hidden=False):
+def write_catalog(filename, title, short_title, source, license_name, rows, hidden=False,
+                  hide_types=""):
     fields = ("id", "name", "ra_deg", "dec_deg", "pm_ra_mas_yr",
               "pm_dec_mas_yr", "mag", "type")
+    if any("hide_type" in row for row in rows):
+        fields += ("hide_type",)
     path = CATALOG_DIR / filename
     with path.open("w", encoding="utf-8", newline="") as output:
         # The catalog ID is permanent: it keys saved selections on the watch.
         output.write(f"# id: {path.stem}\n# title: {title}\n# short_title: {short_title}\n"
                      f"{'# default: hidden' + chr(10) if hidden else ''}"
+                     f"{'# hide_types: ' + hide_types + chr(10) if hide_types else ''}"
                      f"# provider: fixed\n# source: {source}\n"
                      f"# license: {license_name}\n")
         writer = csv.DictWriter(output, fieldnames=fields, lineterminator="\n")
@@ -878,31 +924,32 @@ def main():
     write_catalog(
         "brightest_stars.csv", "Brightest Stars", "Stars",
         "Yale BSC5 via NASA HEASARC; IAU WGSN stellar names",
-        "BSC5 research use; IAU names CC BY", stars,
+        "BSC5 research use; IAU names CC BY", stars, hide_types="star",
     )
     write_catalog(
         "messier.csv", "Messier", "Messier",
         "NASA HEASARC Messier and NGC 2000.0 (NGC 5866 for M102); common names from OpenNGC and Wikipedia Messier object articles",
         "NGC 2000.0: Sky Publishing; OpenNGC CC-BY-SA-4.0; Wikipedia CC-BY-SA-4.0; scientific research only",
-        objects,
+        apply_type_hiding(objects),
     )
     write_catalog(
         "rasc_finest_ngc.csv", "RASC Finest NGC", "Finest NGC",
         "RASC Finest NGC checklist; NASA HEASARC NGC 2000.0; common names from the RASC checklist and OpenNGC",
         "RASC observing-program list; NGC 2000.0: Sky Publishing; OpenNGC CC-BY-SA-4.0; scientific research only",
-        finest_ngc, hidden=True,
+        apply_type_hiding(finest_ngc), hidden=True,
     )
     write_catalog(
         "caldwell.csv", "Caldwell", "Caldwell",
         "Caldwell list: Moore 1995 via OpenNGC and Wikipedia; NASA HEASARC NGC 2000.0; "
         "SIMBAD (CDS) for 4 positions",
         "NGC 2000.0: Sky Publishing; OpenNGC and Wikipedia CC-BY-SA-4.0; scientific research only",
-        caldwell_rows, hidden=True,
+        apply_type_hiding(caldwell_rows), hidden=True,
     )
     write_catalog(
         "constellations.csv", "IAU Constellations", "Constellations",
         "IAU boundaries, Davenhall and Leggett 1989 CDS VI/49; IAU names via Astropy",
         "CDS distribution; Astropy BSD-3-Clause", areas, hidden=True,
+        hide_types="constellation",
     )
 
 

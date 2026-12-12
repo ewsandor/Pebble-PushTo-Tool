@@ -2,7 +2,8 @@
 
 #include <string.h>
 
-#define PACK_VERSION 2
+#define PACK_VERSION 3
+#define CATALOG_HEADER_SIZE 20u
 #define PACK_HEADER_SIZE 8u
 #define DIRECTORY_ENTRY_SIZE 12u
 
@@ -106,7 +107,7 @@ bool catalog_entry(uint8_t index, uint16_t *id, uint8_t *flags) {
 }
 
 bool catalog_open(uint8_t index, Catalog *catalog) {
-  uint8_t directory[DIRECTORY_ENTRY_SIZE], header[16];
+  uint8_t directory[DIRECTORY_ENTRY_SIZE], header[CATALOG_HEADER_SIZE];
   if (!catalog || !read_directory(index, directory)) {
     return false;
   }
@@ -125,6 +126,7 @@ bool catalog_open(uint8_t index, Catalog *catalog) {
   catalog->record_size = u16(header + 2);
   catalog->records_offset = u32(header + 4);
   catalog->strings_offset = u32(header + 8);
+  catalog->hidden_types = u16(header + 16);
   if (!catalog->count || catalog->record_size !=
       (catalog->provider == CATALOG_FIXED ? 20 : 16) ||
       catalog->records_offset < sizeof(header) ||
@@ -138,6 +140,10 @@ bool catalog_open(uint8_t index, Catalog *catalog) {
     return false;
   }
   return true;
+}
+
+bool catalog_type_hidden(const Catalog *catalog, uint8_t type) {
+  return catalog && type < 16 && (catalog->hidden_types & (1u << type));
 }
 
 bool catalog_object(const Catalog *catalog, uint16_t index, CatalogObject *object) {
@@ -158,6 +164,7 @@ bool catalog_object(const Catalog *catalog, uint16_t index, CatalogObject *objec
     object->magnitude_known = magnitude != INT16_MIN;
     object->magnitude = magnitude / 100.0;
     object->type = record[14];
+    object->type_hidden = (record[15] & CATALOG_RECORD_TYPE_HIDDEN) != 0;
     id_offset = u16(record + 16);
     name_offset = u16(record + 18);
   } else {
@@ -168,6 +175,7 @@ bool catalog_object(const Catalog *catalog, uint16_t index, CatalogObject *objec
     object->body_index = record[1];
     id_offset = u16(record + 2);
     name_offset = u16(record + 4);
+    object->type = record[6];
   }
   return read_string(catalog, id_offset, object->id, sizeof(object->id)) &&
          read_string(catalog, name_offset, object->name, sizeof(object->name));

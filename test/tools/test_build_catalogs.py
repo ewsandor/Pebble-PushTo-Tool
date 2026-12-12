@@ -39,13 +39,14 @@ class CatalogBuilderTests(unittest.TestCase):
 
     def test_round_trip_offsets_and_unknown_magnitude(self):
         pack = self.build(HEADER + "A,Alpha,12.5,-30,4,-5,,star\n")
-        self.assertEqual(struct.unpack_from("<4sBBH", pack), (b"ASCP", 2, 1, 0))
+        self.assertEqual(struct.unpack_from("<4sBBH", pack), (b"ASCP", 3, 1, 0))
         offset, length, provider, flags, catalog_id = struct.unpack_from("<IIBBH", pack, 8)
         self.assertEqual((provider, flags, catalog_id), (0, 0, builder.catalog_id("test")))
         self.assertEqual(offset + length, len(pack))
-        count, size, records, strings, title, _ = struct.unpack_from(
-            "<HHIIHH", pack, offset)
+        count, size, records, strings, title, _, hidden, reserved = struct.unpack_from(
+            "<HHIIHHHH", pack, offset)
         self.assertEqual((count, size), (1, 20))
+        self.assertEqual((records, hidden, reserved), (20, 0, 0))
         record = struct.unpack_from("<iihhhBBHH", pack, offset + records)
         self.assertEqual(record[:7], (45000000, -108000000, 4, -5, -32768, 0, 0))
         table = pack[offset + strings:offset + length]
@@ -53,6 +54,83 @@ class CatalogBuilderTests(unittest.TestCase):
         self.assertEqual(table[record[7]:].split(b"\0", 1)[0], b"A")
         self.assertEqual(table[record[8]:].split(b"\0", 1)[0], b"Alpha")
         self.assertNotIn(b"Test source", table)
+
+    def test_type_codes_are_stable_and_fit_the_mask(self):
+        self.assertEqual(builder.CATALOG_HEADER.size, 20)
+        self.assertEqual(builder.BODY_RECORD.size, 16)
+        self.assertEqual(sorted(builder.OBJECT_TYPES.values()), list(range(16)))
+        self.assertEqual({name: builder.OBJECT_TYPES[name] for name in (
+            "star", "galaxy", "open_cluster", "globular_cluster", "nebula",
+            "planetary_nebula", "constellation", "other", "double_star", "asterism")},
+            dict(zip(("star", "galaxy", "open_cluster", "globular_cluster", "nebula",
+                      "planetary_nebula", "constellation", "other", "double_star",
+                      "asterism"), range(10))))
+        self.assertEqual([builder.OBJECT_TYPES[n] for n in (
+            "planet", "dwarf_planet", "asteroid", "moon", "variable_star",
+            "multiple_star")], list(range(10, 16)))
+        self.assertEqual(set(builder.OBJECT_TYPE_LABELS), set(builder.OBJECT_TYPES))
+
+    def test_hide_types_sets_the_header_mask(self):
+        def mask(header_line):
+            text = HEADER.replace("# license", header_line + "# license")
+            pack = self.build(text + "A,Alpha,1,0,,,,star\n")
+            offset = struct.unpack_from("<IIBBH", pack, 8)[0]
+            return struct.unpack_from("<HHIIHHHH", pack, offset)[6]
+
+        self.assertEqual(mask(""), 0)
+        self.assertEqual(mask("# hide_types: star\n"), 1)
+        self.assertEqual(mask("# hide_types: planet, moon, star\n"),
+                         (1 << 10) | (1 << 13) | 1)
+        self.assertEqual(mask("# hide_types: multiple_star double_star\n"),
+                         (1 << 15) | (1 << 8))
+        with self.assertRaisesRegex(ValueError, "unknown object type 'comet'"):
+            mask("# hide_types: star, comet\n")
+
+    def test_hide_type_column_sets_the_record_flag(self):
+        text = HEADER.rstrip("\n") + ",hide_type\n"
+        pack = self.build(text + "A,Andromeda Galaxy,1,0,,,,galaxy,1\nB,Other,2,0,,,,galaxy,\n"
+                          "C,,3,0,,,,galaxy,\n")
+        offset = struct.unpack_from("<IIBBH", pack, 8)[0]
+        records = struct.unpack_from("<HHIIHHHH", pack, offset)[2]
+        flags = [struct.unpack_from("<iihhhBBHH", pack, offset + records + 20 * i)[6]
+                 for i in range(3)]
+        self.assertEqual(flags, [builder.TYPE_HIDDEN, 0, 0])
+        self.assertEqual(builder.TYPE_HIDDEN, 1)
+        # An absent column leaves every flag clear.
+        pack = self.build(HEADER + "A,Andromeda Galaxy,1,0,,,,galaxy\n")
+        self.assertEqual(struct.unpack_from("<iihhhBBHH", pack, offset + records)[6], 0)
+        for bad in ("2", "0", "yes"):
+            with self.assertRaisesRegex(ValueError, "hide_type must be 1 or blank"):
+                self.build(text + f"A,Andromeda Galaxy,1,0,,,,galaxy,{bad}\n")
+        with self.assertRaisesRegex(ValueError, "hides its type but has no name"):
+            self.build(text + "A,,1,0,,,,galaxy,1\n")
+
+    def test_rejects_a_name_equal_to_a_type_label(self):
+        with self.assertRaisesRegex(ValueError, "type label"):
+            self.build(HEADER + "A,globular CLUSTER,1,0,,,,globular_cluster\n")
+        self.build(HEADER + "A,,1,0,,,,globular_cluster\n")
+        with self.assertRaisesRegex(ValueError, "type label"):
+            self.build("\n".join(("# id: bodies", "# title: Bodies", "# short_title: Bodies",
+                                   "# provider: solar_system", "# source: Test",
+                                   "# license: CC0-1.0", "id,name,kind,index,type",
+                                   ",Moon,moon,0,moon", "")))
+
+    def test_solar_system_records_carry_the_type(self):
+        body = "\n".join(("# id: bodies", "# title: Bodies", "# short_title: Bodies",
+                          "# provider: solar_system", "# source: Test", "# license: CC0-1.0",
+                          "id,name,kind,index,type", "Moon,,moon,0,moon",
+                          "Ceres,,minor,2,dwarf_planet", ""))
+        pack = self.build(body)
+        offset = struct.unpack_from("<IIBBH", pack, 8)[0]
+        header = struct.unpack_from("<HHIIHHHH", pack, offset)
+        self.assertEqual(header[:2], (2, 16))
+        records = [struct.unpack_from("<BBHHB9x", pack, offset + header[2] + 16 * i)
+                   for i in range(2)]
+        self.assertEqual([(r[0], r[1], r[4]) for r in records], [(1, 0, 13), (4, 2, 11)])
+        with self.assertRaisesRegex(ValueError, "unknown object type"):
+            self.build(body.replace("moon\n", "satellite\n"))
+        with self.assertRaisesRegex(ValueError, "unknown object type"):
+            self.build("\n".join(body.split("\n")[:6] + ["id,name,kind,index", "Moon,,moon,0", ""]))
 
     def test_rejects_invalid_coordinates_and_duplicates(self):
         with self.assertRaisesRegex(ValueError, "ra_deg"):
