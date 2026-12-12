@@ -28,10 +28,16 @@ apply to third-party data.
   verification vectors in `test/astro/data` (`SGP4-VER.TLE`, `tcppver.out`) come
   from that publication's code distribution, via
   [python-sgp4](https://github.com/brandon-rhodes/python-sgp4).
+- CelesTrak (celestrak.org), Dr. T. S. Kelso: GP orbital data in OMM form, from the US
+  Space Force 18th Space Defense Squadron. The phone downloads it only when satellites are
+  turned on; it is not bundled. The sample element sets in `test/astro/data/satellites` come
+  from the same source.
 - P. Bretagnon and G. Francou, VSOP87, Astronomy & Astrophysics 202 (1988),
   309; IMCCE / Paris Observatory, distributed by CDS/VizieR VI/81.
 - NASA/JPL Solar System Dynamics: Horizons and Small-Body Database. The
-  retrieval date for the bundled orbital elements was not recorded.
+  retrieval date for the bundled orbital elements was not recorded. Horizons trajectories of
+  the ISS and Hubble (TLE-based) are the reference for the satellite accuracy model; they are
+  in `test/astro/data/satellites`.
 - D. Hoffleit and W. H. Warren Jr., Yale Bright Star Catalogue, 5th revised
   edition (1991), via NASA HEASARC; IAU Working Group on Star Names.
 - A. Hirshfeld and R. W. Sinnott, *Sky Catalogue 2000.0* (1985), via NASA

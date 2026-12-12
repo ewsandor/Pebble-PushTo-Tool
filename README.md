@@ -19,6 +19,11 @@ See [limitations](#limitations-and-open-issues) before using it.
 - On-watch catalogs for the Sun, Moon, planets and selected minor planets; the
   100 brightest stars; 110 Messier objects; the 110 RASC Finest NGC objects; the 109 Caldwell objects;
   and the centers of the 88 IAU constellations. M102 is represented by NGC 5866.
+- Satellites (Pebble Time 2 and Round 2 only, off by default): when turned on in the phone
+  settings, the phone downloads orbital elements for a list of NORAD numbers from
+  [CelesTrak](https://celestrak.org) and sends them to the watch. This needs the optional
+  Internet permission; only the NORAD numbers are sent. The watch holds the elements, and the
+  on-screen satellite positions are still to come.
 - Phone GPS at startup and hourly, with manual coordinates as an alternative
   and a persisted last fix. Astronomy calculations run on the watch without
   phone round-trips.
@@ -117,6 +122,9 @@ properly installed, purpose-made solar filter.
   and NGC 2000.0; IAU constellation boundaries digitized in CDS VizieR VI/49.
 - The user's weather provider, via the Pebble mobile app's weather plugin,
   when local weather is enabled.
+- [CelesTrak](https://celestrak.org) GP orbital data (US Space Force), downloaded by the
+  phone when satellites are turned on; [JPL Horizons](https://ssd.jpl.nasa.gov/horizons/)
+  trajectories are the reference for the satellite error model.
 
 Source acknowledgements are in [CREDITS.md](CREDITS.md) and the
 [design document](docs/DESIGN.md#13-dependencies-data-sources-and-attribution).
@@ -318,6 +326,13 @@ vectors in `test/astro/data`. `pip install sgp4` adds a random cross-check again
 reference Python package; it is skipped when the package is missing. A build with
 `pebble build -- --test-sgp4` adds a measurement hook that propagates a fixed ISS element set
 on every minute tick and logs the time per call and the alt/az (`src/c/test_sgp4.c`).
+
+The satellite element transfer is tested on the host by `test_satellite_decode` (the watch's
+ElementRecord conversion against double-precision OMM elements, within 0.001°) and
+`test/pkjs/satellites.test.js` (phone side). `tools/measure_satellite_age_error.py` reruns offline
+from the CelesTrak and JPL Horizons data in `test/astro/data/satellites` (see its `README.md`)
+and checks the element-age error model of `astro_satellite_element_error_deg` against them; it
+needs `pip install -r tools/requirements-satellites.txt`.
 
 ### Quick start for coding agents and sandboxes
 
