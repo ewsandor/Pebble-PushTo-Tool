@@ -195,8 +195,10 @@ probe builds.
 
   A 0.1° display needs a computational error below 0.05°, so the lookups are not used (D-1). They
   would not save meaningful power either: about 17 µs per tick with `libm`.
-* The astronomy core therefore uses double-precision `libm` behind a thin `astro_math` wrapper. The
-  caching pipeline (§7.1) keeps the CPU cost negligible, and no work is offloaded to the phone.
+* The astronomy core therefore uses double-precision soft-float math. Since issue #120 it links
+  no `libm` function on any platform: `src/c/astro/astro_math.[ch]` is the only home of math
+  functions (§12.2). The caching pipeline (§7.1) keeps the CPU cost negligible, and no work is
+  offloaded to the phone.
 
 ### 3.2 ⚠️ Aplite not supported (PLT-3)
 
@@ -306,7 +308,7 @@ Requirements are in §2; this section records implementation choices and rationa
 
 | ID | Implementation choice | Alternative | Rationale |
 |---|---|---|---|
-| D-1 | Double-precision `libm` (soft-float), except own range-reduced sin/cos/tan | SDK lookups; fixed point; FPU | SDK lookup errors exceed the 0.1° display budget; complete-app memory use is measured in §12.2. |
+| D-1 | Double-precision soft-float math in `astro_math.c` (fdlibm `sqrt`/`atan2`, own range-reduced sin/cos/tan and exp/log), no `libm` | SDK lookups; fixed point; FPU; newlib `libm` | SDK lookup errors exceed the 0.1° display budget; `libm` links unused argument reduction, errno and stdio state; complete-app memory use is measured in §12.2. |
 | D-2 | Truncated VSOP87D for Sun and planets [Meeus Ch. 32] | JPL approximate elements | JPL elements omit Pluto and have up to 0.17° error; the measured complete ephemeris resource is about 109 KB (§7.5). |
 | D-3 | Meeus Ch. 47 abridged ELP-2000/82 for the Moon, with topocentric parallax | Lower-precision lunar model | About 10″ accuracy; parallax is essential for pointing (§7.5). |
 | D-4 | Meeus Ch. 37 for Pluto | Keplerian elements | About 1″ accuracy within 1885–2099 (§7.5). |
@@ -417,7 +419,8 @@ The watch coordinator depends directly on the modules it orchestrates:
 | `src/c/services/location.c` | Persisted fix, request lifecycle, timeout/retry/hourly timers, connection handling and warning state | `location_init()`, `location_request()`, `location_observer()` |
 | `src/c/services/l10n.c` | Small English string table | `l10n(StringId)` |
 | `src/c/catalog/catalog.c` | Reads catalog directory/records on demand, decodes fixed/body entries, dispatches to fixed-object or solar-system calculations | `catalog_init()`, `catalog_open()`, `catalog_object()`, `catalog_apparent()` |
-| `src/c/astro/astro.c` | Julian dates, ΔT, sidereal time, fixed-object apparent place, horizontal coordinates, parallax and refraction | `astro_*()` |
+| `src/c/astro/astro_math.c` | The only math functions in app code (no `libm`): `sqrt`, `atan2`, `asin`/`acos`, sin/cos/tan, exp/log/log10, `floor`, `lround`, angle wrap; inline `fmin`/`fmax`/`fabs`/`isfinite`/`isnan` and the angle constants in `astro_math.h` | `astro_sqrt()`, `astro_atan2()`, `astro_sincos()`, ... |
+| `src/c/astro/astro.c` | Julian dates, ΔT, sidereal time, fixed-object apparent place, horizontal coordinates, parallax and refraction; shared constants (J2000, AU, Earth radius) in `astro.h` | `astro_*()` |
 | `src/c/astro/ephemeris.c` | VSOP87D, Moon, Pluto and minor-body calculations from a callback-read binary resource | `astro_ephemeris_init()`, `astro_ephemeris_position()` |
 | `src/c/astro/events.c` | Rise/set calculation and moving-object search/interpolation | `astro_next_event()` |
 
@@ -463,6 +466,14 @@ Pebble-PushTo-Tool/
   is **east-positive** throughout. Meeus uses west-positive, and every conversion point documents
   this.
 * No heap allocation in `astro/`. The app allocates only at window load.
+* Logging goes through `ASTRO_LOG` and `ASTRO_LOG_CODE` (`src/c/logging.h`). Debug builds print
+  every message, errors with the prefix `ASTRO_ERROR`, without the file name and line (`pebble
+  logs` shows `:0>`); a module can opt back in with `#define ASTRO_LOG_FILE_LINE` before it
+  includes the header. Release builds print only errors and drop their text: `ASTRO_ERROR`, or
+  `ASTRO_ERROR <code>` for `ASTRO_LOG_CODE` (an AppMessage, dictionary or persist result), after
+  the SDK's `file.c:line`, which identifies the call. Every message text in `src/c` is unique
+  (`test/tools/test_log_messages.py`), so a debug line names its call site. The emulator runner
+  detects errors by the `ASTRO_ERROR` marker in both builds.
 
 ---
 
@@ -747,7 +758,8 @@ Time arguments are **JD(UT)** for Earth rotation and **JDE(TT)** for ephemerides
 ### 7.1 Pointing pipeline (two-rate)
 
 The expensive part, the apparent RA/Dec, changes slowly. The app coordinator caches the selected
-object's apparent position and uses a separate 14-entry solar-system cache. After a Solar System
+object's apparent position and uses a separate 14-entry solar-system cache (48 B entries, doubles
+as computed, so a cache hit is bit-identical to the calculation; §7.9). After a Solar System
 selection settles, an idle prefetch computes the positions of the next and previous catalog
 entries (raw neighbours, filters not applied) into that cache, one per timer callback, so the next
 single step is normally a cache hit. It starts 300 ms after the selection (100 ms without
@@ -1115,6 +1127,38 @@ real atmospheric conditions. The sources behind the constants are a star apparen
 truncated VSOP87 planets under 5″ (truncation and storage under 0.002°), the Moon (Ch. 47) about
 10″ with parallax corrected, and minor planets 1″–10″ within the table's range (§7.5).
 
+**Math library (issue #120): at most 1·10⁻⁹°, measured 3·10⁻¹¹°.** `astro_math.c` replaced every
+`libm` call (§12.2). `astro_sqrt` is correctly rounded (bit-identical to IEEE `sqrt`), `astro_floor`
+and `astro_lround` are exact, and `astro_atan2` is fdlibm's (within 1 ulp; newlib's `atan2` on the
+watch was the same code); emery and gabbro now also use the `astro_exp`/`astro_log` that the 64 KB
+watches already used (about 1·10⁻¹⁵ relative). A one-off A/B dump of the base commit (host `libm`)
+against the new sources, in both builds, over 1950–2100 (14,857 dates 3.7 days apart; Sun, Moon,
+seven planets, Pluto, four minor planets and eleven fixed directions; eight observers including
+latitudes 78°, −77.85°, 89.9° and −89.99°, elevations up to 11,999 m and temperatures −30 to
+19 °C) measured: RA·cos Dec and Dec 7.6·10⁻¹³°, Az 2.8·10⁻¹¹° (largest near the zenith and the
+poles), El 1.1·10⁻¹¹° with refraction, magnitude 1.8·10⁻¹³, rise/set 0 s over 192,496 events, and
+SGP4 (Vallado's vectors) 3.6·10⁻¹² km in position and 3.6·10⁻¹⁵ km/s in velocity, 2·10⁻¹³° in a
+satellite's Az/El. No formatted value changed: Az and El at 0.1° and 0.01°, the banner's whole
+degrees, magnitudes at 0.1 and rise/set times to the minute. The term is negligible against the
+0.002° ephemeris share and the constants above.
+
+**Solar System cache (issue #120): no error.** The cache keeps every value as computed (§7.1).
+Repacking only its flags (40 B entries) saved 48 B of heap and was not kept, for simpler code. A
+float cache (RA, Dec, distance and magnitude as float32, 28 B entries) was measured and rejected:
+float rounding is at most 1.37·10⁻⁵° in RA (ulp 2⁻²¹ rad for RA ≥ 4 rad), 3.4·10⁻⁶° in Dec,
+6·10⁻⁸ relative in distance (6·10⁻⁸° of lunar parallax) and 9.5·10⁻⁷ in magnitude, but azimuth
+divides the sky error by cos El. Against double entries over 1950–2100 (14,857 dates, the 14
+Solar System entries, 12 observers, refraction on and off; 5·10⁶ samples per build) it moved Az by
+up to 0.0088° (0.0032° below El 89°) and El by 1.4·10⁻⁵° in the full build (0.033° and 0.64° in the
+low-memory build, where a perturbation crossed the refraction cut-off), and changed 1,776 azimuths
+and 1,034 elevations at 0.01°, 208 and 97 at 0.1°, 24 banner degrees and 4 refresh intervals (full
+build; the low-memory build is similar). A 32-bit fixed-point RA/Dec (float distance and magnitude)
+stays below 7.5·10⁻⁵° in Az and 9.2·10⁻⁸° in El but still changed 19 (full) and 20 (low-memory)
+values at 0.01° and one banner degree, so it was rejected too: any lossy entry
+changes a displayed digit with a probability of about 2Δ/resolution per value. Rates, error
+estimates and rise/set do not amplify the cache: rise/set samples call the ephemeris directly, and
+the error estimate reads only the distance and the exact element age.
+
 The displayed digits always have the resolution the user chose (§9.6); the budget does not change
 them. It decides how often the position is recomputed (§6.2) and when the error is shown next to
 AZ or EL (§9.5): `total = static + rate·T/2` above half the last digit means that the last digit
@@ -1153,10 +1197,10 @@ r_TEME --astro_satellite_equatorial--> RA, Dec of date, distance (AU) --astro_ho
   out of range, 4 semi-latus rectum < 0, 6 decayed. `AstroSgp4State` is 248 B (31 doubles
   and a flag); `astro_sgp4_init` and `astro_sgp4_propagate` are `noinline`, with 304 B and
   312 B frames (plus `prv_secular`, 88 B).
-* **No libm `pow`, `sin`, `cos`, `fmod`.** Fractional powers are a Newton cube root (`prv_cbrt`)
+* **No libm.** Fractional powers are a Newton cube root (`prv_cbrt`)
   and integer products (`psisq^3.5 = psisq³·sqrt(psisq)`; `pow(xke/n, 2/3)` is stored once as
-  `ao`), trig is `astro_sincos` and angles wrap with `astro_wrap`. The CI libm check also fails on
-  `pow` and `fmod`.
+  `ao`), trig is `astro_sincos`, `sqrt` and `atan2` are `astro_sqrt` and `astro_atan2`, and angles
+  wrap with `astro_wrap` (`astro_math.h`, issue #120).
 * **TEME to RA/Dec of date.** `astro_satellite_equatorial` takes `RA = atan2(y, x)` and
   `Dec = atan2(z, hypot(x, y))` in TEME, and adds the equation of the equinoxes
   `Δψ·cos(ε)` (the same term as in `astro_local_sidereal`, so `H = GAST + λ − RA` is exactly the
@@ -1678,6 +1722,22 @@ it on again is unreliable, so "phone out of reach" is a phone that ignores reque
 * The object/catalog banner can be turned off in settings (UX-7). The short confirmations are always
   shown, briefly (1 s), because they acknowledge a hidden gesture.
 
+**Screen state and transitions.** The coordinator (`update_display`) fills one `ScreenState`
+(`src/c/ui/main_window.h`) and passes it to `ui_update`, which copies it by value into one of two
+`s_snapshots` so the outgoing screen can still be drawn while the next is built. A screen is
+drawn either as the main screen or as a banner, so the two share storage in a union: the label,
+azimuth, elevation, error markers, rise/set and magnitude are valid only while `banner` is false
+(`update_display` fills them only then), the banner text (catalog title, short title, ID, name,
+AZ/EL preview) only while it is true, and a banner's `banner_message` (128 B) shares storage with
+the object texts (`has_message` says which). The strings are copied in, so a snapshot is a struct
+copy and holds no pointers except to static `l10n` strings (`reason`, `banner_type`). The three
+`ScreenState` buffers (the coordinator's, the shown screen and the one a transition replaces) are
+288 B each (416 B before issue #120 moved the label and coordinates into the union). The
+`TEST_SCREEN` and `TEST_DETAIL` capture lines print the label, coordinates, markers, rise/set and
+magnitude as empty while a banner is shown; `test/emulator/store_screenshots.py` checks a banner
+scene's label and coordinates on the main screen after the banner closes. Durations and curves of the four transitions are in the
+`s_transition_timing` table; the runtime "animations" setting still turns them off.
+
 ### 9.4 Main screen — Pebble 2 Duo (flint, 144×168) and Round 2 (gabbro, 260×260)
 
 ![main screen on flint and gabbro, and with 12-hour clock and local weather](images/sheets/flint_gabbro_main_screens.png)
@@ -1736,7 +1796,9 @@ does not touch the right-aligned digits); round layouts center the caption and l
 ### 9.6 Number formatting
 
 * Angles are rounded to integer tenths or hundredths of a degree according to the coordinate
-  precision setting (display resolution), then formatted manually (no `%f`). The digits are
+  precision setting (display resolution), then formatted manually (no `%f`) by `format_fixed`
+  and its siblings in `src/c/util/format.[ch]` (also the banner preview, magnitude, temperature
+  and the `---.-` placeholder; `test/astro/test_format.c` checks them against the code they replaced). The digits are
   independent of the estimated error; the error is shown separately as the caption label (§9.5).
 * Azimuth `0.0°…359.9°` (360.0 wraps to 0.0), not zero-padded. Elevation `-90.0°…90.0°`, with a
   sign **only when negative** (`41.7°`, `-3.2°`). Both rows share the same right alignment, so the
@@ -1960,6 +2022,9 @@ The inbox and outbox are opened with 512 and 64 bytes, respectively.
 
 ### 10.3 Persistent storage (watch)
 
+Every key is defined in `src/c/services/persist_keys.h`, which also lists the free ranges for new
+features.
+
 | Key | Content | Notes |
 |---|---|---|
 | 1 `SETTINGS` | `Settings` struct with version 1 | Invalid size/version/value → log a warning and use defaults (per-platform flashlight default); no migration is implemented |
@@ -2133,8 +2198,8 @@ firmware-specific. The 64 KB targets have a tight heap budget; further growth re
 Libm-free `exp`/`log`/`log10` on the 64 KB targets: under `ASTRO_LOW_MEMORY`, `astro_exp`,
 `astro_log` and `astro_log10` (`astro.c`) replace newlib's `exp`, `log`, `log10`, so
 `__ieee754_exp/log/log10`, `__math_uflow` and `__math_oflow` are no longer linked on flint, basalt,
-chalk and diorite (verified with `arm-none-eabi-nm`). Emery and Gabbro wrap the real libm
-functions unchanged. They serve the refraction pressure and every magnitude calculation, including
+chalk and diorite (verified with `arm-none-eabi-nm`). Emery and Gabbro wrapped the real libm
+functions unchanged until issue #120, which uses the replacements on every platform (below). They serve the refraction pressure and every magnitude calculation, including
 the minor-planet H-G phase function. The replacements use exponent-bit manipulation, an
 `atanh` series for `log` and a ln 2 range reduction plus a Taylor polynomial for `exp`. Host
 sweeps (`test/astro/test_math.c`) against libm observed: `log`/`log10` max scaled error 4.4e-16
@@ -2153,7 +2218,7 @@ or `tan`. These pull in `__ieee754_rem_pio2`, `__kernel_rem_pio2`, `__kernel_sin
 their tables and `scalbn`, an arbitrary-size argument reduction the app never needs.
 `astro_sincos`, `astro_sin`, `astro_cos` and `astro_tan` in `astro.c` use a Cody-Waite reduction
 and Taylor polynomials (maximum absolute error 1.1e-16 against libm for |x| <= 1e5; host test
-`test_sincos`). Inverse functions and `sqrt` remain libm. Measured with Pebble SDK 4.44 release
+`test_sincos`). Inverse functions and `sqrt` remained libm until issue #120 (below). Measured with Pebble SDK 4.44 release
 builds, before (commit 64725f8, which includes the `exp`/`log` change above) and after:
 
 | Platform | `.text` before | `.text` after | Saving | Free heap at load before | after |
@@ -2285,6 +2350,94 @@ falls from 608 B to 592 B, and the deepest chain to the read (`__indirect_call`)
 tie at that depth. The deepest chain overall (Moon
 apparent place, 1,016 B on flint, 1,040 B on emery) is unchanged.
 
+**No libm on any platform (issue #120).** `src/c/astro/astro_math.[ch]` is the only home of math
+functions; no app source includes `<math.h>`. `astro_sqrt` (fdlibm `e_sqrt.c`, bit by bit, correctly
+rounded), `astro_atan2` (fdlibm `e_atan2.c` and `s_atan.c`: the 0.5/1/1.5/∞ breakpoints and the
+11-coefficient polynomial; the constants match newlib's `libm.a` bit for bit), `astro_floor`
+(exact), `astro_lround` (C99 `lround`; NaN gives 0 and out-of-range results saturate, as the
+watch's conversion did) replace newlib's `sqrt`, `atan2`, `atan`, `floor` and `lround`;
+`astro_fmin`, `astro_fmax`, `astro_fabs`, `astro_isfinite` and `astro_isnan` are inline built-ins
+(C99 NaN rules), so `__fpclassifyd` is gone; and `astro_exp`, `astro_log` and `astro_log10` now
+serve emery and gabbro too. With them go `__errno`, `_impure_data`, `_impure_ptr` and `__sf`
+(stdio state pulled in by the libm errno wrappers), which were `.data` and `.bss`. `arm-none-eabi-nm`
+finds none of `libm.a`'s global symbols, nor those four, in any of the 6 ELFs of the release,
+debug and `--test-sgp4` builds. Host tests (`test_math`, both builds): `astro_sqrt` bit-identical
+to libm on 2.4·10⁷ random doubles over every exponent and 4·10⁶ squares and their neighbours;
+`astro_atan2` within 1 ulp of glibc over random bit patterns and all special cases identical
+(sign of zero included), 1.46 ulp at most against `atan2l`; `astro_floor` and `astro_lround`
+identical to libm on random bit patterns and exhaustively around every integer and half-integer
+of ±2·10⁶ and around powers of two up to 2⁶²; `asin`/`acos` within 4.5·10⁻¹⁶ rad. The end-to-end
+comparison is in §7.9. Release, LTO, SDK 4.44, against `main` a3f596b:
+
+| Platform | `.text` before | after | `.data` before | after | `.bss` before | after | Free heap at load before | after |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| flint | 54,376 B | 54,005 B | 624 B | 296 B | 4,104 B | 3,792 B | 6,432 B | 7,443 B |
+| basalt, diorite | 54,272 B | 53,901 B | 624 B | 296 B | 4,100 B | 3,788 B | 6,540 B | 7,551 B |
+| chalk | 53,904 B | 53,536 B | 624 B | 296 B | 4,108 B | 3,796 B | 6,900 B | 7,908 B |
+| emery | 64,432 B | 61,522 B | 872 B | 548 B | 4,148 B | 3,848 B | 61,620 B | 65,154 B |
+| gabbro | 64,312 B | 61,405 B | 872 B | 548 B | 4,188 B | 3,888 B | 61,700 B | 65,231 B |
+
+On flint, newlib's `sqrt`, `__ieee754_sqrt`, `atan2`, `__ieee754_atan2`, `atan`, `floor`, `lround`,
+`fmin`, `fmax` and `__fpclassifyd` were 2,380 B of `.text` plus 64 B of `atan` tables; `astro_sqrt` (248 B), `astro_atan2`
+and its `atan` kernel (424 + 760 B plus 64 B of tables), `astro_floor` (148 B) and `astro_lround`
+(168 B) replace them. Emery and gabbro also drop newlib's `exp`/`log`/`log10` (about 2.6 KB).
+`tools/check_heap.py` passes on flint, 4,275 B above its gate; the debug flint build has 2,420 B
+free at load (1,476 B before). Stack (`pebble-stack` static analysis, release LTO, flint and
+emery): the chains to the resource reads are unchanged (to `__indirect_call` 840 B from
+`navigation_pressed` and 976 B/960 B from `main`; to `resource_load_byte_range` 352 B/392 B). The
+deepest chain overall (Moon apparent place) reads 20 B deeper, 1,036 B on flint and 1,060 B on
+emery, only because `astro_wrap` now calls `astro_floor` (20 B) where newlib's `floor` counted as
+0 B; no syscall runs below it. Folding the three light-time loops in `ephemeris.c` into one
+function was measured and rejected: the chain to `__indirect_call` grew from 840 B to 1,016 B (a
+shared frame with the minor-planet elements sits above `vsop`). Folding the two Moon series loops
+into one grew `moon_position`, live under the Moon reads, from 280 B to 288 B, so it was also
+rejected.
+
+**Code-bloat cleanup, part 2 (issue #120).** Dead code is gone (`UI_ANIMATIONS`,
+`STR_ALTITUDE_UNKNOWN`, `catalog_sync_deinit`, `location_altitude_known`, `catalog_is_phone`,
+`catalog_short_title`, `catalog_dir_title`, the SDK template leftovers in `wscript`), and shared
+code has one home each: `src/c/util/bytes.h` (little-endian readers), `util/timer.h`
+(`cancel_timer`), `util/format.[ch]` (fixed-point formatting), `services/persist_keys.h` and the
+`LocationError` codes in `location.h`. The UI snapshots shrank (§9.3): `.bss` falls by 480 B on
+flint because the three `ScreenState` copies went from 376 + 2 × 664 B to 3 × 416 B and the status
+reason is a pointer. Release, LTO, SDK 4.44, against `main` 85e20f8:
+
+| Platform | `.text` before | after | `.data` before | after | `.bss` before | after | Free heap at load before | after |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| flint | 54,005 B | 53,578 B | 296 B | 304 B | 3,792 B | 3,312 B | 7,443 B | 8,342 B |
+| basalt, diorite | 53,901 B | 53,474 B | 296 B | 304 B | 3,788 B | 3,308 B | 7,551 B | 8,450 B |
+| chalk | 53,536 B | 53,117 B | 296 B | 304 B | 3,796 B | 3,316 B | 7,908 B | 8,799 B |
+| emery | 61,522 B | 61,075 B | 548 B | 556 B | 3,848 B | 3,376 B | 65,154 B | 66,065 B |
+| gabbro | 61,405 B | 60,982 B | 548 B | 556 B | 3,888 B | 3,416 B | 65,231 B | 66,118 B |
+
+Stack (`pebble-stack` static analysis, release LTO, flint and emery) is unchanged: every chain
+to `__indirect_call` and to `resource_load_byte_range` has the same depth as before, and
+`canvas_update` stays at 336 B.
+
+**Smaller logs, Solar System cache and screen state (issue #120).** (A) Release builds keep only error logs and
+no longer store their text: an error prints `ASTRO_ERROR` (or `ASTRO_ERROR <code>`) after the SDK's
+`file.c:line` (§5.5), which removes about 50 message strings. (B) Debug builds pass an empty file
+name and line 0, which removes the file-name strings and line arguments. (C) The Solar System cache
+is unchanged: lossy entries failed §7.9, and a flag repack (48 B) was not kept. (D) The label, azimuth and elevation move into the main-screen side of the
+`ScreenState` union (§9.3): each of the three buffers shrinks from 416 B to 288 B (`.bss` −384 B),
+and `update_display` grows by 48 B. Release, LTO, SDK 4.44, against `main` 10574ce
+(text/data/bss; free heap at load after each step):
+
+| Platform | Before | After (A, B, D) | Free heap before | A + B | + C (not kept) | Final (A, B, D) |
+|---|---:|---:|---:|---:|---:|---:|
+| flint | 53,578/304/3,312 B | 50,911/304/2,928 B | 8,342 B | 11,105 B | 11,153 B | 11,393 B |
+| basalt, diorite | 53,474/304/3,308 B | 50,807/304/2,924 B | 8,450 B | 11,213 B | 11,261 B | 11,501 B |
+| chalk | 53,117/304/3,316 B | 50,442/304/2,932 B | 8,799 B | 11,562 B | 11,610 B | 11,858 B |
+| emery | 61,075/556/3,376 B | 58,345/556/2,992 B | 66,065 B | 68,875 B | 68,915 B | 69,179 B |
+| gabbro | 60,982/556/3,416 B | 58,244/556/3,032 B | 66,118 B | 68,928 B | 68,968 B | 69,240 B |
+
+Debug (non-LTO), free heap at load, before → final: flint 3,160 → 3,584 B; basalt and diorite
+3,268 → 3,692 B; chalk 3,748 → 4,172 B; emery 60,912 → 61,360 B; gabbro 61,072 → 61,536 B.
+B saves only 64–96 B of `.text`: each call still passes a file-name pointer and a line number, now
+to one shared empty string and 0. Stack (`pebble-stack` static analysis, release LTO, flint and
+emery) is unchanged from 10574ce: 840 B to `__indirect_call`, 352/392 B to
+`resource_load_byte_range`, deepest chain 1,036/1,060 B; `canvas_update` falls to 272 B.
+
 ### 12.3 Power
 
 * The app invalidates a custom canvas when its screen state changes; actual drawing cost has not
@@ -2314,7 +2467,8 @@ apparent place, 1,016 B on flint, 1,040 B on emery) is unchanged.
 |---|---|---|---|
 | Pebble SDK (sdk-core) | 4.44 | Apache-2.0 | Build, APIs, emulator |
 | Pebble tool | 5.2.0 | — (tooling, not shipped) | CLI |
-| arm-none-eabi GCC + newlib `libm` | bundled with SDK | GPL (compiler, not shipped) / BSD-style (newlib) | Compiler, math |
+| arm-none-eabi GCC + newlib | bundled with SDK | GPL (compiler, not shipped) / BSD-style (newlib) | Compiler, C library (no `libm`, §12.2) |
+| fdlibm 5.3 (`e_sqrt.c`, `e_atan2.c`, `s_atan.c`) | ported into `astro_math.c` | Sun Microsystems notice ([LICENSES/fdlibm.txt](../LICENSES/fdlibm.txt)) | `astro_sqrt`, `astro_atan2` |
 | Python 3 (stdlib only) | ≥ 3.8 | PSF | Build-time catalog and ephemeris tools |
 | Host GCC/Clang | any C99 | — | Host unit tests (not shipped) |
 
@@ -2348,7 +2502,8 @@ generated from metadata in the registered CSV files.
 ### 13.3 Code and credits
 
 The application code is MIT-licensed. Source acknowledgements are shown in the phone settings and
-in `CREDITS.md`.
+in `CREDITS.md`. `astro_sqrt` and `astro_atan2` in `src/c/astro/astro_math.c` are ports of fdlibm
+and keep its Sun Microsystems notice (`LICENSES/fdlibm.txt`).
 
 ---
 

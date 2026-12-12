@@ -63,6 +63,14 @@ wait; grep -v PHONESIM logs.txt
 
 - `ASTRO_LOG` (`src/c/logging.h`) prints only in debug builds, except errors,
   which always print with the prefix `ASTRO_ERROR`.
+- Debug lines carry no file name or line (`[12:00:00] :0> Transition stop`). Each
+  message text is unique in `src/c`, so grep the source for the text to find the
+  call. To get `file.c:line` back for one module while debugging, put
+  `#define ASTRO_LOG_FILE_LINE` before its `#include "logging.h"`.
+- Release errors print no text, only the location and, for `ASTRO_LOG_CODE`, the
+  code: `[12:00:00] location.c:218> ASTRO_ERROR -2`. Look the line up in the
+  source of the same commit. Long file names are cut to their last characters
+  (`e_pushto_tool.c` is `pebble_pushto_tool.c`).
 - `[PHONESIM] Exception decoding QemuInboundPacket.footer` and
   `Phone geolocation failed` are emulator noise.
 - Always stop a log stream when done (`timeout` or kill it). On a real watch, an

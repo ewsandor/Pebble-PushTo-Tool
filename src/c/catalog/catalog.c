@@ -1,5 +1,6 @@
 #include "catalog.h"
 
+#include "../util/bytes.h"
 #include "favorites.h"
 
 #include <string.h>
@@ -12,15 +13,6 @@
 static ResHandle s_pack;
 static size_t s_pack_size;
 static uint8_t s_count;
-
-static uint16_t u16(const uint8_t *p) {
-  return (uint16_t)p[0] | (uint16_t)((uint16_t)p[1] << 8);
-}
-
-static uint32_t u32(const uint8_t *p) {
-  return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
-         ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
-}
 
 bool catalog_resource_read(void *context, uint32_t offset, void *buffer, size_t length) {
   ResHandle resource = context;
@@ -109,14 +101,6 @@ bool catalog_find(uint16_t id, uint8_t *index) {
   return false;
 }
 
-bool catalog_is_phone(uint8_t index) {
-  return index >= s_count;
-}
-
-const char *catalog_short_title(uint8_t index) {
-  return index < s_count ? "" : catalog_dir_title(index - s_count);
-}
-
 CacheState catalog_availability(uint8_t index, uint8_t *wanted) {
   if (wanted) *wanted = 0;
   return index < s_count ? CACHE_FRESH : catalog_dir_state(index - s_count, wanted);
@@ -128,7 +112,7 @@ bool catalog_entry(uint8_t index, uint16_t *id, uint8_t *flags) {
     return catalog_dir_get(index - s_count, id, flags);
   }
   if (!read_directory(index, directory)) return false;
-  if (id) *id = u16(directory + 10);
+  if (id) *id = bytes_u16(directory + 10);
   if (flags) *flags = directory[9];
   return true;
 }
@@ -145,11 +129,11 @@ static bool decode_header(Catalog *catalog) {
   if (catalog->length < sizeof(header) || !read_blob(catalog, 0, header, sizeof(header))) {
     return false;
   }
-  catalog->count = u16(header);
-  catalog->record_size = u16(header + 2);
-  catalog->records_offset = u32(header + 4);
-  catalog->strings_offset = u32(header + 8);
-  catalog->hidden_types = u16(header + 16);
+  catalog->count = bytes_u16(header);
+  catalog->record_size = bytes_u16(header + 2);
+  catalog->records_offset = bytes_u32(header + 4);
+  catalog->strings_offset = bytes_u32(header + 8);
+  catalog->hidden_types = bytes_u16(header + 16);
   if (catalog->provider == CATALOG_FAVORITES) {
     // No records: the count is the list's, and may be 0.
     catalog->count = favorites_count();
@@ -164,8 +148,8 @@ static bool decode_header(Catalog *catalog) {
           catalog->count <= (catalog->length - catalog->records_offset) / catalog->record_size) &&
          catalog->strings_offset >= catalog->records_offset +
                                     catalog->count * catalog->record_size &&
-         read_string(catalog, u16(header + 12), catalog->title, sizeof(catalog->title)) &&
-         read_string(catalog, u16(header + 14), catalog->short_title,
+         read_string(catalog, bytes_u16(header + 12), catalog->title, sizeof(catalog->title)) &&
+         read_string(catalog, bytes_u16(header + 14), catalog->short_title,
                      sizeof(catalog->short_title));
 }
 
@@ -195,15 +179,15 @@ bool catalog_open(uint8_t index, Catalog *catalog) {
     return open_phone(index - s_count, catalog) && decode_header(catalog);
   }
   if (!read_directory(index, directory)) return false;
-  catalog->offset = u32(directory);
-  catalog->length = u32(directory + 4);
+  catalog->offset = bytes_u32(directory);
+  catalog->length = bytes_u32(directory + 4);
   if ((directory[8] > CATALOG_SOLAR_SYSTEM && directory[8] != CATALOG_FAVORITES) || catalog->offset > s_pack_size ||
       catalog->length > s_pack_size - catalog->offset) {
     return false;
   }
   catalog->provider = (CatalogProvider)directory[8];
   catalog->flags = directory[9];
-  catalog->id = u16(directory + 10);
+  catalog->id = bytes_u16(directory + 10);
   return decode_header(catalog);
 }
 
@@ -235,25 +219,25 @@ bool catalog_object(const Catalog *catalog, uint16_t index, CatalogObject *objec
   object->source_index = index;
   uint16_t id_offset, name_offset;
   if (catalog->provider == CATALOG_FIXED) {
-    object->ra_deg = (int32_t)u32(record) / 3600000.0;
-    object->dec_deg = (int32_t)u32(record + 4) / 3600000.0;
-    object->pm_ra_mas = (int16_t)u16(record + 8);
-    object->pm_dec_mas = (int16_t)u16(record + 10);
-    int16_t magnitude = (int16_t)u16(record + 12);
+    object->ra_deg = (int32_t)bytes_u32(record) / 3600000.0;
+    object->dec_deg = (int32_t)bytes_u32(record + 4) / 3600000.0;
+    object->pm_ra_mas = (int16_t)bytes_u16(record + 8);
+    object->pm_dec_mas = (int16_t)bytes_u16(record + 10);
+    int16_t magnitude = (int16_t)bytes_u16(record + 12);
     object->magnitude_known = magnitude != INT16_MIN;
     object->magnitude = magnitude / 100.0;
     object->type = record[14];
     object->type_hidden = (record[15] & CATALOG_RECORD_TYPE_HIDDEN) != 0;
-    id_offset = u16(record + 16);
-    name_offset = u16(record + 18);
+    id_offset = bytes_u16(record + 16);
+    name_offset = bytes_u16(record + 18);
   } else {
     if (record[0] > ASTRO_MINOR) {
       return false;
     }
     object->body_kind = (AstroBodyKind)record[0];
     object->body_index = record[1];
-    id_offset = u16(record + 2);
-    name_offset = u16(record + 4);
+    id_offset = bytes_u16(record + 2);
+    name_offset = bytes_u16(record + 4);
     object->type = record[6];
   }
   object->type_hidden = object->type_hidden || catalog_type_hidden(catalog, object->type);

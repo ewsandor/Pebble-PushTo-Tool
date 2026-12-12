@@ -2,11 +2,11 @@
 
 #include "../catalog/catalog.h"
 #include "../logging.h"
+#include "../util/bytes.h"
+#include "persist_keys.h"
 #include "selection.h"
 
 #include <string.h>
-
-#define HIDDEN_CATALOGS_KEY 13
 
 // Saved as [count, ids...] at a fixed size.
 static uint16_t s_hidden[VISIBILITY_MAX_HIDDEN];
@@ -28,7 +28,7 @@ static void save(void) {
   memcpy(record + 1, s_hidden, sizeof(s_hidden));
   int written = persist_write_data(HIDDEN_CATALOGS_KEY, record, sizeof(record));
   if (written != (int)sizeof(record)) {
-    ASTRO_LOG(APP_LOG_LEVEL_ERROR, "Could not persist hidden catalogs: %d", written);
+    ASTRO_LOG_CODE(APP_LOG_LEVEL_ERROR, "Could not persist hidden catalogs", written);
   }
 }
 
@@ -71,7 +71,7 @@ bool visibility_apply(DictionaryIterator *iterator) {
   const uint8_t *bytes = (const uint8_t *)tuple->value;
   // ID 0 is invalid; the phone sends it alone when nothing is hidden.
   for (uint8_t i = 0; i < tuple->length / 2; ++i) {
-    uint16_t id = (uint16_t)(bytes[2 * i] | (bytes[2 * i + 1] << 8));
+    uint16_t id = bytes_u16(bytes + 2 * i);
     if (id) ids[count++] = id;
   }
   if (hides_all(ids, count)) {

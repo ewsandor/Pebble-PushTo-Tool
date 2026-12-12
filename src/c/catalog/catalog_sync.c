@@ -2,6 +2,8 @@
 
 #include "../logging.h"
 #include "catalog.h"
+#include "../util/bytes.h"
+#include "../util/timer.h"
 
 // Silence from the phone for this long ends the transfer.
 #define STEP_TIMEOUT_MS 5000
@@ -52,8 +54,7 @@ static void ack(CatalogStatus status, uint16_t id, uint8_t blob, uint16_t next) 
 }
 
 static void stop(void) {
-  if (s.timer) app_timer_cancel(s.timer);
-  s.timer = NULL;
+  cancel_timer(&s.timer);
   s.id = 0;
   catalog_cache_abort();
 }
@@ -71,17 +72,13 @@ static void timed_out(void *context) {
 }
 
 static void arm(void) {
-  if (s.timer) app_timer_cancel(s.timer);
+  cancel_timer(&s.timer);
   s.timer = app_timer_register(STEP_TIMEOUT_MS, timed_out, NULL);
 }
 
 void catalog_sync_init(CatalogSyncDone done, void (*directory_changed)(void)) {
   s.done = done;
   s.directory_changed = directory_changed;
-}
-
-void catalog_sync_deinit(void) {
-  stop();
 }
 
 void catalog_sync_cancel(void) {
@@ -118,7 +115,7 @@ static void handle_begin(const Begin *begin) {
 }
 
 static void handle_chunk(const uint8_t *data, uint16_t length) {
-  uint16_t sequence = data[0] | (data[1] << 8);
+  uint16_t sequence = bytes_u16(data);
   CatalogStatus status = s.id ? catalog_cache_chunk(sequence, data + 2, length - 2u) :
                                 CATALOG_ERR_NOT_REQUESTED;
   ack(status, s.id, s.blob, sequence + 1u);
@@ -158,8 +155,7 @@ bool catalog_sync_process(DictionaryIterator *iterator) {
     if (result > 0 && s.directory_changed) s.directory_changed();
   }
   if (request_delete && request_delete->length == sizeof(uint16_t)) {
-    catalog_cache_delete((uint16_t)(request_delete->value->data[0] |
-                                    (request_delete->value->data[1] << 8)));
+    catalog_cache_delete(bytes_u16(request_delete->value->data));
   }
   if (begin && begin->length == sizeof(Begin)) handle_begin((const Begin *)begin->value->data);
   if (chunk && chunk->length > sizeof(uint16_t)) handle_chunk(chunk->value->data, chunk->length);
@@ -172,7 +168,6 @@ bool catalog_sync_process(DictionaryIterator *iterator) {
 void catalog_sync_init(CatalogSyncDone done, void (*directory_changed)(void)) {
   (void)done; (void)directory_changed;
 }
-void catalog_sync_deinit(void) {}
 bool catalog_sync_start(uint8_t index) { (void)index; return false; }
 void catalog_sync_cancel(void) {}
 bool catalog_sync_process(DictionaryIterator *iterator) { (void)iterator; return false; }

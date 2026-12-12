@@ -1,11 +1,11 @@
 #include "settings.h"
 
 #include "../logging.h"
+#include "persist_keys.h"
 
 #include <stddef.h>
 #include <string.h>
 
-#define SETTINGS_KEY 1
 #define SETTINGS_VERSION 1
 
 static Settings defaults(void) {
@@ -120,7 +120,7 @@ bool settings_apply(Settings *settings, DictionaryIterator *iterator) {
   *settings = next;
   int written = persist_write_data(SETTINGS_KEY, settings, sizeof(*settings));
   if (written != (int)sizeof(*settings)) {
-    ASTRO_LOG(APP_LOG_LEVEL_ERROR, "Could not persist settings: %d", written);
+    ASTRO_LOG_CODE(APP_LOG_LEVEL_ERROR, "Could not persist settings", written);
   }
   return true;
 }

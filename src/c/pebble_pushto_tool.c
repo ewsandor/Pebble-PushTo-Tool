@@ -10,20 +10,21 @@
 #include "logging.h"
 #include "services/l10n.h"
 #include "services/location.h"
+#include "services/persist_keys.h"
 #include "services/selection.h"
 #include "services/settings.h"
 #include "services/visibility.h"
 #include "test_sgp4.h"
 #include "ui/main_window.h"
+#include "util/format.h"
+#include "util/timer.h"
 
 #include <locale.h>
-#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
 #define DEG "\xc2\xb0"
 #define PLUS_MINUS "\xc2\xb1"
-#define FILTER_NOTICE_ACK_KEY 11
 #define SOLAR_CACHE_SIZE 14
 #define BANNER_MS 1500
 #define NOTICE_MS 1000
@@ -177,13 +178,6 @@ static void click_provider(void *context);
 static void request_step(int direction, uint16_t repeat_ms);
 static void deferred_step(void *context);
 
-static void cancel_timer(AppTimer **timer) {
-  if (*timer) {
-    app_timer_cancel(*timer);
-    *timer = NULL;
-  }
-}
-
 static bool clock_valid(time_t now) {
   return now >= 946684800;
 }
@@ -209,17 +203,15 @@ static void format_time(char *buffer, size_t size, time_t value) {
 }
 
 static void format_angle(char *buffer, size_t size, double angle, bool azimuth) {
-  bool precise = precise_display();
-  int scale = precise ? 100 : 10;
-  long rounded = lround(angle * scale);
-  if (azimuth) {
-    rounded %= 360 * scale;
-    if (rounded < 0) rounded += 360 * scale;
-  }
-  bool negative = rounded < 0;
-  if (negative) rounded = -rounded;
-  snprintf(buffer, size, "%s%ld.%0*ld" DEG, negative ? "-" : "",
-           rounded / scale, precise ? 2 : 1, rounded % scale);
+  unsigned decimals = precise_display() ? 2 : 1;
+  size_t length = azimuth ? format_fixed_wrapped(buffer, size, angle, decimals, 360) :
+                            format_fixed(buffer, size, angle, decimals);
+  snprintf(buffer + length, size - length, DEG);
+}
+
+static void format_angle_placeholder(char *buffer, size_t size) {
+  size_t length = format_placeholder(buffer, size, precise_display() ? 2 : 1);
+  snprintf(buffer + length, size - length, DEG);
 }
 
 /* The estimated error, such as "(±0.025)", when it exceeds half the last digit: an upper-bound
@@ -234,25 +226,18 @@ static void set_marker(char *buffer, size_t size, bool label, double total_deg) 
 
 static void format_banner_coordinates(char *buffer, size_t size,
                                       const AstroHorizontal *horizontal) {
-  long azimuth = lround(horizontal->azimuth_deg) % 360;
-  if (azimuth < 0) azimuth += 360;
-  long elevation = lround(horizontal->elevation_deg);
-  snprintf(buffer, size, "%s %ld" DEG "  %s %ld" DEG,
+  char azimuth[8], elevation[8];
+  format_fixed_wrapped(azimuth, sizeof(azimuth), horizontal->azimuth_deg, 0, 360);
+  format_fixed(elevation, sizeof(elevation), horizontal->elevation_deg, 0);
+  snprintf(buffer, size, "%s %s" DEG "  %s %s" DEG,
            l10n(STR_AZ), azimuth, l10n(STR_EL), elevation);
-}
-
-static void format_magnitude(char *buffer, size_t size, double magnitude) {
-  long rounded = lround(magnitude * 10);
-  bool negative = rounded < 0;
-  if (negative) rounded = -rounded;
-  snprintf(buffer, size, "%s%ld.%ld", negative ? "-" : "", rounded / 10, rounded % 10);
 }
 
 static void append_banner_magnitude(char *buffer, size_t size, double magnitude) {
   char formatted[16];
   size_t length = strlen(buffer);
   if (length >= size) return;
-  format_magnitude(formatted, sizeof(formatted), magnitude);
+  format_fixed(formatted, sizeof(formatted), magnitude, 1);
   snprintf(buffer + length, size - length, "  MAG %s", formatted);
 }
 
@@ -260,6 +245,17 @@ static void append_banner_magnitude(char *buffer, size_t size, double magnitude)
 static unsigned position_validity(const CatalogObject *object) {
   if (object->provider == CATALOG_FIXED) return 3600;
   return object->body_kind == ASTRO_MOON ? 10 : 60;
+}
+
+// The ephemeris, or NULL when its resources did not load.
+static AstroEphemeris *ephemeris(void) {
+  return s_ephemeris_ready ? &s_ephemeris : NULL;
+}
+
+// The cached position of Solar System entry `index` of `catalog`, or NULL if it has no slot.
+static PositionCache *solar_cache_slot(const Catalog *catalog, uint32_t index) {
+  return catalog == &s_catalog && catalog->provider == CATALOG_SOLAR_SYSTEM &&
+         index < SOLAR_CACHE_SIZE ? &s_solar_cache[index] : NULL;
 }
 
 static bool solar_cached(const PositionCache *cache, const CatalogObject *object, time_t now) {
@@ -270,8 +266,7 @@ static bool solar_cached(const PositionCache *cache, const CatalogObject *object
 static bool apparent_for(const Catalog *catalog, const CatalogObject *object,
                          uint16_t index, time_t now, AstroBodyPosition *result) {
   if (!clock_valid(now)) return false;
-  PositionCache *cache = catalog == &s_catalog && catalog->provider == CATALOG_SOLAR_SYSTEM &&
-                         index < SOLAR_CACHE_SIZE ? &s_solar_cache[index] : NULL;
+  PositionCache *cache = solar_cache_slot(catalog, index);
   if (cache && solar_cached(cache, object, now)) {
     *result = cache->position;
     return true;
@@ -279,7 +274,7 @@ static bool apparent_for(const Catalog *catalog, const CatalogObject *object,
   time_t start_s, end_s;
   uint16_t start_ms, end_ms;
   time_ms(&start_s, &start_ms);
-  if (!catalog_apparent(catalog, object, s_ephemeris_ready ? &s_ephemeris : NULL,
+  if (!catalog_apparent(catalog, object, ephemeris(),
                         astro_julian_tt(astro_julian_day(now)), result)) {
     return false;
   }
@@ -334,10 +329,10 @@ static NOINLINE void calculate_horizontal(time_t now) {
       AstroHorizontal later;
       if (astro_horizontal(astro_julian_day(now) + 1.0 / 86400.0, &observer,
           &s_current.position.equatorial, s_settings.refraction, temperature_c(now), &later)) {
-        double daz = fabs(later.azimuth_deg - s_horizontal.azimuth_deg);
+        double daz = astro_fabs(later.azimuth_deg - s_horizontal.azimuth_deg);
         if (daz > 180) daz = 360 - daz;
         s_rate_az_deg_s = daz;
-        s_rate_el_deg_s = fabs(later.elevation_deg - s_horizontal.elevation_deg);
+        s_rate_el_deg_s = astro_fabs(later.elevation_deg - s_horizontal.elevation_deg);
       }
     }
   }
@@ -404,7 +399,7 @@ static void calculate_position(bool force) {
 static bool position_at(void *context, double jd_utc, AstroEquatorial *position) {
   (void)context;
   AstroBodyPosition result;
-  if (!catalog_apparent(&s_catalog, &s_object, s_ephemeris_ready ? &s_ephemeris : NULL,
+  if (!catalog_apparent(&s_catalog, &s_object, ephemeris(),
                         astro_julian_tt(jd_utc), &result)) {
     return false;
   }
@@ -459,7 +454,7 @@ static void event_callback(void *context) {
       s_event_timer = app_timer_register(1, event_callback, NULL);
       if (!s_event_timer) {
         s_event_calculated = time(NULL);
-        ASTRO_LOG(APP_LOG_LEVEL_ERROR, "Could not schedule rise/set calculation");
+        ASTRO_LOG(APP_LOG_LEVEL_ERROR, "Could not schedule next rise/set sample");
       }
       return;
     }
@@ -519,16 +514,21 @@ static void update_display(void) {
   s_screen.precise = precise_display();
   s_screen.flashlight = s_flashlight_on;
   s_screen.animate = s_settings.animations;
+  s_screen.reason = "";
+  // The label, coordinates, error markers, rise/set and magnitude share storage with the banner
+  // text in ScreenState.
+  bool main_text = !s_banner_active;
   if (s_settings.show_time && clock_valid(now)) {
     format_time(s_screen.clock, sizeof(s_screen.clock), now);
   }
   if (weather_available(now)) {
-    long degrees = s_temperature_unit ?
-      lround(s_temperature_dc * 9.0 / 50.0 + 32.0) : lround(s_temperature_dc / 10.0);
-    snprintf(s_screen.temperature, sizeof(s_screen.temperature), "%ld" DEG "%c", degrees,
+    double degrees = s_temperature_unit ? s_temperature_dc * 9.0 / 50.0 + 32.0 :
+                                          s_temperature_dc / 10.0;
+    size_t length = format_fixed(s_screen.temperature, sizeof(s_screen.temperature), degrees, 0);
+    snprintf(s_screen.temperature + length, sizeof(s_screen.temperature) - length, DEG "%c",
              s_temperature_unit ? 'F' : 'C');
   }
-  if (s_object_valid) {
+  if (main_text && s_object_valid) {
     // Without a common name, the type label stands in for it unless the catalog hides it.
     const char *shown_name = s_object.name[0] ? s_object.name : object_type_label();
     if (s_settings.label_mode == 0) {
@@ -549,53 +549,51 @@ static void update_display(void) {
                             !s_horizontal_valid || !s_horizontal.azimuth_defined;
   if (!s_object_valid && s_catalog.provider == CATALOG_FAVORITES) {
     // Empty Favorites: the title and what to do, in place of an object.
-    snprintf(s_screen.label, sizeof(s_screen.label), "%s", s_catalog.title);
-    snprintf(s_screen.reason, sizeof(s_screen.reason), "%s", l10n(STR_FAV_EMPTY));
+    if (main_text) snprintf(s_screen.label, sizeof(s_screen.label), "%s", s_catalog.title);
+    s_screen.reason = l10n(STR_FAV_EMPTY);
   } else if (!has_location && (location == LOCATION_ACQUIRING || location == LOCATION_MISSING)) {
     if (location != LOCATION_ACQUIRING || s_refresh_interval_ms != 1000 || now % 2 == 0) {
       s_screen.icon = STATUS_ICON_LOCATION;
     }
-    snprintf(s_screen.reason, sizeof(s_screen.reason), "%s", l10n(STR_NO_GPS));
+    s_screen.reason = l10n(STR_NO_GPS);
   } else if (!has_location && location == LOCATION_ERROR) {
     s_screen.icon = STATUS_ICON_LOCATION_PROBLEM;
-    snprintf(s_screen.reason, sizeof(s_screen.reason), "%s",
-             location_denied() ? l10n(STR_LOCATION_DENIED) : l10n(STR_NO_GPS));
+    s_screen.reason = location_denied() ? l10n(STR_LOCATION_DENIED) : l10n(STR_NO_GPS);
   } else if (!clock_valid(now)) {
     s_screen.icon = STATUS_ICON_CLOCK;
-    snprintf(s_screen.reason, sizeof(s_screen.reason), "%s", l10n(STR_CLOCK_UNSET));
+    s_screen.reason = l10n(STR_CLOCK_UNSET);
   } else if (!s_catalogs_ready || !s_object_valid || (has_location && !s_current.valid)) {
     s_screen.icon = STATUS_ICON_WARNING;
-    snprintf(s_screen.reason, sizeof(s_screen.reason), "%s", l10n(STR_POSITION_UNAVAILABLE));
+    s_screen.reason = l10n(STR_POSITION_UNAVAILABLE);
   } else if (location == LOCATION_WARNING) {
     s_screen.icon = STATUS_ICON_WARNING;
   } else if (location == LOCATION_ACQUIRING || location == LOCATION_MISSING) {
     s_screen.icon = STATUS_ICON_LOCATION;
-    snprintf(s_screen.reason, sizeof(s_screen.reason), "%s", l10n(STR_NO_GPS));
+    s_screen.reason = l10n(STR_NO_GPS);
   }
-  if (s_horizontal_valid) {
-    if (s_horizontal.azimuth_defined) {
+  if (s_horizontal_valid && !s_horizontal.azimuth_defined) s_screen.icon = STATUS_ICON_WARNING;
+  if (main_text) {
+    if (s_horizontal_valid && s_horizontal.azimuth_defined) {
       format_angle(s_screen.azimuth, sizeof(s_screen.azimuth), s_horizontal.azimuth_deg, true);
       if (s_error_valid) {
         set_marker(s_screen.az_marker, sizeof(s_screen.az_marker), s_label_az, s_total_az_deg);
       }
     } else {
-      snprintf(s_screen.azimuth, sizeof(s_screen.azimuth), "---.%s" DEG,
-               precise_display() ? "--" : "-");
-      s_screen.icon = STATUS_ICON_WARNING;
+      format_angle_placeholder(s_screen.azimuth, sizeof(s_screen.azimuth));
     }
-    format_angle(s_screen.elevation, sizeof(s_screen.elevation), s_horizontal.elevation_deg, false);
-    if (s_error_valid) {
-      set_marker(s_screen.el_marker, sizeof(s_screen.el_marker), s_label_el, s_total_el_deg);
+    if (s_horizontal_valid) {
+      format_angle(s_screen.elevation, sizeof(s_screen.elevation), s_horizontal.elevation_deg,
+                   false);
+      if (s_error_valid) {
+        set_marker(s_screen.el_marker, sizeof(s_screen.el_marker), s_label_el, s_total_el_deg);
+      }
+    } else {
+      format_angle_placeholder(s_screen.elevation, sizeof(s_screen.elevation));
     }
-  } else {
-    snprintf(s_screen.azimuth, sizeof(s_screen.azimuth), "---.%s" DEG,
-             precise_display() ? "--" : "-");
-    snprintf(s_screen.elevation, sizeof(s_screen.elevation), "---.%s" DEG,
-             precise_display() ? "--" : "-");
   }
-  if (!s_screen.no_coordinates && s_settings.show_event && s_event_valid) {
+  if (main_text && !s_screen.no_coordinates && s_settings.show_event && s_event_valid) {
     if (s_event.kind == ASTRO_EVENT_RISE || s_event.kind == ASTRO_EVENT_SET) {
-      time_t event_time = (time_t)floor((s_event.jd_utc - 2440587.5) * 86400.0 + 30.0);
+      time_t event_time = (time_t)astro_floor((s_event.jd_utc - 2440587.5) * 86400.0 + 30.0);
       char formatted[20];
       format_time(formatted, sizeof(formatted), event_time);
       snprintf(s_screen.event, sizeof(s_screen.event), "%s %s",
@@ -606,31 +604,38 @@ static void update_display(void) {
       snprintf(s_screen.event, sizeof(s_screen.event), "%s", l10n(STR_NEVER_RISES));
     }
   }
-  if (s_settings.show_magnitude && s_current.valid && s_current.position.magnitude_known) {
-    format_magnitude(s_screen.magnitude, sizeof(s_screen.magnitude), s_current.position.magnitude);
+  if (main_text && s_settings.show_magnitude && s_current.valid &&
+      s_current.position.magnitude_known) {
+    format_fixed(s_screen.magnitude, sizeof(s_screen.magnitude), s_current.position.magnitude, 1);
   }
   s_screen.banner = s_banner_active;
   s_screen.working = s_working;
   s_screen.filter_notice = s_filter_notice_active;
   if (s_banner_active) {
-    s_screen.banner_message = s_banner_message;
-    s_screen.banner_catalog = s_catalog.title;
-    s_screen.banner_catalog_short = s_catalog.short_title;
-    s_screen.banner_id = s_object.id;
-    // A named object shows its type above the ID; an unnamed one shows it in the name row.
-    const char *type_label = object_type_label();
-    s_screen.banner_name = s_object.name[0] ? s_object.name : type_label;
-    s_screen.banner_type = s_object.name[0] ? type_label : "";
-    s_screen.banner_index = s_object_index + 1;
-    s_screen.banner_count = s_catalog.count;
-    if (!s_screen.no_coordinates && !s_working) {
-      format_banner_coordinates(s_screen.banner_coordinates,
-                                sizeof(s_screen.banner_coordinates), &s_horizontal);
-      if (s_settings.show_magnitude && s_current.valid &&
-          s_current.position.magnitude_known) {
-        append_banner_magnitude(s_screen.banner_coordinates,
-                                sizeof(s_screen.banner_coordinates),
-                                s_current.position.magnitude);
+    s_screen.has_message = s_banner_message[0];
+    if (s_screen.has_message) {
+      snprintf(s_screen.banner_message, sizeof(s_screen.banner_message), "%s", s_banner_message);
+    } else {
+      snprintf(s_screen.banner_catalog, sizeof(s_screen.banner_catalog), "%s", s_catalog.title);
+      snprintf(s_screen.banner_catalog_short, sizeof(s_screen.banner_catalog_short), "%s",
+               s_catalog.short_title);
+      snprintf(s_screen.banner_id, sizeof(s_screen.banner_id), "%s", s_object.id);
+      // A named object shows its type above the ID; an unnamed one shows it in the name row.
+      const char *type_label = object_type_label();
+      snprintf(s_screen.banner_name, sizeof(s_screen.banner_name), "%s",
+               s_object.name[0] ? s_object.name : type_label);
+      s_screen.banner_type = s_object.name[0] ? type_label : "";
+      s_screen.banner_index = s_object_index + 1;
+      s_screen.banner_count = s_catalog.count;
+      if (!s_screen.no_coordinates && !s_working) {
+        format_banner_coordinates(s_screen.banner_coordinates,
+                                  sizeof(s_screen.banner_coordinates), &s_horizontal);
+        if (s_settings.show_magnitude && s_current.valid &&
+            s_current.position.magnitude_known) {
+          append_banner_magnitude(s_screen.banner_coordinates,
+                                  sizeof(s_screen.banner_coordinates),
+                                  s_current.position.magnitude);
+        }
       }
     }
   }
@@ -647,6 +652,16 @@ static void resume_event_after_banner(void) {
   if (s_event_deferred && !s_banner_active) schedule_event();
 }
 
+/* Closes the banner, with any selection banner queued behind it, and redraws the main screen. */
+static void hide_banner(void) {
+  cancel_timer(&s_banner_timer);
+  s_loading_banner = false;
+  s_banner_active = false;
+  s_selection_after_banner = false;
+  update_display();
+  resume_event_after_banner();
+}
+
 static void banner_finished(void *context) {
   (void)context;
   s_banner_timer = NULL;
@@ -655,14 +670,14 @@ static void banner_finished(void *context) {
     s_banner_timer = app_timer_register(BANNER_MS, banner_finished, NULL);
     if (s_banner_timer) return;
   }
-  s_banner_active = false;
   if (s_selection_after_banner) {
+    s_banner_active = false;
     s_selection_after_banner = false;
     show_selection_banner();
+    resume_event_after_banner();
   } else {
-    update_display();
+    hide_banner();
   }
-  resume_event_after_banner();
 }
 
 /* Shows a banner for `ms`; 0 keeps it until it is replaced or hidden (the loading banner). */
@@ -692,14 +707,7 @@ static void start_banner(const char *message, bool selection_after) {
 static void show_selection_banner(void) {
   if (s_filter_notice_active) return;
   if (s_settings.banner && s_object_valid) start_banner(NULL, false);
-  else {
-    cancel_timer(&s_banner_timer);
-    s_loading_banner = false;
-    s_banner_active = false;
-    s_selection_after_banner = false;
-    update_display();
-    resume_event_after_banner();
-  }
+  else hide_banner();
 }
 
 static void show_filter_notice(void) {
@@ -776,10 +784,11 @@ static SearchStatus find_object(const Catalog *catalog, uint16_t start, int dire
       .magnitude = result->object.magnitude,
       .magnitude_known = result->object.magnitude_known,
     };
+    // Only the Solar System catalog itself has the position cache; a Solar System object read
+    // through Favorites is always calculated.
+    const PositionCache *slot = solar_cache_slot(catalog, (uint32_t)candidate_index);
     if (s_search_yield && result->object.provider == CATALOG_SOLAR_SYSTEM &&
-        !(catalog == &s_catalog && catalog->provider == CATALOG_SOLAR_SYSTEM &&
-          candidate_index < SOLAR_CACHE_SIZE &&
-          solar_cached(&s_solar_cache[candidate_index], &result->object, now))) {
+        !(slot && solar_cached(slot, &result->object, now))) {
       // Calculate one uncached position per pass so button releases can cancel held steps.
       if (s_search_calculated) {
         status = SEARCH_PENDING;
@@ -853,9 +862,10 @@ static NOINLINE bool prefetch_neighbour(void) {
     uint16_t index = (s_object_index + (step ? s_catalog.count - 1 : 1)) % s_catalog.count;
     CatalogObject object;
     AstroBodyPosition position;
-    if (index >= SOLAR_CACHE_SIZE || index == s_object_index) continue;
+    const PositionCache *slot = solar_cache_slot(&s_catalog, index);
+    if (!slot || index == s_object_index) continue;
     if (!catalog_object(&s_catalog, index, &object)) return false;
-    if (solar_cached(&s_solar_cache[index], &object, now)) continue;
+    if (solar_cached(slot, &object, now)) continue;
     ASTRO_LOG_TIMER_START();
     if (!apparent_for(&s_catalog, &object, index, now, &position)) {
       ASTRO_LOG(APP_LOG_LEVEL_DEBUG, "Prefetch of entry %u failed", (unsigned)index);
@@ -877,7 +887,7 @@ static void prefetch_callback(void *context) {
   if (!busy && !prefetch_neighbour()) return;
   s_prefetch_timer = app_timer_register(busy ? PREFETCH_RETRY_MS : PREFETCH_NEXT_MS,
                                         prefetch_callback, NULL);
-  if (!s_prefetch_timer) ASTRO_LOG(APP_LOG_LEVEL_ERROR, "Could not schedule prefetch");
+  if (!s_prefetch_timer) ASTRO_LOG(APP_LOG_LEVEL_ERROR, "Could not schedule next prefetch");
 }
 
 static void schedule_prefetch(void) {
@@ -1056,10 +1066,7 @@ static void down_click(ClickRecognizerRef recognizer, void *context) {
 
 static void hide_loading_banner(void) {
   if (!s_loading_banner) return;
-  s_loading_banner = false;
-  s_banner_active = false;
-  update_display();
-  resume_event_after_banner();
+  hide_banner();
 }
 
 static void cancel_load(void) {
@@ -1266,11 +1273,9 @@ static NOINLINE bool step_may_be_slow(int direction) {
     uint16_t index = (s_object_index + direction * step + s_catalog.count * 2) % s_catalog.count;
     CatalogObject object;
     if (!catalog_object(&s_catalog, index, &object)) return true;
-    // Fixed objects are quick; a Solar System one is slow unless it is in the position cache,
-    // which only the Solar System catalog itself has.
-    if (object.provider == CATALOG_SOLAR_SYSTEM &&
-        (s_catalog.provider != CATALOG_SOLAR_SYSTEM || index >= SOLAR_CACHE_SIZE ||
-         !solar_cached(&s_solar_cache[index], &object, now))) {
+    // Fixed objects are quick; a Solar System one is slow unless it is in the position cache.
+    const PositionCache *slot = solar_cache_slot(&s_catalog, index);
+    if (object.provider == CATALOG_SOLAR_SYSTEM && !(slot && solar_cached(slot, &object, now))) {
       return true;
     }
   }
@@ -1319,11 +1324,7 @@ static void banner_select_up(ClickRecognizerRef recognizer, void *context) {
 
 static void banner_back(ClickRecognizerRef recognizer, void *context) {
   (void)recognizer; (void)context;
-  cancel_timer(&s_banner_timer);
-  s_banner_active = false;
-  s_selection_after_banner = false;
-  update_display();
-  resume_event_after_banner();
+  hide_banner();
 }
 
 static void main_back(ClickRecognizerRef recognizer, void *context) {
@@ -1467,7 +1468,7 @@ static void inbox_received(DictionaryIterator *iterator, void *context) {
 
 static void inbox_dropped(AppMessageResult reason, void *context) {
   (void)context;
-  ASTRO_LOG(APP_LOG_LEVEL_ERROR, "Incoming message dropped: %d", (int)reason);
+  ASTRO_LOG_CODE(APP_LOG_LEVEL_ERROR, "Incoming message dropped", reason);
 }
 
 static void outbox_sent(DictionaryIterator *iterator, void *context) {
@@ -1532,7 +1533,9 @@ static NOINLINE void init(void) {
   app_message_register_outbox_sent(outbox_sent);
   app_message_register_outbox_failed(outbox_failed);
   AppMessageResult result = app_message_open(512, 64);
-  if (result != APP_MSG_OK) ASTRO_LOG(APP_LOG_LEVEL_ERROR, "Could not open AppMessage: %d", (int)result);
+  if (result != APP_MSG_OK) {
+    ASTRO_LOG_CODE(APP_LOG_LEVEL_ERROR, "Could not open AppMessage", result);
+  }
   if (catalog_phone_supported()) catalog_sync_init(catalog_loaded, directory_changed);
   location_init(location_changed);
   connection_service_subscribe((ConnectionHandlers){.pebble_app_connection_handler = connection_changed});
@@ -1553,7 +1556,7 @@ static void deinit(void) {
   }
   if (catalog_phone_supported()) {
     cancel_timer(&s_load_timer);
-    catalog_sync_deinit();
+    catalog_sync_cancel();
   }
   cancel_timer(&s_event_timer);
   cancel_timer(&s_prefetch_timer);

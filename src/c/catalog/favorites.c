@@ -1,9 +1,11 @@
 #include "favorites.h"
 
+#include "../services/persist_keys.h"
+
 #include <string.h>
 
-#define LIST_KEY 14
-#define PENDING_KEY 16
+#define LIST_KEY FAVORITES_LIST_KEY
+#define PENDING_KEY FAVORITES_PENDING_KEY
 // One persist value holds at most 256 B; 50 references of 3 B fit one key.
 #define REFS_PER_KEY 50u
 #define LIST_KEYS (FAVORITES_LIMIT / REFS_PER_KEY)

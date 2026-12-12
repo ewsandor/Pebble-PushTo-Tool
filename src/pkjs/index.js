@@ -538,8 +538,7 @@ function settingsPageScript() {
       restoring = false;
       note.show();
     });
-  });
-  clayConfig.on(clayConfig.EVENTS.AFTER_BUILD, function() {
+
     var fix = clayConfig.meta.userData.lastFix;
     var button = clayConfig.getItemById('last-fix');
     // Shown only after copying a fix without altitude, until GPS is turned back on.
