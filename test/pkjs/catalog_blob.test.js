@@ -24,7 +24,7 @@ function builderBlob(file) {
 const hex = bytes => Buffer.from(bytes).toString('hex');
 
 function parity() {
-  const files = [FIXTURE, ...['messier', 'sol_system', 'constellations']
+  const files = [FIXTURE, ...['messier', 'sol_system', 'constellations', 'brightest_stars', 'caldwell']
     .map(name => path.join(ROOT, 'catalogs', name + '.csv'))];
   for (const file of files) {
     const made = encodeCatalog(fs.readFileSync(file, 'utf8'));

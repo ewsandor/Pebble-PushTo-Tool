@@ -115,6 +115,7 @@ PHONE_CATALOG_PLATFORMS = ("emery", "gabbro")
 def phone_catalog_csv(slug, title, rows):
     lines = [f"# id: {slug}", f"# title: {title}", f"# short_title: {title}",
              "# provider: fixed", "# source: emulator test", "# license: CC0-1.0",
+             "# hide_types: star",
              "id,name,ra_deg,dec_deg,mag,type"]
     lines += [f"{slug[:2].upper()}{n},{title} object {n},{(n * 7.3) % 360:.4f},"
               f"{((n * 3.1) % 120) - 60:.4f},5.0,star" for n in range(rows)]

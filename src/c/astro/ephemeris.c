@@ -7,16 +7,18 @@
 #define TWO_PI (2.0 * ASTRO_PI)
 #define AU_KM 149597870.7
 #define LIGHT_DAYS_PER_AU 0.0057755183
-#define FORMAT_VERSION 2u
+#define FORMAT_VERSION 3u
 #define HEADER_SIZE 44u
 #define DIRECTORY_ENTRY_SIZE 8u
-#define TERM_SIZE 24u
-#define ELEMENT_SIZE 56u
+#define WIDE_TERM_SIZE 24u     // VSOP87 (A, B, C) as doubles
+#define COMPACT_TERM_SIZE 12u  // VSOP87 (A, B, C) as floats
+#define ELEMENT_SIZE 24u       // a, e, i, node, perihelion, mean anomaly as floats
 #define MOON_LONGITUDE_SIZE 12u
 #define MOON_LATITUDE_SIZE 8u
-#define PLUTO_TERM_SIZE 52u
+#define PLUTO_TERM_SIZE 28u
 #define READ_TERMS 4u  // Limit stack use on 64 KB color watches.
-#define PLUTO_READ_TERMS 2u  // Pluto terms are 52 B each; see issue #66.
+#define VSOP_READ_BYTES (READ_TERMS * WIDE_TERM_SIZE)  // 4 wide or 8 compact terms
+#define PLUTO_READ_TERMS 3u  // 84 B, within the former 2 x 52 B buffer; see issue #66.
 
 typedef struct {
   double x, y, z;
@@ -56,6 +58,13 @@ static double f64(const uint8_t *p) {
   return value;
 }
 
+static __attribute__((noinline)) double f32(const uint8_t *p) {
+  uint32_t bits = u32(p);
+  float value;
+  memcpy(&value, &bits, sizeof(value));
+  return value;
+}
+
 bool astro_ephemeris_init(AstroEphemeris *ephemeris, AstroResourceRead read,
                           void *context) {
   uint8_t header[HEADER_SIZE];
@@ -82,6 +91,25 @@ bool astro_ephemeris_init(AstroEphemeris *ephemeris, AstroResourceRead read,
   return isfinite(ephemeris->first_epoch);
 }
 
+// Sum of A cos(B + C tau) over one batch of stored terms; kept out of vsop()'s frame, which is
+// live under the resource read.
+static EPHEMERIS_NOINLINE double vsop_batch(const uint8_t *terms, unsigned batch, bool wide,
+                                            double tau) {
+  double sum = 0;
+  for (unsigned i = 0; i < batch; ++i) {
+    if (wide) {
+      const uint8_t *term = terms + i * WIDE_TERM_SIZE;
+      sum += f64(term) * astro_cos(f64(term + 8) + f64(term + 16) * tau);
+    } else {
+      const uint8_t *term = terms + i * COMPACT_TERM_SIZE;
+      sum += f32(term) * astro_cos(f32(term + 4) + f32(term + 8) * tau);
+    }
+  }
+  return sum;
+}
+
+/* Heliocentric L, B, R of date: VSOP87D (Bretagnon & Francou 1988), evaluated as in Meeus
+ * chapter 32. The series are truncated and stored as described in docs/DESIGN.md section 7.5. */
 static bool vsop(const AstroEphemeris *ephemeris, unsigned planet, double jd_tt,
                  Spherical *result) {
   if (!ephemeris || !ephemeris->read || planet >= 8 || !isfinite(jd_tt)) {
@@ -90,7 +118,7 @@ static bool vsop(const AstroEphemeris *ephemeris, unsigned planet, double jd_tt,
   double tau = (jd_tt - 2451545.0) / 365250.0;
   double coordinates[3] = {0, 0, 0};
   uint8_t entry[DIRECTORY_ENTRY_SIZE];
-  uint8_t terms[READ_TERMS * TERM_SIZE];
+  uint8_t terms[VSOP_READ_BYTES];
   for (unsigned axis = 0; axis < 3; ++axis) {
     double tau_power = 1;
     for (unsigned power = 0; power < 6; ++power) {
@@ -99,24 +127,26 @@ static bool vsop(const AstroEphemeris *ephemeris, unsigned planet, double jd_tt,
       if (!ephemeris->read(ephemeris->context, entry_offset, entry, sizeof(entry))) {
         return false;
       }
+      // Each series stores its `wide` leading terms as doubles, the rest as floats.
       uint32_t term_offset = u32(entry);
       unsigned count = u16(entry + 4);
-      if (term_offset > ephemeris->minor_offset ||
-          count > (ephemeris->minor_offset - term_offset) / TERM_SIZE) {
+      unsigned wide = u16(entry + 6);
+      if (wide > count || term_offset > ephemeris->minor_offset ||
+          (uint32_t)wide * WIDE_TERM_SIZE + (uint32_t)(count - wide) * COMPACT_TERM_SIZE >
+            ephemeris->minor_offset - term_offset) {
         return false;
       }
       double sum = 0;
       for (unsigned done = 0; done < count;) {
-        unsigned batch = count - done < READ_TERMS ? count - done : READ_TERMS;
-        size_t bytes = batch * TERM_SIZE;
-        if (!ephemeris->read(ephemeris->context, term_offset + done * TERM_SIZE,
-                             terms, bytes)) {
+        bool is_wide = done < wide;
+        unsigned size = is_wide ? WIDE_TERM_SIZE : COMPACT_TERM_SIZE;
+        unsigned left = (is_wide ? wide : count) - done;
+        unsigned batch = left < VSOP_READ_BYTES / size ? left : VSOP_READ_BYTES / size;
+        if (!ephemeris->read(ephemeris->context, term_offset, terms, batch * size)) {
           return false;
         }
-        for (unsigned i = 0; i < batch; ++i) {
-          const uint8_t *term = terms + i * TERM_SIZE;
-          sum += f64(term) * astro_cos(f64(term + 8) + f64(term + 16) * tau);
-        }
+        sum += vsop_batch(terms, batch, is_wide, tau);
+        term_offset += batch * size;
         done += batch;
       }
       coordinates[axis] += sum * tau_power;
@@ -288,9 +318,9 @@ static EPHEMERIS_NOINLINE bool pluto_heliocentric(const AstroEphemeris *ephemeri
       // Separate calls keep sa/ca in registers; astro_sincos's out-parameters
       // would add 16 B to this frame, which is live under the resource read.
       double sa = astro_sin(angle), ca = astro_cos(angle);
-      longitude += f64(term + 4) * sa + f64(term + 12) * ca;
-      latitude += f64(term + 20) * sa + f64(term + 28) * ca;
-      radius += f64(term + 36) * sa + f64(term + 44) * ca;
+      longitude += f32(term + 4) * sa + f32(term + 8) * ca;
+      latitude += f32(term + 12) * sa + f32(term + 16) * ca;
+      radius += f32(term + 20) * sa + f32(term + 24) * ca;
     }
     offset += batch * PLUTO_TERM_SIZE;
     done += batch;
@@ -318,8 +348,10 @@ static EPHEMERIS_NOINLINE bool minor_elements(const AstroEphemeris *ephemeris, u
   if (!ephemeris->read(ephemeris->context, offset, bytes, sizeof(bytes))) {
     return false;
   }
-  for (unsigned i = 0; i < 7; ++i) {
-    elements[i] = f64(bytes + 8 * i);
+  // The epoch is not stored: records are evenly spaced from first_epoch.
+  elements[0] = ephemeris->first_epoch + (double)index * ephemeris->epoch_step;
+  for (unsigned i = 1; i < 7; ++i) {
+    elements[i] = f32(bytes + 4 * (i - 1));
     if (!isfinite(elements[i])) {
       return false;
     }

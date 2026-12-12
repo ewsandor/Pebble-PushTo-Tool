@@ -34,6 +34,8 @@ typedef struct {
   uint16_t count;
   uint16_t record_size;
   uint16_t id;
+  // Bit n set: the banner and label do not print the type label of object type n.
+  uint16_t hidden_types;
   uint8_t flags;
   uint8_t source;
   CatalogProvider provider;
@@ -42,6 +44,9 @@ typedef struct {
   char title[40];
   char short_title[24];
 } Catalog;
+
+// FixedRecord.flags bit 0: do not print this object's type label (DESIGN §8.3).
+#define CATALOG_RECORD_TYPE_HIDDEN 0x01
 
 typedef struct {
   char id[32];
@@ -55,6 +60,7 @@ typedef struct {
   AstroBodyKind body_kind;
   uint8_t body_index;
   uint8_t type;
+  bool type_hidden;
 } CatalogObject;
 
 /* Whether this platform holds catalogs from the phone (DESIGN §8.8). The CATALOG_PHONE platform
@@ -85,6 +91,8 @@ CacheState catalog_availability(uint8_t index, uint8_t *wanted);
 bool catalog_extra_read(const Catalog *catalog, uint32_t offset, void *buffer, size_t length);
 // Permanent ID and flags from the directory entry alone; much cheaper than catalog_open.
 bool catalog_entry(uint8_t index, uint16_t *id, uint8_t *flags);
+// True if the catalog header says not to print the label of this object type.
+bool catalog_type_hidden(const Catalog *catalog, uint8_t type);
 bool catalog_object(const Catalog *catalog, uint16_t index, CatalogObject *object);
 bool catalog_apparent(const Catalog *catalog, const CatalogObject *object,
                       const AstroEphemeris *ephemeris, double jd_tt,

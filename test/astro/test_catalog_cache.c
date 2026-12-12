@@ -106,7 +106,7 @@ static void make_blob(Blob *blob, uint8_t provider, uint16_t count) {
   at += sprintf((char *)strings + at, "Phone test list") + 1;
   short_title = at;
   at += sprintf((char *)strings + at, "Phone") + 1;
-  uint32_t records = 16, strings_at = records + (uint32_t)count * record_size;
+  uint32_t records = 20, strings_at = records + (uint32_t)count * record_size;
   for (uint16_t i = 0; i < count; ++i) {
     uint8_t *r = b + records + i * record_size;
     uint16_t id = at;
@@ -115,16 +115,17 @@ static void make_blob(Blob *blob, uint8_t provider, uint16_t count) {
     at += sprintf((char *)strings + at, "Phone object number %u with a long name", i) + 1;
     if (provider == 0) {
       put32(r, (uint32_t)(i * 3600000)); put32(r + 4, (uint32_t)(int32_t)(-i * 360000));
-      put16(r + 12, (uint16_t)(500 + i)); r[14] = 7;
+      put16(r + 12, (uint16_t)(500 + i)); r[14] = 7; r[15] = i & 1;  /* TYPE_HIDDEN */
       put16(r + 16, id); put16(r + 18, name);
     } else if (provider == 1) {
-      r[0] = 2; r[1] = (uint8_t)i; put16(r + 2, id); put16(r + 4, name);
+      r[0] = 2; r[1] = (uint8_t)i; put16(r + 2, id); put16(r + 4, name); r[6] = 10;  /* planet */
     } else {
       put32(r, 25544 + i); put16(r + 4, id); put16(r + 6, name);
     }
   }
   put16(b, count); put16(b + 2, record_size); put32(b + 4, records); put32(b + 8, strings_at);
   put16(b + 12, title); put16(b + 14, short_title);
+  put16(b + 16, 0x0480);  /* hide_types: other (7), planet (10) */
   memcpy(b + strings_at, strings, at);
   blob->length = strings_at + at;
   blob->checksum = catalog_checksum(CATALOG_CHECKSUM_START, b, blob->length);
@@ -134,7 +135,7 @@ static void install_pack(void) {
   Blob blob;
   make_blob(&blob, 0, 3);
   memcpy(s_pack, "ASCP", 4);
-  s_pack[4] = 2; s_pack[5] = 1;
+  s_pack[4] = 3; s_pack[5] = 1;
   put32(s_pack + 8, 20); put32(s_pack + 12, blob.length);
   s_pack[16] = 0; s_pack[17] = 0; put16(s_pack + 18, MESSIER);
   memcpy(s_pack + 20, blob.bytes, blob.length);
@@ -198,9 +199,11 @@ static bool decodes(uint16_t id, uint16_t count) {
   for (uint16_t i = 0; i < count; ++i) {
     snprintf(expected, sizeof(expected), "Phone object number %u with a long name", i);
     if (!catalog_object(&catalog, i, &object) || strcmp(object.name, expected) ||
-        object.type != 7 || object.magnitude_known != true) return false;
+        object.type != 7 || object.magnitude_known != true ||
+        object.type_hidden != (i & 1)) return false;
   }
-  return true;
+  return catalog_type_hidden(&catalog, 7) && catalog_type_hidden(&catalog, 10) &&
+         !catalog_type_hidden(&catalog, 0);
 }
 
 static CacheState state_of(uint16_t id, uint8_t *wanted) {
@@ -254,13 +257,13 @@ int main(void) {
         "built-in catalogs come first");
   // The records of 'list' cross a chunk boundary, and so do its strings.
   bool straddles = false;
-  for (uint32_t at = 16 + 20 * OBJECTS, start = at; at < list.length; ++at) {
+  for (uint32_t at = 20 + 20 * OBJECTS, start = at; at < list.length; ++at) {
     if (list.bytes[at] == 0) {
       straddles = straddles || start / 128 != at / 128;
       start = at + 1;
     }
   }
-  check(list.length > 256 && 16 + 20 * 5 < 128 && 16 + 20 * 6 > 128 && straddles,
+  check(list.length > 256 && 20 + 20 * 5 < 128 && 20 + 20 * 6 > 128 && straddles,
         "a record and a string span two chunks");
 
   // The directory: invalid messages change nothing.
@@ -491,7 +494,7 @@ int main(void) {
   check(catalog_cache_writes() - writes == 1 + 3 + 1 && state_of(FIRST + 6, &wanted) == CACHE_FRESH,
         "only the elements were written");
   check(catalog_open(index_of(FIRST + 6), &catalog) && catalog.provider == CATALOG_SOLAR_SYSTEM &&
-        catalog.count == 5, "the catalog still opens");
+        catalog.count == 5 && catalog_object(&catalog, 1, &object) && object.type == 10, "the catalog still opens");
 
   // Satellites: a tag with its own record size, accepted only where supported, not decoded yet.
   Spec satellites = {FIRST + 7, 2, &sat, NULL, "Sats"};

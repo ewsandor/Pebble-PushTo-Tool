@@ -5,8 +5,18 @@
 
 var OBJECT_TYPES = {
   star: 0, galaxy: 1, open_cluster: 2, globular_cluster: 3, nebula: 4,
-  planetary_nebula: 5, constellation: 6, other: 7, double_star: 8, asterism: 9
+  planetary_nebula: 5, constellation: 6, other: 7, double_star: 8, asterism: 9, planet: 10,
+  dwarf_planet: 11, asteroid: 12, moon: 13, variable_star: 14, multiple_star: 15
 };
+/* The label the watch prints for each type (tools/build_catalogs.py OBJECT_TYPE_LABELS). A common
+ * name equal to a label is refused: a missing name is stored blank. */
+var OBJECT_TYPE_LABELS = [
+  'star', 'galaxy', 'open cluster', 'globular cluster', 'nebula', 'planetary nebula',
+  'constellation', 'deep-sky object', 'double star', 'asterism', 'planet', 'dwarf planet',
+  'asteroid', 'moon', 'variable star', 'multiple star'
+];
+var CATALOG_HEADER_SIZE = 20;
+var TYPE_HIDDEN = 1;
 var BODY_KINDS = {sun: 0, moon: 1, planet: 2, pluto: 3, minor: 4};
 var PROVIDERS = {fixed: 0, solar_system: 1};
 var CATALOG_FLAGS = {bypass_filters: 1, fast_mover: 2};
@@ -135,6 +145,11 @@ function encodeCatalog(text) {
     if (!(name in CATALOG_FLAGS)) throw new Error('unknown catalog flag ' + name);
     flags |= CATALOG_FLAGS[name];
   });
+  var hiddenTypes = 0;
+  (metadata.hide_types || '').split(/[\s,]+/).filter(Boolean).forEach(function(name) {
+    if (!(name in OBJECT_TYPES)) throw new Error('unknown object type ' + name + ' in hide_types');
+    hiddenTypes |= 1 << OBJECT_TYPES[name];
+  });
   var visibility = metadata['default'] || 'shown';
   if (visibility !== 'shown' && visibility !== 'hidden') throw new Error('unknown default ' + visibility);
   if (visibility === 'hidden') flags |= HIDDEN_BY_DEFAULT;
@@ -144,6 +159,9 @@ function encodeCatalog(text) {
   rows.forEach(function(row, n) {
     var id = (row.id || '').trim(), name = (row.name || '').trim();
     if (utf8(id).length > 31 || utf8(name).length > 63) throw new Error('ID or name too long in row ' + (n + 1));
+    if (OBJECT_TYPE_LABELS.indexOf(name.toLowerCase()) !== -1) {
+      throw new Error('name ' + name + ' in row ' + (n + 1) + ' is an object type label');
+    }
     var identity = (id || name).toLowerCase();
     if (!identity || seen[identity]) throw new Error('missing or duplicate object ID/name ' + identity);
     seen[identity] = true;
@@ -157,25 +175,31 @@ function encodeCatalog(text) {
       var mag = number(row.mag || '', 'mag', -327.67, 327.67, UNKNOWN_MAGNITUDE / 100);
       var type = (row.type || '').trim();
       if (!(type in OBJECT_TYPES)) throw new Error('unknown object type ' + type);
+      var hideType = (row.hide_type || '').trim();
+      if (hideType !== '' && hideType !== '1') throw new Error('hide_type must be 1 or blank in row ' + (n + 1));
+      if (hideType === '1' && !name) throw new Error('row ' + (n + 1) + ' hides its type but has no name');
       records = records.concat(pack([
         [4, roundHalfEven(ra * 3600000) + 4294967296 * (ra < 0 ? 1 : 0)],
         [4, roundHalfEven(dec * 3600000) + (dec < 0 ? 4294967296 : 0)],
         [2, roundHalfEven(pmRa) + (pmRa < 0 ? 65536 : 0)],
         [2, roundHalfEven(pmDec) + (pmDec < 0 ? 65536 : 0)],
         [2, roundHalfEven(mag * 100) + (mag < 0 ? 65536 : 0)],
-        [1, OBJECT_TYPES[type]], [1, 0], [2, idOffset], [2, nameOffset]]));
+        [1, OBJECT_TYPES[type]], [1, hideType === '1' ? TYPE_HIDDEN : 0], [2, idOffset], [2, nameOffset]]));
     } else {
       var kind = (row.kind || '').trim();
       if (!(kind in BODY_KINDS)) throw new Error('unknown body kind ' + kind);
       var index = number(row.index || '', 'index', 0, 255);
       if (Math.floor(index) !== index) throw new Error('body index must be an integer');
+      var bodyType = (row.type || '').trim();
+      if (!(bodyType in OBJECT_TYPES)) throw new Error('unknown object type ' + bodyType);
       records = records.concat(pack([[1, BODY_KINDS[kind]], [1, index], [2, idOffset], [2, nameOffset],
-                                     [4, 0], [4, 0], [2, 0]]));
+                                     [1, OBJECT_TYPES[bodyType]], [4, 0], [4, 0], [1, 0]]));
     }
   });
   var recordSize = fixed ? 20 : 16;
-  var header = pack([[2, rows.length], [2, recordSize], [4, 16], [4, 16 + records.length],
-                     [2, title], [2, shortTitle]]);
+  var header = pack([[2, rows.length], [2, recordSize], [4, CATALOG_HEADER_SIZE],
+                     [4, CATALOG_HEADER_SIZE + records.length], [2, title], [2, shortTitle],
+                     [2, hiddenTypes], [2, 0]]);
   var blob = header.concat(records, strings);
   return {provider: PROVIDERS[metadata.provider], flags: flags, title: metadata.title,
           shortTitle: metadata.short_title, blob: blob, checksum: fnv1a(blob)};

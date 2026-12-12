@@ -40,6 +40,9 @@ before changing behavior, and update it when you change what it describes.
   lookups for astronomy (not accurate enough). `snprintf` has no `%f`; format
   numbers with fixed-point code.
 - Write persist storage only when a value changes; debounce writes caused by user input.
+- Display resolution (0.01°) is the accuracy threshold for algorithms and data: drop any term or
+  precision that cannot change a displayed value, and budget the total of dropped terms against
+  `docs/DESIGN.md` §7.9 (not per term).
 - In `astro/`: angles are radians, `*_deg` names are degrees, longitude is
   east-positive, there is no heap allocation, and each function's header cites
   its source (for example Meeus).

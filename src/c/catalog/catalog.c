@@ -2,7 +2,8 @@
 
 #include <string.h>
 
-#define PACK_VERSION 2
+#define PACK_VERSION 3
+#define CATALOG_HEADER_SIZE 20u
 #define PACK_HEADER_SIZE 8u
 #define DIRECTORY_ENTRY_SIZE 12u
 
@@ -137,7 +138,7 @@ static uint16_t record_size(CatalogProvider provider) {
 // Reads and checks the blob's header and titles; source, offset, length, id, flags and provider
 // are set.
 static bool decode_header(Catalog *catalog) {
-  uint8_t header[16];
+  uint8_t header[CATALOG_HEADER_SIZE];
   if (catalog->length < sizeof(header) || !read_blob(catalog, 0, header, sizeof(header))) {
     return false;
   }
@@ -145,6 +146,7 @@ static bool decode_header(Catalog *catalog) {
   catalog->record_size = u16(header + 2);
   catalog->records_offset = u32(header + 4);
   catalog->strings_offset = u32(header + 8);
+  catalog->hidden_types = u16(header + 16);
   return catalog->count && catalog->record_size == record_size(catalog->provider) &&
          catalog->records_offset >= sizeof(header) &&
          catalog->records_offset <= catalog->length &&
@@ -200,6 +202,10 @@ bool catalog_extra_read(const Catalog *catalog, uint32_t offset, void *buffer, s
          catalog_cache_read(catalog->id, 1, offset, buffer, length);
 }
 
+bool catalog_type_hidden(const Catalog *catalog, uint8_t type) {
+  return catalog && type < 16 && (catalog->hidden_types & (1u << type));
+}
+
 bool catalog_object(const Catalog *catalog, uint16_t index, CatalogObject *object) {
   uint8_t record[20];
   // Satellite records are not decoded yet (#106).
@@ -220,6 +226,7 @@ bool catalog_object(const Catalog *catalog, uint16_t index, CatalogObject *objec
     object->magnitude_known = magnitude != INT16_MIN;
     object->magnitude = magnitude / 100.0;
     object->type = record[14];
+    object->type_hidden = (record[15] & CATALOG_RECORD_TYPE_HIDDEN) != 0;
     id_offset = u16(record + 16);
     name_offset = u16(record + 18);
   } else {
@@ -230,6 +237,7 @@ bool catalog_object(const Catalog *catalog, uint16_t index, CatalogObject *objec
     object->body_index = record[1];
     id_offset = u16(record + 2);
     name_offset = u16(record + 4);
+    object->type = record[6];
   }
   return read_string(catalog, id_offset, object->id, sizeof(object->id)) &&
          read_string(catalog, name_offset, object->name, sizeof(object->name));

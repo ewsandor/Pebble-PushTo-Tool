@@ -1,5 +1,7 @@
 #pragma once
 
+#include <stdint.h>
+
 typedef enum {
   STR_AZ,
   STR_EL,
@@ -27,7 +29,28 @@ typedef enum {
   STR_PHONE_NEEDED,
   STR_OUT_OF_DATE,
   STR_TOO_LARGE,
+  // Object type labels in object type code order (tools/build_catalogs.py OBJECT_TYPES).
+  STR_TYPE_STAR,
+  STR_TYPE_GALAXY,
+  STR_TYPE_OPEN_CLUSTER,
+  STR_TYPE_GLOBULAR_CLUSTER,
+  STR_TYPE_NEBULA,
+  STR_TYPE_PLANETARY_NEBULA,
+  STR_TYPE_CONSTELLATION,
+  STR_TYPE_OTHER,
+  STR_TYPE_DOUBLE_STAR,
+  STR_TYPE_ASTERISM,
+  STR_TYPE_PLANET,
+  STR_TYPE_DWARF_PLANET,
+  STR_TYPE_ASTEROID,
+  STR_TYPE_MOON,
+  STR_TYPE_VARIABLE_STAR,
+  STR_TYPE_MULTIPLE_STAR,
   STR_COUNT,
 } StringId;
 
+#define L10N_OBJECT_TYPE_COUNT 16
+
 const char *l10n(StringId id);
+// Label of an object type code; "" for an unknown code.
+const char *l10n_object_type(uint8_t type);

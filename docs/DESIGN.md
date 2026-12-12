@@ -831,11 +831,11 @@ Annual parallax (< 1″) and light deflection by the Sun are ignored.
 
 | Body | Method | Reference | Expected accuracy |
 |---|---|---|---|
-| **Sun** | Earth's heliocentric L, B, R from VSOP87D, inverted, then FK5 correction, nutation and aberration (−20.4898″/R) | [Meeus Ch. 25 "higher accuracy", Ch. 32] | ~1″ |
-| **Mercury … Neptune** | VSOP87D heliocentric L, B, R for the planet and for Earth → geocentric rectangular, with **light-time iteration**, FK5 correction, nutation and aberration | [Meeus Ch. 32, 33]; Bretagnon & Francou (1988) | ≤ 5″ (truncation target 1″ heliocentric) |
+| **Sun** | Earth's heliocentric L, B, R from VSOP87D, inverted, then FK5 correction, nutation and aberration (−20.4898″/R) | [Meeus Ch. 25 "higher accuracy", Ch. 32] | ~1″; truncation and storage add at most 0.002° (bound), measured 0.00003° |
+| **Mercury … Neptune** | VSOP87D heliocentric L, B, R for the planet and for Earth → geocentric rectangular, with **light-time iteration**, FK5 correction, nutation and aberration | [Meeus Ch. 32, 33]; Bretagnon & Francou (1988) | ≤ 5″; truncation and storage add at most 0.002° (bound), measured ≤ 0.00012° |
 | **Moon** | Meeus Ch. 47: the first 54 of 60 longitude/radius terms and 54 of 60 latitude terms, plus A1–A3 additive terms and the E eccentricity factor; the coefficient tables are stored in `ephemeris.bin` and streamed in batches of at most four | [Meeus Ch. 47]; coefficient transcription from Sonia Keys' MIT-licensed `meeus` implementation | ~10″ in longitude, ~4″ in latitude; truncation adds less than 0.002° in apparent position |
-| **Pluto** | 43-term periodic series, heliocentric J2000 → geocentric with light-time, then precession to the date; coefficients are stored in `ephemeris.bin` and streamed in batches of at most four | [Meeus Ch. 37]; coefficient transcription from Sonia Keys' MIT-licensed `meeus` implementation | ~1″. **Valid 1885–2099 only**; outside that range calculation returns unavailable. |
-| **Vesta, Juno, Ceres, Pallas** | Two-body Kepler orbit from **JPL Horizons osculating elements** (epoch, a, e, i, Ω, ω, M), taken from a compile-time table with one element set **every 60 days for ~10 years** (2026–2036; the spacing is a build parameter). The set with the nearest epoch is used. Kepler's equation is solved by Newton iteration [Meeus Ch. 30], then J2000 ecliptic → equatorial, light-time, precession and nutation. | [Meeus Ch. 30, 33] | With at most 30 days from the epoch: about 1″–10″ (to be measured against Horizons). After the table ends, accuracy decays (see below). |
+| **Pluto** | Periodic series (21 of the 43 rows, float32 coefficients), heliocentric J2000 → geocentric with light-time, then precession to the date; coefficients are stored in `ephemeris.bin` and streamed in batches of at most three | [Meeus Ch. 37]; coefficient transcription from Sonia Keys' MIT-licensed `meeus` implementation | ~1″; the dropped rows add at most 0.0018° (bound), measured 0.00035°. **Valid 1885–2099 only**; outside that range calculation returns unavailable. |
+| **Vesta, Juno, Ceres, Pallas** | Two-body Kepler orbit from **JPL Horizons osculating elements** (a, e, i, Ω, ω, M as float32; the epoch follows from the table start and spacing), taken from a compile-time table with one element set **every 90 days for ~10 years** (2026–2036; the spacing is a build parameter). The set with the nearest epoch is used. Kepler's equation is solved by Newton iteration [Meeus Ch. 30], then J2000 ecliptic → equatorial, light-time, precession and nutation. | [Meeus Ch. 30, 33] | With at most 45 days from the epoch: 0.1″–0.6″ at the Horizons test dates; the element age adds up to 0.0012° (§7.9). After the table ends, accuracy decays (see below). |
 
 `ASTRO_LOW_MEMORY` also omits nutation and annual aberration for solar-system apparent places;
 mean obliquity remains in use. In the host comparison grid the maximum observed differences were
@@ -847,11 +847,16 @@ date or position. The sampled rise/set events changed by at most 42.19 seconds.
 **Minor-planet element table.** Osculating elements describe the two-body orbit at one instant;
 planetary perturbations (mainly Jupiter) make the real orbit drift from it, reaching about 0.1°
 within months. `tools/fetch_ephemeris.py` takes element sets from JPL Horizons at a fixed spacing, and
-`build_ephemeris.py` stores them in `ephemeris.bin` (four bodies × 68 epochs × 56 bytes = 15,232
-bytes in the current build). The fetch script accepts `--epoch-step-days` (default **60**) and
-`--end-year` (default 2036). The spacing and epoch count are stored in the resource header, so the
-watch does not need code changes when the table is rebuilt. The table stays in resource flash.
-When a minor planet is selected, only the nearest 56-byte record is read with
+`build_ephemeris.py` stores them in `ephemeris.bin` as six float32 values (a, e, i, Ω, ω, M; four
+bodies × 46 epochs × 24 bytes = 4,416 bytes in the current build). The epoch is not stored: it is
+the first epoch plus the index times the spacing. The fetch script accepts `--epoch-step-days`
+(default **90**) and `--end-year` (default 2036). The spacing and epoch count are stored in the
+resource header, so the watch does not need code changes when the table is rebuilt. 90 days keeps
+the element-age error at half the spacing (45 days) at 0.0012°, so the static error stays below
+`res/3` at 0.01° and no error label appears (§7.9); 120 days would save about 0.9 KB more and show
+the label. float32 storage moves a position by at most 0.0003° (the builder checks every record at
+its epoch and up to 45 days away, at the closest possible distance from Earth). The table stays in
+resource flash. When a minor planet is selected, only the nearest 24-byte record is read with
 `resource_load_byte_range`. Outside the table's epochs, the nearest endpoint is used and the
 calculation is flagged/logged; the phone settings About page reports the nominal 2026–2036
 coverage.
@@ -861,16 +866,90 @@ coverage.
 mainly for the **Moon (up to ~1°)**. For the Sun and planets it is below 9″, but it is applied for
 consistency.
 
-**VSOP87 truncation.** `tools/build_ephemeris.py` reads the official VSOP87D files (VizieR VI/81)
-and drops terms below an amplitude threshold set per series. The goal is ≤ 1″ heliocentric over
-1900–2100. The tool reports the resulting term counts and the maximum error compared with the full
-series. The estimate is about 1,000–1,500 terms in total, which is about 24–36 KB as `double`
-triples (A, B, C) in `resources/ephemeris.bin`. terms are **streamed** from the resource in batches of four into a stack buffer, so RAM use does
-not depend on series length. The current ephemeris resource also contains Moon and Pluto terms.
-Its exact format and size are documented in §8.3.
+**VSOP87 truncation and storage (issue #116).** `tools/build_ephemeris.py` reads the official
+VSOP87D files (VizieR VI/81) and keeps only the terms that can change a displayed value, against
+the 0.002° share of §7.9. For a planet the share is split into 0.001° for its own series and
+0.001° for Earth's, and each half includes the float32 storage error (0.0001° of it):
+
+* Errors are heliocentric L, B and R differences. L and B become a position error through an
+  upper bound on the heliocentric distance r, the three axes are combined as a root-sum-square,
+  and every error is divided by the body's smallest distance from Earth: Mercury 0.55, Venus
+  0.26, Mars 0.37, Jupiter 3.9, Saturn 8.0, Uranus 17.3, Neptune 28.8 AU. Earth's series is
+  judged at 0.26 AU (Venus, its closest user), which also covers the Sun at 0.98 AU.
+* Terms are ranked by `|A|·τmax^n` (`|τ| ≤ 0.1` Julian millennia covers 1900–2100), over every
+  axis and power of a body, and dropped smallest first. The smallest are dropped while their
+  guaranteed bound (the sum of `|A|·τmax^n` per axis) stays within 0.0001°.
+* The rest are dropped by a **sampled criterion**: the sum of the dropped terms is evaluated on a
+  uniform grid over 1900–2100 with six points per period of the fastest term still in play
+  (grid step 1.2 days for Mercury and Earth, 7–8 days for Venus and Mars, 15 days for Jupiter,
+  Saturn and Uranus, 38 days for Neptune), and a term is dropped only while
+  **2 × the sampled maximum** + the tail bound + the float32 share stays within the 0.001° half.
+  The factor 2 covers peaks between grid points and dates that are not sampled.
+* The builder then stores as doubles ("wide") the terms whose float32 rounding of A, B and
+  C·τmax would move the position most, until the bound on the remaining float32 terms fits
+  0.0001°.
+* It prints, per planet, the counts, the sampled maximum, the criterion and, for information, the
+  guaranteed bound of everything dropped. `--full-vsop` keeps every term as doubles (and every
+  Pluto row) for the host reference resource.
+
+This departs from the Moon's method (a guaranteed bound, below). The Moon drops a 6-row suffix of
+a 60-row table, where the bound is cheap. A planet drops thousands of small terms whose phases
+never line up, so the bound is 3–11 times the real error (table below) and would keep about
+twice the terms. The sampled criterion is verified rather than assumed: the host regression
+below checks every day of 1900–2100 against the full series.
+
+| Body | Terms (before) | Wide | Sampled maximum (builder) | Criterion | Guaranteed bound | Daily maximum, 1900–2100 |
+|---|---:|---:|---:|---:|---:|---:|
+| Mercury | 137 (237) | 8 | 0.000399° | 0.000982° | 0.001280° | 0.000278° |
+| Venus | 99 (149) | 3 | 0.000389° | 0.000930° | 0.001766° | 0.000402° |
+| Earth | 156 (176) | 2 | 0.000393° | 0.000965° | 0.002195° | 0.000388° |
+| Mars | 462 (436) | 5 | 0.000392° | 0.000969° | 0.003429° | 0.000391° |
+| Jupiter | 217 (506) | 0 | 0.000387° | 0.000944° | 0.003197° | 0.000404° |
+| Saturn | 329 (875) | 0 | 0.000393° | 0.000911° | 0.003818° | 0.000355° |
+| Uranus | 273 (951) | 0 | 0.000400° | 0.000933° | 0.003423° | 0.000386° |
+| Neptune | 94 (394) | 0 | 0.000369° | 0.000841° | 0.001771° | 0.000364° |
+| **Total** | **1,767 (3,724)** | **18** | | | | |
+
+All errors are at the body's closest distance (Earth at 0.26 AU). The daily maximum is the whole
+stored series, float32 included, against the full series; it is at most 0.00002° above the
+builder's sampled maximum (which leaves out float32) and well inside half the 0.001° share. The previous builder kept terms by a sampled 1″
+heliocentric error with one amplitude cutoff per planet. A guaranteed-bound selection (tried
+first for this issue) kept 3,669 terms and a 51,524-byte resource, and it was about 1.4 times
+slower than before for Mars and the Sun on the emery emulator. Of the 67,956 bytes saved on VSOP
+terms, about two thirds come from dropped terms and one third from the 12-byte float32 terms:
+the wide terms are the L0 constant, the L1 mean motion and the large fast Mercury
+terms (wide terms only for Mercury, Venus, Earth and Mars). Terms are **streamed** from the
+resource into a 96-byte stack buffer (four wide or eight float32 terms per read), so RAM use does
+not depend on series length. The format is in §8.3.
+
+**Pluto rows.** Meeus table 37.A keeps the guaranteed bound: each row adds `A sin + B cos` to
+longitude, latitude and radius, so `hypot(A, B)` bounds it exactly. With r ≤ 49.5 AU and a
+distance of at least 28.6 AU over 1885–2099, 22 of the 43 rows can be dropped within the share
+(bound 0.0018°, plus 0.00001° for Earth). The 21 kept rows are stored as float32 (28 bytes).
+With only 43 rows the sampled criterion with its factor 2 would keep one row more (22), so it is
+not used here.
+
+The host regression `test/astro/test_vsop_truncation.c` compares the shipped resource with the
+`--full-vsop` reference: daily heliocentric samples over 1900–2100 for every planet (the Sun is
+Earth inverted), daily apparent and topocentric samples over 2026–2036 at Greenwich and in Chile
+for the Sun, the planets and Pluto, and the next rise or set every 30 days at both sites. It
+asserts 0.001° per heliocentric series and 0.002° per body. Max/RMS absolute differences
+(apparent and topocentric agree to the printed digits):
+
+| Body | Apparent and topocentric maximum | RMS | Rise/set maximum |
+|---|---:|---:|---:|
+| Sun | 0.000072° | 0.000027° | 0.02 s |
+| Mercury | 0.000170° | 0.000047° | 0.04 s |
+| Venus | 0.000262° | 0.000068° | 0.07 s |
+| Mars | 0.000188° | 0.000047° | 0.05 s |
+| Jupiter | 0.000203° | 0.000107° | 0.07 s |
+| Saturn | 0.000324° | 0.000163° | 0.09 s |
+| Uranus | 0.000147° | 0.000087° | 0.06 s |
+| Neptune | 0.000181° | 0.000143° | 0.07 s |
+| Pluto | 0.000355° | 0.000182° | 0.13 s |
 
 **Moon-series truncation.** The same generator retains the first 54 rows of each Meeus Ch. 47
-Moon table on every platform; the version-2 resource header carries the resulting counts, which
+Moon table on every platform; the resource header carries the resulting counts, which
 the runtime already uses for its streaming loops. The six-row suffix is omitted from both tables.
 Across 1900–2100, the omitted absolute coefficient sums are bounded by 0.001578° in longitude
 and 0.000805° in latitude after allowing for the largest E factor in that interval. Their
@@ -990,7 +1069,7 @@ Az    = sky / max(cos El, cos 89°) + 1.9 s · rate_az
 | Term | Value | Notes |
 |---|---|---|
 | Algorithm, per path | Constants below | 1.5 × the largest error measured against JPL Horizons (full build) |
-| Minor-planet element age | `k·age²`, k = 6.8·10⁻⁷ °/day² | Age is `\|t − element epoch\|` in days, from the 60-day table (§7.5). Fitted on the shipped table (worst case 5.4·10⁻⁷ with ×1.25 margin); the error grows as age², so a body at the middle of a 60-day span adds up to 0.0006° |
+| Minor-planet element age | `k·age²`, k = 6.1·10⁻⁷ °/day² | Age is `\|t − element epoch\|` in days, from the 90-day table (§7.5). Fitted on the shipped table against JPL Horizons element sets 5–45 days from each epoch (worst case 4.84·10⁻⁷, Ceres, with ×1.25 margin); the error grows as age², so a body at the middle of a 90-day span adds up to 0.0012° |
 | Location | `acc/R_earth + acc/distance` (rad) | `acc` is the fix accuracy in metres (the phone sends 0 for a manual location, which counts as 30 m; clamped to 100 km): tilt of the local vertical plus topocentric parallax. The parallax term is zero for fixed objects |
 | Refraction (El only) | 10% of the Saemundsson value + 0.003° | Only with the refraction correction on |
 | Time (per axis) | 1.9 s × the axis rate | Watch clock 1 s plus neglected DUT1 0.9 s |
@@ -1001,21 +1080,40 @@ Algorithm constants (degrees):
 | Path | Full build | Low-memory build |
 |---|---:|---:|
 | Fixed objects | 0.00084 | 0.01225 |
-| Sun | 0.00083 | 0.01169 |
-| Planets | 0.00091 | 0.01165 |
+| Sun | 0.00084 | 0.0117 |
+| Planets | 0.00101 | 0.01175 |
 | Moon | 0.00243 | 0.00778 |
-| Pluto | 0.0003 | 0.01073 |
-| Minor planets | 0.00102 | 0.01222 |
+| Pluto | 0.0007 | 0.01113 |
+| Minor planets | 0.001 | 0.0122 |
+
+Since the truncated, compact ephemeris (issue #116) the measured maxima behind the full-build
+constants are Sun 0.000559°, planets 0.000672°, Pluto 0.000461° (Horizons RA/Dec in
+`test_horizons`, up from 0.0002°) and minor planets 0.000666° (before: 0.000552°, 0.000604°,
+0.0002° and 0.000676°). The low-versus-full maxima of `test_accuracy.py` did not change.
 
 The low-memory build (flint, basalt, chalk, diorite) omits nutation and aberration. Its constant is
 1.1 × the sampled low-versus-full maximum (`test_accuracy.py`) plus the full-build constant, so it
 bounds the error against the truth. The Horizons and ERFA tests assert the constants in both builds.
 
+**Display resolution is the accuracy threshold.** The finest display resolution, 0.01°, is the
+accuracy target for the algorithms and the data, not a scientific reference: a term or digit of
+precision that cannot change a displayed value is dropped (issue #116). Dropped terms add up, so a
+cut is budgeted as a total against this section, not per term. Truncation plus compact storage of
+the ephemeris may move each solar-system body's topocentric position by at most **0.002°**
+(planets and the Sun by a sampled criterion with a 2× margin, verified daily over 1900–2100;
+Pluto and minor planets by a guaranteed bound, §7.5; the Moon's 54-row tables by 0.00184°).
+That share would use 40% of the half digit at 0.01°. If it were all added to the static
+error, at 0.01° a planet would refresh about every 1 s instead of every 2–3 s, and at 0.1° about
+4% more often, with no error label and no change to the digits. The constants above are measured
+rather than the share, and they grew by at most 0.0004° (Pluto), so the refresh intervals of
+§6.2 are unchanged in practice (host check: planet path at 45°, 30 m location, rates
+0.001–0.004°/s give the same intervals before and after).
+
 Reference figures: the measured set is **max Az 0.00199°, max El 0.00140° across 66 cases**
 (JPL Horizons test vectors, `test_horizons`); it is not a guarantee for every date or site, or for
 real atmospheric conditions. The sources behind the constants are a star apparent place under 2″,
-truncated VSOP87 planets under 5″, the Moon (Ch. 47) about 10″ with parallax corrected, and minor
-planets 1″–10″ within the table's range (§7.5).
+truncated VSOP87 planets under 5″ (truncation and storage under 0.002°), the Moon (Ch. 47) about
+10″ with parallax corrected, and minor planets 1″–10″ within the table's range (§7.5).
 
 The displayed digits always have the resolution the user chose (§9.6); the budget does not change
 them. It decides how often the position is recomputed (§6.2) and when the error is shown next to
@@ -1131,6 +1229,15 @@ r_TEME --astro_satellite_equatorial--> RA, Dec of date, distance (AU) --astro_ho
    (`bypass_filters`, `fast_mover`; §8.3). The optional `# default:` line is `shown` (the
    default when absent) or `hidden`: a catalog that is hidden by default is off on a new install
    until the user turns it on in the settings (§10.1). Any other value fails the build.
+   The optional `# hide_types:` line lists object types (comma or space separated, names from
+   §8.3) whose label the banner and main-screen label do not print, for catalogs where the
+   label is redundant (`# hide_types: star` for Brightest Stars). Records keep their types; an
+   unknown type name fails the build. A `solar_system` catalog has the columns
+   `id,name,kind,index,type`, where `type` is an object type name.
+   A fixed catalog may add a `hide_type` column: `1` hides that record's type line (§9.3), blank
+   or absent shows it; any other value fails the build, as does `1` on a record with no name.
+   A missing common name is left blank. The build rejects a fixed-catalog name that equals an
+   object type label (case-insensitive), because the watch shows the label itself (§9.3).
 
 2. **Register** it by adding one line to `catalogs/catalogs.json`. The order of this list is the
    order in which Select cycles through catalogs. Reordering it does not affect saved selections:
@@ -1146,17 +1253,18 @@ r_TEME --astro_satellite_equatorial--> RA, Dec of date, distance (AU) --astro_ho
    ```
 
 3. Run `pebble build`. `wscript` calls `tools/build_catalogs.py`, which validates the data (ranges,
-   duplicates, encoding, required header metadata, unique catalog IDs and known flags) and
+   duplicates, encoding, required header metadata, unique catalog IDs, known flags and object
+   types, and names that equal a type label) and
    regenerates `resources/catalogs.bin` and `resources/generated/catalog_credits.json`, which
    lists each catalog's `id`, `title`, `short_title`, `default_shown`, `source` and `license` in
    pack order for the settings page.
    **No C code changes are needed.** The source metadata also feeds the phone settings About page
    and `CREDITS.md`.
 
-### 8.3 Binary pack format (version 2, little-endian, packed)
+### 8.3 Binary pack format (version 3, little-endian, packed)
 
 ```
-PackHeader       { char magic[4] = "ASCP"; uint8 version = 2; uint8 catalog_count; uint16 reserved; }
+PackHeader       { char magic[4] = "ASCP"; uint8 version = 3; uint8 catalog_count; uint16 reserved; }
 CatalogDirEntry  { uint32 offset; uint32 length; uint8 provider; uint8 flags; uint16 catalog_id; }  × catalog_count
 
   flags          bit 0 BYPASS_FILTERS: the elevation and magnitude filters do not apply (§8.6)
@@ -1170,7 +1278,9 @@ CatalogDirEntry  { uint32 offset; uint32 length; uint8 provider; uint8 flags; ui
 
 Catalog blob (at offset):
   CatalogHeader  { uint16 count; uint16 record_size; uint32 records_off; uint32 strings_off;
-                   uint16 title_str; uint16 short_title_str; }  (16 bytes)
+                   uint16 title_str; uint16 short_title_str;
+                   uint16 hidden_types; uint16 reserved = 0; }  (20 bytes)
+  hidden_types   bit n set: the label of object type n is not printed (`# hide_types:`, §8.2)
   Records        record_size × count
   String table   UTF-8, NUL-terminated; referenced by uint16 offsets; no source-credit string
 
@@ -1180,8 +1290,9 @@ FixedRecord (20 bytes)            — provider = FIXED
   int16  pm_ra_mas_yr    μα·cosδ (0 if n/a)
   int16  pm_dec_mas_yr   μδ      (0 if n/a)
   int16  mag_cmag        V magnitude × 100; INT16_MIN = unknown
-  uint8  type            enum ObjectType (star, galaxy, open/globular cluster, nebula, …, constellation)
-  uint8  flags
+  uint8  type            object type code (below)
+  uint8  flags           bit 0 TYPE_HIDDEN: do not print this record's type label (CSV `hide_type` = 1);
+                         bits 1–7 reserved, 0
   uint16 id_str          e.g. "M31", "alf CMa", "And"
   uint16 name_str        e.g. "Andromeda Galaxy", "Sirius", "Andromeda" (0 = none)
 
@@ -1189,33 +1300,69 @@ BodyRecord (16 bytes)             — provider = SOLAR_SYSTEM
   uint8  kind            SUN | MOON | VSOP87_PLANET | PLUTO | KEPLER
   uint8  index           VSOP87 planet index, or index into Kepler element table
   uint16 id_str, name_str
-  … + KeplerElements table in ephemeris.bin: header (first_epoch_jde, step_days, count); per body, count × (epoch_jde, a, e, i, Ω, ω, M); H, G once
+  uint8  type            object type code (below); 9 bytes padding
+  … + KeplerElements table in ephemeris.bin: header (first_epoch_jde, step_days, count); per body, count × (a, e, i, Ω, ω, M) as float32, epoch = first + index × step
 ```
+
+Object type codes (`OBJECT_TYPES` in `tools/build_catalogs.py`; the 16-bit `hidden_types` mask
+allows at most 16): 0 star, 1 galaxy, 2 open_cluster, 3 globular_cluster, 4 nebula,
+5 planetary_nebula, 6 constellation, 7 other (labelled "Deep-sky object"), 8 double_star,
+9 asterism, 10 planet, 11 dwarf_planet, 12 asteroid, 13 moon, 14 variable_star, 15 multiple_star.
+Codes 0–9 are unchanged from earlier versions. The labels are in `l10n` (§11).
 
 The catalog layout is implemented in `tools/build_catalogs.py` and decoded in
 `src/c/catalog/catalog.c`; the format definitions are mirrored, not generated from a shared header.
 They change together: the decoder accepts only its own version, so an app never reads a pack
 from another version. The builder rejects a duplicate slug and two slugs whose IDs collide; the
 hash algorithm is fixed by a test, because changing it would orphan every saved selection.
-Version 2 added `catalog_id` (in the former `reserved` field) and the flags; the sizes are
-unchanged. The current catalog pack is **18,892 bytes**.
+Version 2 added `catalog_id` (in the former `reserved` field) and the flags; the sizes were
+unchanged. Version 3 (issue #4) grew `CatalogHeader` from 16 to 20 bytes (`hidden_types`), added
+the type byte to `BodyRecord` (the record size is unchanged) and widened the type codes to 16.
+The current catalog pack is **18,738 bytes**.
 
-The ephemeris pack is version 2, little-endian. Its 44-byte header stores the magic/version,
-planet/axis/power counts, minor-body count and epoch metadata, VSOP directory offset, minor-body
-offset, Meeus-table offset, and the Moon-longitude, Moon-latitude and Pluto term counts. It is
-followed by 144 eight-byte VSOP directory entries, streamed 24-byte `(A,B,C)` terms, 56-byte
-seven-double minor-body element records, then:
+The ephemeris pack is **version 3**, little-endian (issue #116; version 2 stored every value
+as a double). The decoder accepts only its own version, as the catalog pack does. Its 44-byte
+header stores the magic/version, planet/axis/power counts, minor-body count and epoch metadata
+(epoch count, spacing in days, first epoch), VSOP directory offset, minor-body offset,
+Meeus-table offset, and the Moon-longitude, Moon-latitude and Pluto term counts. It is followed by:
 
-| Table | Encoding | Rows | Bytes |
-|---|---|---:|---:|
-| Moon longitude and radius | `<bbbbii` | 54 | 648 |
-| Moon latitude | `<bbbbi` | 54 | 432 |
-| Pluto | `<bbbx6d` (3 integer multipliers, padding, 6 doubles) | 43 | 2,236 |
+```
+VsopDirEntry   { uint32 offset; uint16 count; uint16 wide; }  × 144 (8 planets × L, B, R × T^0..T^5)
+VSOP series    wide × <ddd> (A, B, C as doubles, 24 B), then (count − wide) × <fff> (floats, 12 B)
+Minor elements 4 bodies × epoch_count × <6f> (a, e, i, Ω, ω, M; 24 B), body-major
+Moon tables    <bbbbii> longitude/radius rows, then <bbbbi> latitude rows
+Pluto table    <bbbx6f> (3 integer multipliers, padding, 6 floats; 28 B)
+```
 
-Moon and Pluto rows are read four at a time. The complete generated ephemeris resource is
-**109,120 bytes** in the current build, 120 bytes smaller than the full Moon-series resource;
-the four minor-body tables occupy 15,232 bytes. Both packs
-are read from Pebble resources on demand rather than copied wholesale into RAM.
+`wide` was the reserved field of version 2. The builder puts each series' wide terms first
+(§7.5). The minor-element epoch is `first_epoch + index × step`.
+
+| Part | Encoding | Rows | Version 2 bytes | Version 3 bytes |
+|---|---|---:|---:|---:|
+| Header and VSOP directory | | 144 | 1,196 | 1,196 |
+| VSOP87D terms | `<ddd>` / `<fff>` | 3,724 / 1,767 (18 wide) | 89,376 | 21,420 |
+| Minor-planet elements | `<7d>` / `<6f>` | 4 × 68 / 4 × 46 | 15,232 | 4,416 |
+| Moon longitude and radius | `<bbbbii>` | 54 | 648 | 648 |
+| Moon latitude | `<bbbbi>` | 54 | 432 | 432 |
+| Pluto | `<bbbx6d>` / `<bbbx6f>` | 43 / 21 | 2,236 | 588 |
+| **`ephemeris.bin`** | | | **109,120** | **28,700** |
+
+Moon rows are read four at a time, Pluto rows three at a time (84 B, within the former two-row
+buffer) and VSOP terms four wide or eight float32 at a time. The `--full-moon-series` and
+`--full-vsop` host reference resources are 109,240 B (version 2) and 765,744 B. Both packs are
+read from Pebble resources on demand rather than copied wholesale into RAM.
+
+The ephemeris is the same on every platform. What the watch receives on install (Pebble SDK
+4.44, release):
+
+| Platform | `app_resources.pbpack` before | after | `pebble-app.bin` before | after | Install total before | after |
+|---|---:|---:|---:|---:|---:|---:|
+| basalt | 133,104 B | 52,684 B | 53,872 B | 54,080 B | 186,976 B | 106,764 B |
+| chalk | 133,104 B | 52,684 B | 53,496 B | 53,704 B | 186,600 B | 106,388 B |
+| diorite | 133,104 B | 52,684 B | 53,872 B | 54,080 B | 186,976 B | 106,764 B |
+| emery | 133,104 B | 52,684 B | 59,680 B | 59,888 B | 192,784 B | 112,572 B |
+| flint | 133,104 B | 52,684 B | 53,976 B | 54,184 B | 187,080 B | 106,868 B |
+| gabbro | 133,104 B | 52,684 B | 59,520 B | 59,728 B | 192,624 B | 112,412 B |
 
 ### 8.4 Provider interface
 
@@ -1230,12 +1377,23 @@ refactor, not a current extension API.
 
 | Catalog | Contents / order | Fields | Source (§13) |
 |---|---|---|---|
-| **Solar System** | Sun, Mercury, Venus, **Moon** (in Earth's place), Mars, Jupiter, Saturn, Uranus, Neptune, Pluto, then the minor planets by semi-major axis: **Vesta (2.36 AU), Juno (2.67), Ceres (2.77), Pallas (2.77)** | name; computed position and magnitude | VSOP87 (IMCCE, via CDS), Meeus, NASA/JPL Horizons and SBDB |
-| **Brightest Stars** | The 100 brightest stars by apparent V magnitude, excluding the Sun, **sorted brightest to dimmest** (Sirius first). Components the eye cannot separate (closer than 1′, e.g. α Cen A+B, α Cru A+B) are **merged into one entry with the combined magnitude**, at the brighter component's position. | ID = Bayer/Flamsteed in ASCII (`alf CMa`); name = IAU proper name if any; J2000 position, proper motion, V | **Yale Bright Star Catalogue, 5th ed.** (Hoffleit & Warren 1991, Yale University Observatory), from **NASA HEASARC** (table BSC5P, also CDS V/50); names from the **IAU** WGSN |
-| **Messier** | M1…M110 | ID `M31`; common name or object-type display label; J2000 position; V magnitude; type | **NASA HEASARC** Messier table (from *Sky Catalogue 2000.0*). HEASARC lists 109 objects and omits M102; the usual identification, **M102 = NGC 5866**, is added from the HEASARC NGC 2000.0 table and noted in the CSV. Common names from **OpenNGC** and the **Wikipedia Messier object articles** (CC-BY-SA-4.0); cross-checked with SIMBAD (CDS). |
-| **RASC Finest NGC** | The 110 objects from the RASC Finest NGC visual observing program, in the official FNGC checklist order | ID `NGC 7331`; common name or object-type display label; J2000 position; V magnitude; type | **Royal Astronomical Society of Canada** Finest NGC checklist, with positions from **NASA HEASARC NGC 2000.0**. Magnitude: the NGC 2000.0 visual magnitude; where that is photographic (flag `p`) or missing, **OpenNGC** v20260501's V magnitude; otherwise unknown (B magnitudes and SIMBAD fluxes are never used). Names are those of the RASC checklist, kept in the committed CSV (the tool preserves them). |
-| **Caldwell** | C1…C109 in Caldwell order (slug `caldwell`, hidden by default). The Caldwell number is not stored. | ID = parent-catalog designation without zero padding (`NGC 188`, `IC 342`); name = the RASC Finest NGC name if the object is in that list, else the common name from the **Wikipedia** article "Caldwell catalogue" (revision 1383500944, CC-BY-SA-4.0, converted to ASCII), else the object-type label; three Wikipedia names are replaced in `CALDWELL_NAMES` (Double Cluster, R Coronae Australis Nebula, Southern Pleiades) because the originals join several names or contain abbreviations; J2000 position; V magnitude; type. **Four objects are not in NGC/IC**: C9 `Sh2-155` Cave Nebula, C14 `NGC 869/884` Double Cluster (the mean direction of the two clusters), C41 `Mel 25` Hyades and C99 `C99` Coalsack Nebula; their positions come from SIMBAD (CDS; its CfA mirror when CDS is down), the magnitude from the OpenNGC addendum where present (otherwise unknown). **C37 is NGC 6885**, **C49 is NGC 2237** (Rosette Nebula) and **C50 is NGC 2244** (the cluster in it), as in Moore's list; OpenNGC tags NGC 6882 (the same cluster complex), NGC 2238 and NGC 2239 (a duplicate of NGC 2244). | The C-number list from **OpenNGC** v20260501 (CC-BY-SA-4.0), pinned and cross-checked against the hard-coded table in `tools/fetch_catalogs.py`, which fails on any mismatch. Wikipedia's C-number list is also checked against the table and agrees for all 109. Positions, magnitudes and types of NGC/IC objects use the same rules and sources as RASC Finest NGC (**NASA HEASARC NGC 2000.0**, magnitude falling back to OpenNGC V), so objects in both catalogs are identical. Every position is also checked against SIMBAD (CDS, via its CfA mirror when CDS is down) and OpenNGC; the tool fails if one is more than 1° from SIMBAD. |
+| **Solar System** | Sun, Mercury, Venus, **Moon** (in Earth's place), Mars, Jupiter, Saturn, Uranus, Neptune, Pluto, then the minor planets by semi-major axis: **Vesta (2.36 AU), Juno (2.67), Ceres (2.77), Pallas (2.77)** | ID = the body's name (`Ceres`; no separate common name, so the type label shows below it like any unnamed object); type (`star`, `planet`, `moon`, `dwarf_planet`, `asteroid`: Sun, Mercury to Neptune, Moon, Pluto and Ceres, Vesta, Juno and Pallas; hand-written in the CSV); computed position and magnitude | VSOP87 (IMCCE, via CDS), Meeus, NASA/JPL Horizons and SBDB |
+| **Brightest Stars** | The 100 brightest stars by apparent V magnitude, excluding the Sun, **sorted brightest to dimmest** (Sirius first). Components the eye cannot separate (closer than 1′, e.g. α Cen A+B, α Cru A+B) are **merged into one entry with the combined magnitude**, at the brighter component's position. | ID = Bayer/Flamsteed in ASCII (`alf CMa`); name = IAU proper name if any; J2000 position, proper motion, V; type `star`, except for 18 hand-picked stars (`BRIGHT_STAR_TYPES` in `tools/fetch_catalogs.py`, which fails if a listed ID is missing): `double_star` for Rigel, Mizar, Almach, Algieba, Izar, Polaris, Mintaka, Alnitak, Acrab, γ² Vel, Rigil Kentaurus and Acrux; `multiple_star` for Castor; `variable_star` for Betelgeuse, Algol, γ Cas, Dschubba and Antares | **Yale Bright Star Catalogue, 5th ed.** (Hoffleit & Warren 1991, Yale University Observatory), from **NASA HEASARC** (table BSC5P, also CDS V/50); names from the **IAU** WGSN |
+| **Messier** | M1…M110 | ID `M31`; common name (blank if none); J2000 position; V magnitude; type | **NASA HEASARC** Messier table (from *Sky Catalogue 2000.0*). HEASARC lists 109 objects and omits M102; the usual identification, **M102 = NGC 5866**, is added from the HEASARC NGC 2000.0 table and noted in the CSV. Common names from **OpenNGC** and the **Wikipedia Messier object articles** (CC-BY-SA-4.0); cross-checked with SIMBAD (CDS). |
+| **RASC Finest NGC** | The 110 objects from the RASC Finest NGC visual observing program, in the official FNGC checklist order | ID `NGC 7331`; common name (blank if none); J2000 position; V magnitude; type | **Royal Astronomical Society of Canada** Finest NGC checklist, with positions from **NASA HEASARC NGC 2000.0**. Magnitude: the NGC 2000.0 visual magnitude; where that is photographic (flag `p`) or missing, **OpenNGC** v20260501's V magnitude; otherwise unknown (B magnitudes and SIMBAD fluxes are never used). Names are those of the RASC checklist, kept in the committed CSV (the tool preserves them). |
+| **Caldwell** | C1…C109 in Caldwell order (slug `caldwell`, hidden by default). The Caldwell number is not stored. | ID = parent-catalog designation without zero padding (`NGC 188`, `IC 342`); name = the RASC Finest NGC name if the object is in that list, else the common name from the **Wikipedia** article "Caldwell catalogue" (revision 1383500944, CC-BY-SA-4.0, converted to ASCII), else blank; three Wikipedia names are replaced in `CALDWELL_NAMES` (Double Cluster, R Coronae Australis Nebula, Southern Pleiades) because the originals join several names or contain abbreviations; J2000 position; V magnitude; type. **Four objects are not in NGC/IC**: C9 `Sh2-155` Cave Nebula, C14 `NGC 869/884` Double Cluster (the mean direction of the two clusters), C41 `Mel 25` Hyades and C99 `C99` Coalsack Nebula; their positions come from SIMBAD (CDS; its CfA mirror when CDS is down), the magnitude from the OpenNGC addendum where present (otherwise unknown). **C37 is NGC 6885**, **C49 is NGC 2237** (Rosette Nebula) and **C50 is NGC 2244** (the cluster in it), as in Moore's list; OpenNGC tags NGC 6882 (the same cluster complex), NGC 2238 and NGC 2239 (a duplicate of NGC 2244). | The C-number list from **OpenNGC** v20260501 (CC-BY-SA-4.0), pinned and cross-checked against the hard-coded table in `tools/fetch_catalogs.py`, which fails on any mismatch. Wikipedia's C-number list is also checked against the table and agrees for all 109. Positions, magnitudes and types of NGC/IC objects use the same rules and sources as RASC Finest NGC (**NASA HEASARC NGC 2000.0**, magnitude falling back to OpenNGC V), so objects in both catalogs are identical. Every position is also checked against SIMBAD (CDS, via its CfA mirror when CDS is down) and OpenNGC; the tool fails if one is more than 1° from SIMBAD. |
 | **IAU Constellations** | All 88, alphabetical by Latin name | ID = IAU 3-letter abbreviation; name = Latin name; center | **IAU** official boundaries (Delporte 1930), as digitized by Davenhall & Leggett (1989), CDS VizieR VI/49. The center is the **area centroid on the sphere of the J2000 boundary polygon**, computed by the tool. **Serpens** uses the centroid of **Serpens Caput**, the larger part (ID `Ser`, 88 entries in total). |
+
+A missing common name is stored blank, not as the type label. In Messier, RASC Finest NGC and
+Caldwell, `type_hidden()` in `tools/fetch_catalogs.py` sets `hide_type` when the name is non-blank
+and already says the type: a galaxy named with "galax", a planetary nebula with "planetary", a
+globular cluster with "globular", a nebula with "nebula", or any named `other` object. All other
+objects keep the type line (open clusters, "Ring Nebula", "Hercules Cluster", "Eagle Nebula",
+"Centaurus A"). `TYPE_SHOWN_OVERRIDES` forces a show or hide for one ID. Messier: 29 named
+objects hide the type, 32 show it; RASC Finest NGC 22 and 28; Caldwell 32 and 30. The watch prints the type label
+itself where it is useful and the catalog does not hide it (§9.2, §9.3). Brightest Stars hides
+`star`, Solar System hides `planet`, `moon` and `star`, and IAU Constellations hides
+`constellation` (`# hide_types:`, §8.2).
 
 Position precision of these sources is ample for the display. BSC5 J2000 positions are given to
 0.1 s in RA and 1″ in Dec (≤ 0.0005°). The HEASARC Messier positions are rounded to about 1′
@@ -1317,8 +1475,10 @@ migration costs six `persist_exists` calls. `test/astro/test_selection.c` covers
 ### 8.8 Catalogs held on the phone (issue #101)
 
 Catalogs from the phone (a custom list, later satellite elements) use IDs 0x8000 to 0xFFFF and
-the same blob as one pack entry (§8.3); built-in IDs stop at 0x7FFF, so the two never collide.
-Built-in catalogs stay in the resource pack unchanged (no `PACK_VERSION` bump). The watch keeps
+the same version-3 blob as one pack entry (§8.3: 20-byte header with `hidden_types`, record
+flag bit 0, BodyRecord type byte); built-in IDs stop at 0x7FFF, so the two never collide.
+Built-in catalogs stay in the resource pack, and #101 itself did not change the pack format
+(`PACK_VERSION` 3 is the object-type change of §8.3). The watch keeps
 the phone's catalogs in persist storage and reads them through the same `Catalog` API.
 **Platforms: emery and gabbro only.** The code costs 4.7 KB on flint (§12.2), which does not fit
 (the debug build no longer links and the release build falls under the heap gate), so flint,
@@ -1391,9 +1551,10 @@ ack, up to 3 tries; a repeated chunk or END is acknowledged without a second wri
 0 OK, 1 not requested, 2 too large, 3 bad data, 4 sequence, 5 write failed, 6 checksum,
 7 unavailable, 8 timeout (watch only). `CAT_DELETE` `[id u16]` removes a cached copy.
 
-**Phone side.** `catalog_blob.js` turns a catalog CSV into the builder's bytes
+**Phone side.** `catalog_blob.js` turns a catalog CSV into the builder's version-3 bytes (including `# hide_types:`,
+`hide_type` and the Solar System `type` column)
 (`test/pkjs/catalog_blob.test.js` compares them with `tools/build_catalogs.py` on a fixture and
-three built-in catalogs). `catalog_phone.js` keeps the catalogs in localStorage, sends the
+five built-in catalogs). `catalog_phone.js` keeps the catalogs in localStorage, sends the
 directory on ready and when it changes, and runs the transfers through the send queue in
 `index.js`. A settings-page response holding `{"phoneCatalogs": [{"id", "csv"}], "mute": bool}`
 replaces the stored catalogs (test hook; the settings page never produces one; `mute` makes the
@@ -1439,11 +1600,17 @@ it on again is unreliable, so "phone out of reach" is a phone that ignores reque
 | Region (y, px) | Content | Font |
 |---|---|---|
 | Status bar (0–24) | Local time (left); temperature and status icons (right) | Gothic 18 Bold; icons 25 px |
-| Label | Catalog ID and common name on one line; ellipsis if too long | Gothic 24 Bold |
+| Label | Catalog ID and common name on one line (the type label stands in for a missing name unless the catalog hides it; see below); ellipsis if too long | Gothic 24 Bold |
 | Az row | `AZ` caption on the left; value right-aligned | Gothic 18 Bold; LECO 60 at 0.1°, LECO 42 at 0.01° |
 | El row | `EL` caption on the left; value right-aligned, sign only if negative | Gothic 18 Bold; same value font as Az |
 | Footer (200–228) | Next rise or set event (left); magnitude (right) | Gothic 18 |
 
+* The label depends on the label mode setting (0 ID only, 1 name only, 2 ID and name). Let the shown name be the common name or, if
+  there is none, the object type label (§8.3) unless the catalog hides that type (§8.2), else
+  nothing. "ID only" shows the ID, or the shown name if there is no ID. "Name only" shows the
+  common name, else the ID (never the type label), else the shown name. "ID and name" (the
+  default) shows the ID, a colon and the shown name, for example `M13: Hercules Cluster` or
+  `M92: Globular cluster`.
 * The status icons are the flashlight-on indicator (§6.8) and the location status icon (§9.7). They
   appear only when those conditions are active.
 * At 0.01° precision, `"359.99°"` measures about 158 px in LECO 42, which still fits within 200 px.
@@ -1458,18 +1625,32 @@ it on again is unreliable, so "phone out of reach" is a phone that ignores reque
 
 ![banner on emery and flint](images/sheets/banner_emery_flint.png)
 
-| Line | Content | Font |
+| Row | Content | Font |
 |---|---|---|
-| Top | Catalog title (left); position in the catalog, e.g. `31 / 110` (right) | Gothic 18 Bold |
-| Middle | Catalog ID, or object name if there is no ID | Largest fitted font, beginning with Bitham 42 Bold |
-| Bottom | Common name where present; may wrap or truncate | Fitted Gothic font |
-| Preview (emery and gabbro only) | Whole-degree azimuth and elevation, plus magnitude when enabled and known, e.g. `AZ 123°  EL -4°  MAG 5.2`; hidden when current coordinates are unavailable | Fitted Gothic 18 or 14 |
+| Title | Catalog title (left); position in the catalog, e.g. `31 / 110` (right). On round screens the title is centered with the position below it | Gothic 18 Bold, 14 Bold if needed |
+| Type | Object type label (§8.3); empty if hidden or if the object has no common name (the label is then in the name row) | Gothic 24 (emery, gabbro) or Gothic 18 |
+| ID | Catalog ID, or the common name if there is no ID | Largest fitted font, beginning with Bitham 42 Bold |
+| Name | Common name, or the type label if there is no name and the type is not hidden; up to two lines | Largest fitted Gothic 28, 24 or 18 Bold, then ellipsis |
+| Preview (emery and gabbro only) | Whole-degree azimuth and elevation, plus magnitude when enabled and known, e.g. `AZ 123°  EL -4°  MAG 5.2`, at the bottom edge; hidden when current coordinates are unavailable | Fitted Gothic 18 or 14 |
 
 * The banner is shown for 1.5 s after the object or catalog changes, then dismissed by a timer.
-* The title and object ordinal appear at the top; the selected object's ID (or name when it has no
-  ID) is the large line, with its common name below. Text uses a fitted font or ellipsis/wrapping
-  according to the screen shape.
-* On emery and gabbro, a small centered AZ/EL preview appears immediately below the common name when
+* The rows are at fixed heights for each screen size, so a missing line (no type label, no common
+  name, no preview) leaves its row empty and the others do not move. The type, ID and name
+  rows form one group with equal gaps between glyphs, centered between the title and the preview
+  (or the bottom edge).
+* On rectangular screens the title shares its row with the position: it steps down to Gothic 14
+  Bold and then falls back to the catalog's short title (`# short_title:`) if it does not fit.
+* The ID uses the largest font that fits the width. The name uses the largest font whose wrapped
+  text fits its two-line row, then ends with an ellipsis.
+* The type row is shown only when the name does not already say it. An object with a common name
+  shows the type above the ID unless the catalog (§8.2) or the record (`hide_type`) hides it; an
+  object with no common name shows the type label in the name row, in the name font, with the type
+  row empty.
+* The type label is not in the catalog data: it comes from the object's type code through `l10n`
+  (§11) and is left out when the catalog hides the type (§8.2). In Brightest Stars, Sirius shows
+  no type line, Rigel shows "Double star"; in Solar System, Mars shows none and Ceres shows
+  "Dwarf planet".
+* On emery and gabbro, a small centered AZ/EL preview appears at the bottom of the banner when
   current horizontal coordinates are available. It rounds to whole degrees and does not change the
   main screen's precision setting. When "Show magnitude" is enabled and a magnitude is known, the
   same line also shows it to one decimal place. Other devices omit this line to preserve banner
@@ -1504,7 +1685,7 @@ it on again is unreliable, so "phone out of reach" is a phone that ignores reque
 | Region | flint | gabbro |
 |---|---|---|
 | Status line | Time, temperature, icons (Gothic 18 Bold; icons 18 px) | Time, temperature, one icon, centered (Gothic 18 Bold) |
-| Label | ID and name (Gothic 18 Bold) | ID and name, centered on one line with ellipsis (Gothic 24 Bold) |
+| Label | ID and name, or type label (Gothic 18 Bold) | ID and name, centered on one line with ellipsis (Gothic 24 Bold) |
 | Az/El captions | Top left of each row (Gothic 14 Bold), followed by the error label | Centered above each value (Gothic 14 Bold), centered together with the label |
 | Az/El values | Right-aligned (LECO 38 Bold) | Centered (LECO 60 at 0.1°, LECO 42 at 0.01°) |
 | Footer | Next event; `mag` (Gothic 18) | Next event and `Magnitude`, centered (Gothic 18) |
@@ -1664,6 +1845,12 @@ footer or temperature (§9.4); aplite is not supported (§3.2).
 
 ![Banner on all platforms](images/sheets/banner.png)
 
+![Banner rows with the object type, on emery, gabbro and flint](images/sheets/banner_object_type.png)
+
+The second sheet is captured from the emulator with the real catalogs: the type row above the ID
+when the name does not already say it, the type in the name row for an object without a common
+name, and the preview at the bottom.
+
 **0.01° mode**
 
 ![0.01° mode on 128 KB platforms](images/sheets/precise.png)
@@ -1804,6 +1991,9 @@ The flashlight state is **not** persisted. Every launch starts with the flashlig
 * Date/time formatting uses `strftime()` and the watch's 12/24-hour preference.
 * Numeric values use a manual formatter and a decimal point. No locale-specific number formatting
   is implemented.
+* Object type labels ("Globular cluster", "Dwarf planet", …) are watch strings in the `l10n`
+  table, one per type code (`STR_TYPE_*`, `l10n_object_type()`), not catalog data. A catalog
+  stores only the code, and the common name stays blank if there is none.
 * Catalog names and Clay settings/help text are English data/content; locale-specific catalog
   strings and settings translations remain future work.
 
@@ -1821,7 +2011,7 @@ replace testing on physical watches.
 |---|---|---|---|
 | Fast path (GAST, equ→hor, parallax, refraction) | ~15 | < 1 ms | every refresh (1–60 s) |
 | Star apparent place | ~40 | ~2 ms | hourly or on change |
-| Planet (Earth + planet VSOP87, light-time ×2) | ~600–800 | 30–40 ms | every 60 s or on change |
+| Planet (Earth + planet VSOP87, light-time ×2) | 130 (Neptune) to 3,100 (Mars) terms | 30–40 ms | every 60 s or on change |
 | Moon (Ch. 47) | ~170 | ~8 ms | every 10 s |
 | Rise/set (moving body, iterative refinement or sampled fallback) | varies | not yet characterized on physical watches | on selection/location/settings change and at 10-minute intervals |
 
@@ -1831,6 +2021,22 @@ while a screen transition animation is active (they re-arm a 40 ms timer until i
 a planet sample of 30-40 ms inside a 200-250 ms transition drops frames (issue #94). Rise/set also
 waits while a banner covers the main screen, so it never competes with banner scrolling.
 Physical-watch latency and battery impact remain to be measured.
+
+The truncated ephemeris (issue #116) evaluates one Earth series plus three planet series per
+planet position: Mercury 156 + 3 × 137 = 567 terms (before 176 + 3 × 237 = 887), Venus 453
+(623), Jupiter 807 (1,694), Saturn 1,143 (2,801), Uranus 975 (3,029), Neptune 438 (1,358), Mars
+1,542 (1,484); the Sun, Pluto and the minor planets use Earth's 156 (176). Mars keeps 4% more terms
+than before, but the float32 terms decode faster than the byte-wise doubles, so no body is
+slower. Host timing of `astro_ephemeris_position` (x86-64, `-O2`, hardware floating point,
+resource in memory, 2,000 calls; it shows the ratio, not watch time) before and after, measured
+in one session: Sun 3.7 to 2.4 µs, Mercury 19.2 to 8.0 µs, Venus 14.5 to 6.2 µs, Mars 30.0 to
+19.1 µs, Jupiter 34.1 to 10.3 µs, Saturn 57.8 to 14.0 µs, Uranus 63.9 to 12.4 µs, Neptune 27.2
+to 5.8 µs, Pluto 11.3 to 4.9 µs, Vesta 5.5 to 4.0 µs; the fast path (`astro_horizontal`) is
+unchanged at about 0.4 µs. On the emery emulator (debug, 20 calls per body, `time_ms`; the
+emulator clock jumped by whole seconds, so the totals were corrected modulo 1 s and are
+indicative only) per call: Sun 2.4 to 1.9 ms, Mercury 12 to 7 ms, Venus 8.5 to 6.0 ms, Mars 18 to
+14 ms, Jupiter 20 to 9 ms, Saturn 31 to 11 ms, Uranus 39 to 10 ms, Neptune 16 to 5 ms, Pluto 6.2
+to 3.3 ms.
 
 ### 12.2 Memory (flint, the tightest required platform: 64 KB code + heap)
 
@@ -1861,6 +2067,12 @@ from 58,840 B to 57,328 B and `.bss` from 2,800 B to 2,532 B. The SDK footprint 
 from 62,564 B to 60,776 B, and free heap at load increased from 2,972 B to 4,760 B. These
 measurements are build- and SDK-specific. The effect of the fixed TT−UTC offset change in the
 current branch has not yet been measured for this configuration.
+
+Object types on the banner (issue #4; release, LTO, SDK 4.44, against the previous commit):
+text+data+bss grows on flint from 58,480 B to 58,844 B (+364 B), on diorite from 58,372 B to
+58,736 B (+364 B) and on emery from 64,168 B to 64,516 B (+348 B), mostly the 16 type label
+strings; `.data` grows by 64 B for their pointers and `Catalog` is 2 B larger. The catalog pack
+shrinks from 18,894 B to 18,738 B, because type labels are no longer stored as names.
 
 Display precision from an estimated error (#103) adds `accuracy.c` (the error estimate, refresh
 rule and label decision), the per-axis error state and the label text. Measured against `main`
@@ -1914,8 +2126,8 @@ firmware-specific. The 64 KB targets have a tight heap budget; further growth re
 | Resources | Measured size |
 |---|---|
 | `catalogs.bin` | 18,892 B |
-| `ephemeris.bin` (VSOP87D + Moon/Pluto coefficients + 4 × 68 minor-body records) | 109,120 B |
-| `app_resources.pbpack` (all registered app resources, including icons; Pebble SDK 4.44) | 133,102 B |
+| `ephemeris.bin` (VSOP87D + Moon/Pluto coefficients + 4 × 46 minor-body records, version 3) | 28,700 B (109,120 B before #116) |
+| `app_resources.pbpack` (all registered app resources, including icons; Pebble SDK 4.44) | 52,684 B (133,104 B before #116) |
 | Pebble resource limit | 256 KB |
 
 Libm-free `exp`/`log`/`log10` on the 64 KB targets: under `ASTRO_LOW_MEMORY`, `astro_exp`,
@@ -2016,22 +2228,62 @@ of about 1,500 B): the cache about 2.2 KB with 280 B of state, the protocol hand
 `catalog.c` 0.7 KB, the app's loading and timer logic about 0.8 KB. That is 132 B under the
 3,168 B heap gate, and the debug build did not link on flint (`APP` overflowed by 2,056 B).
 **Decision: phone catalogs are built for emery and gabbro only** (`PHONE_CATALOG_PLATFORMS`,
-§8.8). With the gate, flint is `.text` 53,432 B, `.data` 544 B, `.bss` 4,032 B, free heap at
-load 7,528 B (-232 B against 7,760 B, from the write-only-on-change fixes in `selection.c` and
-the filter notice and the banner state they share with the loading banner). Release free heap at
-load: gabbro 62,836 B, flint 7,528 B, emery 62,724 B, diorite 7,636 B, chalk 8,012 B, basalt
-7,636 B. Debug: gabbro 58,016 B, flint 2,612 B, emery 57,752 B, diorite 2,720 B, chalk 3,272 B,
-basalt 2,720 B (all link). Emery `.text` 58,928 B to 63,472 B (+4,544 B), `.data` 800 B, `.bss`
-4,076 B; gabbro `.text` 63,320 B, `.bss` 4,116 B. `tools/check_heap.py` passes on flint (4,360 B
-above the gate). Stack (`-fstack-usage`, release LTO, measured with the code built in; basalt and
-flint identical): `select_click` to `persist_read_data` is 448 B (`select_click`(0) >
-`cycle_catalog`(16) > `load_hold_done`(32) > `load_ended`(16) > `open_catalog`(32) >
-`select_catalog`(56) > `find_object`(120) > `catalog_object`(48) > `read_string`(64) >
-`read_blob`(40) > `load_chunk`(24)), the same as to `resource_load_byte_range` (448 B) because
-`load_chunk` replaces `catalog_resource_read` frame for frame. The ephemeris chain, the deepest,
-is 960 B from `select_click` (944 B from `load_hold_done`, 16 B more than before for the
-`cycle_catalog` frame), 880 B from `inbox_received`. The cache reads use one static 128-byte
-buffer, so no frame grew.
+§8.8).
+
+Measured again on the merge with `main` b741fc2 (catalog pack version 3, object type on the
+banner; release, LTO, SDK 4.44). The 64 KB platforms carry the phone code only as the shared
+`catalog.c` structure and the write-only-on-change fixes in `selection.c` and the filter notice:
+free heap at load, `main` alone then with this branch:
+
+| Platform | `main` b741fc2 | with #101 | Change | Debug with #101 |
+|---|---:|---:|---:|---:|
+| flint | 6,636 B | 6,432 B | -204 B | 1,476 B |
+| diorite, basalt | 6,744 B | 6,540 B | -204 B | 1,584 B |
+| chalk | 7,104 B | 6,900 B | -204 B | 2,096 B |
+| emery | 66,500 B | 61,620 B | -4,880 B | 56,600 B |
+| gabbro | 66,588 B | 61,700 B | -4,888 B | 56,808 B |
+
+All six debug builds link. Sections with #101: flint `.text` 54,376 B, `.data` 624 B, `.bss`
+4,104 B; emery `.text` 64,432 B, `.data` 872 B, `.bss` 4,148 B; gabbro `.text` 64,312 B, `.data`
+872 B, `.bss` 4,188 B. `tools/check_heap.py` passes on flint (3,264 B above the 3,168 B gate;
+the object type feature of `main` took 916 B of the 1,120 B drop from the 7,552 B in the table
+below). Stack (`-fstack-usage`, release LTO, measured with the code built in): `select_click` to
+`resource_load_byte_range` is 352 B on flint and basalt (`select_click`(0) > `cycle_catalog`(24) >
+`select_catalog`(72) > `find_object`(120) > `catalog_object`(40) > `read_string`(72) >
+`catalog_resource_read`(24)) and 448 B on emery (`select_click`(0) > `cycle_catalog`(16) >
+`load_hold_done`(32) > `load_ended`(16) > `open_catalog`(32) > `select_catalog`(56) >
+`find_object`(120) > `catalog_object`(48) > `read_string`(64) > `read_blob`(40) >
+`catalog_resource_read`(24)), the same as to `load_chunk` because `load_chunk` replaces
+`catalog_resource_read` frame for frame. The ephemeris read chain (`__indirect_call`) from
+`select_click` is 888 B on flint and 944 B on emery (928 B from `load_hold_done`), and 976 B and
+960 B from `main`; the deepest chain overall (Moon apparent place) is 1,064 B from `select_click`
+and 1,152 B from `main` on flint, 1,144 B and 1,160 B on emery. The cache reads use one static
+128-byte buffer, so no frame grew.
+
+**Truncated, compact ephemeris (issue #116).** Measured against `main` 972b374 (release, LTO,
+SDK 4.44). The resource shrinks from 109,120 B to 28,700 B and `app_resources.pbpack` from
+133,104 B to 52,684 B on every platform (§8.3). The float32 decoding (`f32()`, `vsop_batch()`,
+`__aeabi_f2d`, 66 B) adds 208 B of `.text` on every platform; `.data` and `.bss` are unchanged:
+
+| Platform | `.text` before | after | `.data` | `.bss` | Free heap at load before | after |
+|---|---:|---:|---:|---:|---:|---:|
+| flint | 53,232 B | 53,440 B | 528 B | 4,016 B | 7,760 B | 7,552 B |
+| emery | 58,928 B | 59,136 B | 520 B | 4,008 B | 67,616 B | 67,408 B |
+| basalt, diorite | 53,128 B | 53,336 B | 528 B | 4,012 B | 7,868 B | 7,660 B |
+| chalk | 52,752 B | 52,960 B | 528 B | 4,020 B | 8,236 B | 8,028 B |
+| gabbro | 58,768 B | 58,976 B | 520 B | 4,048 B | 67,736 B | 67,528 B |
+
+`tools/check_heap.py` passes on flint, 4,384 B above the 3,168 B gate. The debug flint build has
+2,660 B free at load (2,860 B before). Stack (`-fstack-usage`, release LTO, flint, emery and
+basalt): `vsop` 232 B to 224 B (the term loop moved to the `noinline` `vsop_batch`, 48 B, which
+runs between reads, not under them; the read buffer stays 96 B), `pluto_heliocentric` 224 B to
+208 B (three 28-byte rows in an 84-byte buffer), `minor_elements` 96 B to 72 B; `f32` is a
+`noinline` 8 B leaf called between reads (it saves 48 B of `.text` against inlining).
+`astro_ephemeris_position` stays 88 B; from it down to `catalog_resource_read` the deepest chain
+falls from 608 B to 592 B, and the deepest chain to the read (`__indirect_call`) from 856 B to
+840 B from `navigation_pressed` (976 B from `main`); the planet (`vsop`) and Pluto chains now
+tie at that depth. The deepest chain overall (Moon
+apparent place, 1,016 B on flint, 1,040 B on emery) is unchanged.
 
 ### 12.3 Power
 
@@ -2040,6 +2292,11 @@ buffer, so no frame grew.
 * The app subscribes to `MINUTE_UNIT` only. Position updates use a single `app_timer` whose interval
   adapts to the object's motion and the display precision (§6.2), typically about 12 s at 0.1°
   and 1 s at 0.01° or near the zenith, instead of waking every second.
+* Accuracy and refresh are linked: a larger static error leaves less of the half digit for drift,
+  so the timer fires more often. The 0.002° ephemeris share (§7.9) would at most bring planets to
+  1 s refreshes at 0.01° and about 4% more refreshes at 0.1°; with the measured constants the
+  intervals are unchanged. 0.01° is expected to be used rarely and to cost battery anyway. A
+  refresh runs only the fast path (< 1 ms) and a redraw; the slow path stays at 60 s.
 * No background worker. Bluetooth is used about once an hour for location, plus for configuration
   and, when enabled, a message when the local temperature changes.
 * Location requests use `maximumAge` of 60 s, except forced (long-press Down) refreshes.
