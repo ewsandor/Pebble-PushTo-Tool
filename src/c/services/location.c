@@ -74,28 +74,20 @@ static void send_request(void) {
     return;
   }
   DictionaryIterator *iterator = NULL;
-  const char *failure = NULL;
   AppMessageResult status = app_message_outbox_begin(&iterator);
-  int result = (int)status;
+  DictionaryResult written;
   if (status != APP_MSG_OK || !iterator) {
-    failure = "Location outbox unavailable";
+    ASTRO_LOG_CODE(APP_LOG_LEVEL_ERROR, "Location outbox unavailable", status);
+  } else if ((written = dict_write_uint8(iterator, MESSAGE_KEY_REQ_LOCATION,
+                                         s_forced ? 2 : 1)) != DICT_OK) {
+    ASTRO_LOG_CODE(APP_LOG_LEVEL_ERROR, "Could not encode location request", written);
+  } else if ((status = app_message_outbox_send()) != APP_MSG_OK) {
+    ASTRO_LOG_CODE(APP_LOG_LEVEL_ERROR, "Could not send location request", status);
   } else {
-    DictionaryResult written = dict_write_uint8(iterator, MESSAGE_KEY_REQ_LOCATION,
-                                                 s_forced ? 2 : 1);
-    if (written != DICT_OK) {
-      failure = "Could not encode location request";
-      result = (int)written;
-    } else if ((status = app_message_outbox_send()) != APP_MSG_OK) {
-      failure = "Could not send location request";
-      result = (int)status;
-    }
-  }
-  if (failure) {
-    ASTRO_LOG(APP_LOG_LEVEL_ERROR, "%s: %d", failure, result);
-    request_failed(LOCATION_ERR_FAILED);
+    s_sent = true;
     return;
   }
-  s_sent = true;
+  request_failed(LOCATION_ERR_FAILED);
 }
 
 void location_init(LocationChanged changed) {

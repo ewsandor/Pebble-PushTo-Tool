@@ -2425,14 +2425,14 @@ and `update_display` grows by 48 B. Release, LTO, SDK 4.44, against `main` 10574
 
 | Platform | Before | After (A, B, D) | Free heap before | A + B | + C (not kept) | Final (A, B, D) |
 |---|---:|---:|---:|---:|---:|---:|
-| flint | 53,578/304/3,312 B | 50,863/304/2,928 B | 8,342 B | 11,105 B | 11,153 B | 11,441 B |
-| basalt, diorite | 53,474/304/3,308 B | 50,759/304/2,924 B | 8,450 B | 11,213 B | 11,261 B | 11,549 B |
-| chalk | 53,117/304/3,316 B | 50,394/304/2,932 B | 8,799 B | 11,562 B | 11,610 B | 11,906 B |
-| emery | 61,075/556/3,376 B | 58,297/556/2,992 B | 66,065 B | 68,875 B | 68,915 B | 69,227 B |
-| gabbro | 60,982/556/3,416 B | 58,196/556/3,032 B | 66,118 B | 68,928 B | 68,968 B | 69,288 B |
+| flint | 53,578/304/3,312 B | 50,911/304/2,928 B | 8,342 B | 11,105 B | 11,153 B | 11,393 B |
+| basalt, diorite | 53,474/304/3,308 B | 50,807/304/2,924 B | 8,450 B | 11,213 B | 11,261 B | 11,501 B |
+| chalk | 53,117/304/3,316 B | 50,442/304/2,932 B | 8,799 B | 11,562 B | 11,610 B | 11,858 B |
+| emery | 61,075/556/3,376 B | 58,345/556/2,992 B | 66,065 B | 68,875 B | 68,915 B | 69,179 B |
+| gabbro | 60,982/556/3,416 B | 58,244/556/3,032 B | 66,118 B | 68,928 B | 68,968 B | 69,240 B |
 
-Debug (non-LTO), free heap at load, before → final: flint 3,160 → 3,616 B; basalt and diorite
-3,268 → 3,724 B; chalk 3,748 → 4,204 B; emery 60,912 → 61,400 B; gabbro 61,072 → 61,560 B.
+Debug (non-LTO), free heap at load, before → final: flint 3,160 → 3,584 B; basalt and diorite
+3,268 → 3,692 B; chalk 3,748 → 4,172 B; emery 60,912 → 61,360 B; gabbro 61,072 → 61,536 B.
 B saves only 64–96 B of `.text`: each call still passes a file-name pointer and a line number, now
 to one shared empty string and 0. Stack (`pebble-stack` static analysis, release LTO, flint and
 emery) is unchanged from 10574ce: 840 B to `__indirect_call`, 352/392 B to
