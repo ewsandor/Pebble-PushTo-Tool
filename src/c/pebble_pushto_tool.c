@@ -313,7 +313,9 @@ static void calculate_position_now(bool force) {
     if (!apparent_for(&s_catalog, &s_object, s_object_index, now, &result)) {
       s_current.valid = false;
       if (!s_had_position_error) {
-        ASTRO_LOG(APP_LOG_LEVEL_ERROR, "Could not compute %s", s_object.id);
+        // A satellite without elements is expected, not an error.
+        ASTRO_LOG(s_catalog.provider == CATALOG_SATELLITE ? APP_LOG_LEVEL_INFO : APP_LOG_LEVEL_ERROR,
+                  "Could not compute %s", s_object.id);
         s_had_position_error = true;
       }
       return;
@@ -783,7 +785,10 @@ static SearchStatus find_object(const Catalog *catalog, uint16_t start, int dire
     }
     result->position_known = clock_valid(now) &&
       apparent_for(catalog, &result->object, candidate_index, now, &result->position);
-    if (clock_valid(now) && !result->position_known) {
+    // A satellite without elements has no position yet; it stays selectable, because the
+    // elements are requested only while a satellite is the current object.
+    if (clock_valid(now) && !result->position_known &&
+        catalog->provider != CATALOG_SATELLITE) {
       ASTRO_LOG(APP_LOG_LEVEL_WARNING, "Could not evaluate catalog entry %s", result->object.id);
       failed = true;
       continue;

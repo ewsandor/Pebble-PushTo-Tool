@@ -1741,7 +1741,7 @@ Whether flint, emery and gabbro use the same page allocation was not checked; th
 **Tests.** `test/astro/test_catalog_cache.c` (host, run with 4 slots and with 1 slot and 20
 chunks) covers directory validation, transfers, write counts, restart, cut-off writes at each
 step, corrupt copies, LRU, the second blob and satellites; `test_satellite_decode.c` covers the
-ElementRecord conversion. Emulator case `ui-satellite-elements`: see below (#106). The emulator case `ui-phone-catalog`
+ElementRecord conversion. The emulator case `ui-phone-catalog`
 (navigation, sanity) injects catalogs through the phone test hook and checks: the catalog loads
 and survives an app restart; reopening writes nothing; a re-sent directory and cycling past an
 uncached catalog write nothing; an unanswered request shows "Phone needed"; the second catalog
@@ -1750,6 +1750,30 @@ phone sends no directory and Select cycles the built-in catalogs only. The write
 `TEST_PERSIST` log line of `TEST_CAPTURE`. The emulator's Bluetooth switch (`emu-bt-connection`) is not used: with
 the link down the pebble tool cannot reach the watch (no buttons, captures or logs), and turning
 it on again is unreliable, so "phone out of reach" is a phone that ignores requests.
+
+Emulator case `ui-satellite-elements` (group navigation, sanity tier; emery and gabbro in full,
+other platforms check the negative). The emulator's phone cannot reach CelesTrak, so the phone side
+has a test-only settings-response hook (`{"satellitesTest": {"omm": [...], "mute": bool}}` in
+`src/pkjs/index.js`, never produced by the settings page): it enables satellites, seeds the
+satellites.js cache from the given OMM objects (ISS and Hubble fixtures, nudged per run so their
+elements blob differs from any copy an earlier run left on the watch; a bare NORAD number is a
+satellite without elements) and publishes the catalog, with no network request. The case checks, on
+the debug build (`SAT req <mask>` and `SAT <norad> age= req= el= az=` log lines): (a) with
+satellites off nothing is fetched (no CelesTrak line in the log) and Select cycles only the built-in
+catalogs; (b) with the phone holding satellites but no elements, cycling past the Satellites catalog
+faster than the hold time requests nothing and writes nothing, and staying on it opens blob 0 only,
+with no elements request; (e) with the phone muted, staying on a satellite sends exactly one `SAT
+req 2`, the request times out and writes nothing, and the app keeps running; (c) with the phone
+answering again, a single further `SAT req 2` follows an object change plus the 1 s hold, the
+elements arrive, and a `SAT 25544` line with a plausible elevation and azimuth is logged and the
+elements are written; (d) after an app restart the `SAT 25544` line reappears with `req=0`, no new
+request is sent and `TEST_PERSIST` shows 0 writes. The release build runs only (a) and the opening
+of the catalog (no SAT stub there). On flint (and basalt, chalk, diorite) the hook is accepted and
+ignored: no directory arrives, Select cycles the built-ins only and `TEST_PERSIST` never appears.
+The first run on a fresh emulator has no elements on the watch; later runs keep the previous run's
+elements, which stay in use while the new ones are requested. A satellite whose position cannot be
+computed (no elements yet) stays selectable with an unknown position, so its elements can be
+requested (#106).
 
 ---
 

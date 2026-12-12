@@ -787,6 +787,7 @@ function satellitesFromResponse(response) {
   }
   phoneMuted = parsed.satellitesTest.mute === true;
   var accepted = satellites.seedForTest(parsed.satellitesTest.omm);
+  console.log('Satellites test hook: ' + accepted.length + ' satellites');
   // Saved like the settings page would, so that the satellites survive an app restart.
   settings.satellites = accepted.length ? 1 : 0;
   if (accepted.length) settings.satelliteIds = accepted;

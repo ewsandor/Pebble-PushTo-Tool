@@ -1012,9 +1012,14 @@ inject()
             self.capture(BASE_SETTINGS)  # the catalog is hidden by default; show every catalog
             written = self.persist_writes()
             # (b) Cycling past the catalog within the hold time loads nothing and requests nothing.
-            self.select_quickly(visible + 1)
-            if self.selection[0] != 0 or sat not in self.visited:
-                raise AssertionError(f"Select did not pass the Satellites catalog: {self.visited}")
+            captures = self.quick_interactions(
+                [action for _ in range(visible + 1) for action in (("click", "select", 0.1), ("capture",))])
+            self.selection = tuple(captures[-1][1][:2])
+            # The click that reaches the catalog opens it (cached) or shows the loading banner.
+            if self.selection[0] != 0 or not any(
+                    capture[1][0] == sat or "Load" in (capture[4] or "") for capture in captures):
+                raise AssertionError("Select did not pass the Satellites catalog: "
+                                     f"{[(c[1][0], c[4]) for c in captures]}")
             time.sleep(2)
             self.capture()
             if self.persist_writes() != written or self.satellite_requests():
@@ -1034,35 +1039,43 @@ inject()
                 raise AssertionError("Elements were requested although the phone has none")
             if not debug:
                 return
-            # (e) Phone out of reach, nothing cached: the request ends by timeout, nothing is
-            # written and the app keeps running.
-            written = self.persist_writes()
+            # (e) Phone out of reach: the request ends by timeout, nothing is written and the
+            # app keeps running. A copy of the elements from an earlier run stays in use (the
+            # first run on a fresh emulator has none: then no SAT line may appear).
+            had_elements = bool(SAT_LINE.search(self.logs()))
+            mark = len(self.logs())
             self.set_satellites(omms, mute=True)
             time.sleep(9)
             self.capture()
-            if self.satellite_requests() != 1:
-                raise AssertionError(f"Expected one blob 1 request, got {self.satellite_requests()}")
-            if self.persist_writes() != written or SAT_LINE.search(self.logs()):
-                raise AssertionError("A muted phone left elements or writes: "
-                                     f"{self.persist_writes()} writes, was {written}")
+            segment = self.logs()[mark:]
+            if segment.count("SAT req 2") != 1:
+                raise AssertionError(f"Expected one blob 1 request, got {segment.count('SAT req 2')}")
+            # The new directory entry is written; the request that gets no answer writes nothing.
+            if ("Cache write" in segment.split("SAT req 2", 1)[1] or
+                    (SAT_LINE.search(segment) and not had_elements)):
+                raise AssertionError("A muted phone left elements or writes after the request")
             # (c) The phone answers again. Staying on a satellite for the hold time requests the
             # elements once; they arrive and one propagation is logged.
+            mark = len(self.logs())
             self.set_satellites(omms)
             self.quick_interactions([("click", "down", 0.1), ("wait", 0.4), ("click", "up", 0.1)])
             deadline = time.monotonic() + 40
-            while time.monotonic() < deadline and not SAT_LINE.search(self.logs()):
+            while time.monotonic() < deadline and not SAT_LINE.search(self.logs()[mark:]):
                 time.sleep(1)
-            lines = SAT_LINE.findall(self.logs())
+            lines = SAT_LINE.findall(self.logs()[mark:])
             if not lines:
                 raise AssertionError("No SAT line after the elements should have arrived")
             norad, age, requested, elevation, azimuth = lines[-1]
             if (norad != "25544" or requested != "1" or not -90 <= float(elevation) <= 90 or
                     not 0 <= float(azimuth) < 360):
                 raise AssertionError(f"Implausible SAT line: {lines[-1]}")
+            print(f"{self.platform}: SAT req 2 x1, SAT {' '.join(lines[-1][:1])} age={age}h "
+                  f"req={requested} el={elevation} az={azimuth}", flush=True)
             time.sleep(3)
             self.capture()
-            if self.satellite_requests() != 2:
-                raise AssertionError(f"Expected exactly one more request, got {self.satellite_requests()} in all")
+            if self.logs()[mark:].count("SAT req 2") != 1:
+                raise AssertionError("Expected exactly one blob 1 request after the phone "
+                                     f"answered again, got {self.logs()[mark:].count('SAT req 2')}")
             written = self.persist_writes()
             if not written:
                 raise AssertionError("The elements were not written to the cache")
@@ -1079,6 +1092,8 @@ inject()
             lines = SAT_LINE.findall(self.logs())
             if len(lines) == shown or lines[-1][0] != "25544" or lines[-1][2] != "0":
                 raise AssertionError(f"No SAT line without a request after the restart: {lines[shown:]}")
+            print(f"{self.platform}: after restart SAT {lines[-1][0]} age={lines[-1][1]}h "
+                  f"req={lines[-1][2]} el={lines[-1][3]} az={lines[-1][4]}", flush=True)
             time.sleep(3)
             self.capture()
             if (self.selection[0] != sat or self.satellite_requests() != requests or
