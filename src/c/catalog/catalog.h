@@ -63,6 +63,8 @@ typedef struct {
   uint8_t body_index;
   // Satellites: index of the object's ElementRecord in blob 1 (catalog_satellite_elements).
   uint16_t element_index;
+  // Satellites: NORAD number parsed from the id string; must match the ElementRecord.
+  uint32_t norad;
   uint8_t type;
   bool type_hidden;
 } CatalogObject;
@@ -106,10 +108,10 @@ bool catalog_entry(uint8_t index, uint16_t *id, uint8_t *flags);
 bool catalog_type_hidden(const Catalog *catalog, uint8_t type);
 bool catalog_object(const Catalog *catalog, uint16_t index, CatalogObject *object);
 /* Elements of one satellite from blob 1: checks the blob header (magic, version, record size,
- * count), the index and the VALID flag, and converts the fixed-point record (DESIGN §8.3).
+ * count), the index, that the record's NORAD number equals `norad` and the VALID flag, and converts the fixed-point record (DESIGN §8.3).
  * False where satellites are not supported, for a catalog that is not a satellite catalog, and
  * for any record that is absent or invalid. */
-bool catalog_satellite_elements(const Catalog *catalog, uint16_t element_index,
+bool catalog_satellite_elements(const Catalog *catalog, uint16_t element_index, uint32_t norad,
                                 AstroSatElements *out);
 /* The conversion alone: one 40-byte ElementRecord to elements. False if VALID is not set or a
  * value is out of range. */

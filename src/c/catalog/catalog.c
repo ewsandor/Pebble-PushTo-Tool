@@ -251,9 +251,18 @@ bool catalog_object(const Catalog *catalog, uint16_t index, CatalogObject *objec
     name_offset = u16(record + 4);
     object->type = record[6];
   }
-  return read_string(catalog, id_offset, object->id, sizeof(object->id)) &&
-         (!name_offset && object->type == CATALOG_OBJECT_TYPE_SATELLITE ? true :
-          read_string(catalog, name_offset, object->name, sizeof(object->name)));
+  if (!read_string(catalog, id_offset, object->id, sizeof(object->id)) ||
+      !(!name_offset && object->type == CATALOG_OBJECT_TYPE_SATELLITE ? true :
+        read_string(catalog, name_offset, object->name, sizeof(object->name)))) {
+    return false;
+  }
+  if (object->type == CATALOG_OBJECT_TYPE_SATELLITE) {
+    // The id string is the NORAD number; catalog_satellite_elements matches it against blob 1.
+    for (const char *c = object->id; *c >= '0' && *c <= '9'; ++c) {
+      object->norad = object->norad * 10u + (uint32_t)(*c - '0');
+    }
+  }
+  return true;
 }
 
 #define ELEMENT_BLOB_MAGIC 0x53u
@@ -281,7 +290,7 @@ bool catalog_satellite_decode(const uint8_t record[40], AstroSatElements *out) {
   return true;
 }
 
-bool catalog_satellite_elements(const Catalog *catalog, uint16_t element_index,
+bool catalog_satellite_elements(const Catalog *catalog, uint16_t element_index, uint32_t norad,
                                 AstroSatElements *out) {
   // One buffer for the blob header, then the record: 40 B on the stack, no deeper than the
   // 20 B record of catalog_object plus the cache read.
@@ -292,7 +301,9 @@ bool catalog_satellite_elements(const Catalog *catalog, uint16_t element_index,
       buffer[0] != ELEMENT_BLOB_MAGIC || buffer[1] != ELEMENT_BLOB_VERSION ||
       buffer[2] != ELEMENT_RECORD_SIZE || element_index >= u16(buffer + 4) ||
       !catalog_extra_read(catalog, ELEMENT_HEADER_SIZE + element_index * ELEMENT_RECORD_SIZE,
-                          buffer, ELEMENT_RECORD_SIZE)) {
+                          buffer, ELEMENT_RECORD_SIZE) ||
+      u32(buffer) != norad) {
+    // A blob 1 from before a list change may hold another satellite at this index.
     return false;
   }
   return catalog_satellite_decode(buffer, out);
@@ -326,7 +337,7 @@ static __attribute__((noinline)) bool debug_satellite_apparent(const Catalog *ca
   AstroSatElements elements;
   double r_km[3], v_km_s[3];
   double jd_utc = jd_tt - (astro_julian_tt(jd_tt) - jd_tt);
-  if (!catalog_satellite_elements(catalog, object->element_index, &elements) ||
+  if (!catalog_satellite_elements(catalog, object->element_index, object->norad, &elements) ||
       !astro_sgp4_init(&elements, &state) ||
       astro_sgp4_propagate(&state, (jd_utc - elements.epoch_jd_utc) * 1440.0, r_km, v_km_s) ||
       !astro_satellite_equatorial(jd_utc, r_km, &position->equatorial)) {

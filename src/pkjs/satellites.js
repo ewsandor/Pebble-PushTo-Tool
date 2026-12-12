@@ -321,6 +321,8 @@ function createSatellites(services) {
 
   /* Records one answer for a satellite; keeps the cached elements on any failure. */
   function apply(id, requestedAt, httpStatus, text) {
+    // The list may have changed while the request was out: drop answers for removed satellites.
+    if (ids.indexOf(id) === -1) return;
     var saved = item(id) || {};
     saved.attemptAt = requestedAt;
     var result = httpStatus === 0 ? {status: 'failed', reason: 'no answer'}

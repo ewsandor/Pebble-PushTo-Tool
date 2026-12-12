@@ -99,7 +99,8 @@ function createPhoneCatalogs(services) {
   }
 
   /* The directory holds at most MAX_ENTRIES (the watch drops a longer one whole): the satellite
-   * catalog first in line, then stored catalogs in order. */
+   * catalog always has a place (last), so only the first MAX_ENTRIES - 1 stored catalogs are
+   * listed while satellites are on. */
   function directoryIds() {
     var room = MAX_ENTRIES - (satellite ? 1 : 0);
     return store.order.slice(0, room).concat(satellite ? [satellite.id] : []);

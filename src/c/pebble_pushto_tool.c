@@ -903,7 +903,8 @@ static NOINLINE void debug_log_satellite(void) {
   AstroHorizontal horizontal;
   time_t now = time(NULL);
   if (!clock_valid(now) || !s_object_valid || s_catalog.provider != CATALOG_SATELLITE ||
-      !catalog_satellite_elements(&s_catalog, s_object.element_index, &elements)) {
+      !catalog_satellite_elements(&s_catalog, s_object.element_index, s_object.norad,
+                                  &elements)) {
     return;
   }
   double jd_utc = astro_julian_day(now);
@@ -1141,9 +1142,14 @@ static void load_ended(CatalogStatus status) {
   hide_loading_banner();
   if (status == CATALOG_OK) open_catalog(false);
   else if (state != CACHE_MISSING) open_catalog(true);
-  else start_banner(l10n(status == CATALOG_ERR_TOO_LARGE ? STR_TOO_LARGE :
-                         status == CATALOG_ERR_UNAVAILABLE ? STR_CATALOG_UNAVAILABLE :
-                         STR_PHONE_NEEDED), false);
+  else {
+    start_banner(l10n(status == CATALOG_ERR_TOO_LARGE ? STR_TOO_LARGE :
+                      status == CATALOG_ERR_UNAVAILABLE ? STR_CATALOG_UNAVAILABLE :
+                      STR_PHONE_NEEDED), false);
+    // The open catalog stays; a satellite in it still needs its elements (cancel_load stopped
+    // the timer).
+    schedule_elements();
+  }
 }
 
 static void catalog_loaded(uint16_t id, CatalogStatus status) {

@@ -562,7 +562,7 @@ int main(void) {
           !catalog_object(&catalog, 3, &object), "the last record, and the end");
     check(!catalog_type_hidden(&catalog, CATALOG_OBJECT_TYPE_SATELLITE),
           "the satellite type is never hidden");
-    check(!catalog_satellite_elements(&catalog, 0, &elements), "no elements before blob 1");
+    check(!catalog_satellite_elements(&catalog, 0, 25544 + 0, &elements), "no elements before blob 1");
 
     // Blob 1 joins the directory: the catalog stays fresh and opens; only blob 1 is due.
     Spec with_elements = {FIRST + 7, 2, &sat, &el1, "Sats"};
@@ -578,15 +578,17 @@ int main(void) {
     check(!catalog_elements_due(index_of(FIRST + 7)) &&
           state_of(FIRST + 7, &wanted) == CACHE_FRESH && wanted == 0, "then nothing is due");
     // The same Catalog copy, opened before blob 1 arrived, reads it.
-    check(catalog_satellite_elements(&catalog, 0, &elements) &&
+    check(catalog_satellite_elements(&catalog, 0, 25544 + 0, &elements) &&
           fabs(elements.eccentricity - 0.0007) < 1e-12 &&
           fabs(elements.epoch_jd_utc - (2440587.5 + 1780000000.5 / 86400.0)) < 1e-9 &&
           fabs(elements.inclination - 0x0E38E38Eu * 2.0 * ASTRO_PI / 4294967296.0) < 1e-12 &&
           fabs(elements.mean_motion - 15.49835282 * 2.0 * ASTRO_PI / 1440.0) < 1e-12 &&
           fabs(elements.bstar - 1.0e-4) < 1e-9, "elements decode");
-    check(!catalog_satellite_elements(&catalog, 1, &elements), "a record without VALID is refused");
-    check(catalog_satellite_elements(&catalog, 6, &elements), "a record across a chunk boundary");
-    check(!catalog_satellite_elements(&catalog, 7, &elements), "an index past the count is refused");
+    check(!catalog_satellite_elements(&catalog, 1, 25544 + 1, &elements), "a record without VALID is refused");
+    check(catalog_satellite_elements(&catalog, 6, 25544 + 6, &elements), "a record across a chunk boundary");
+    check(!catalog_satellite_elements(&catalog, 7, 25544 + 7, &elements), "an index past the count is refused");
+    check(!catalog_satellite_elements(&catalog, 0, 25545, &elements),
+          "a record for another NORAD number (a list change) is refused");
     check(catalog_open(index_of(FIRST + 7), &catalog) && decodes_satellites(&catalog),
           "blob 0 is intact");
 
@@ -596,7 +598,7 @@ int main(void) {
           catalog_cache_writes() == sat_writes, "unchanged blob 1 writes nothing");
     restart();
     check(!catalog_elements_due(index_of(FIRST + 7)) && catalog_open(index_of(FIRST + 7), &catalog) &&
-          catalog_satellite_elements(&catalog, 0, &elements), "blob 1 survives a restart");
+          catalog_satellite_elements(&catalog, 0, 25544 + 0, &elements), "blob 1 survives a restart");
 
     // New elements: the old ones still read, blob 0 stays fresh and is not rewritten.
     Spec newer_elements = {FIRST + 7, 2, &sat, &el2, "Sats"};
@@ -605,13 +607,13 @@ int main(void) {
     check(state_of(FIRST + 7, &wanted) == CACHE_FRESH && wanted == 0 &&
           catalog_elements_due(index_of(FIRST + 7)) &&
           catalog_open(index_of(FIRST + 7), &catalog) && decodes_satellites(&catalog) &&
-          catalog_satellite_elements(&catalog, 0, &elements) &&
+          catalog_satellite_elements(&catalog, 0, 25544 + 0, &elements) &&
           elements.epoch_jd_utc < 2440587.5 + 1780000010.0 / 86400.0, "changed blob 1: still fresh");
     sat_writes = catalog_cache_writes();
     check(transfer(FIRST + 7, 1, &el2, -1) == CATALOG_OK &&
           catalog_cache_writes() - sat_writes == 1 + (el2.length + 127) / 128 + 1 &&
           !catalog_elements_due(index_of(FIRST + 7)) && decodes_satellites(&catalog) &&
-          catalog_satellite_elements(&catalog, 0, &elements) &&
+          catalog_satellite_elements(&catalog, 0, 25544 + 0, &elements) &&
           elements.epoch_jd_utc > 2440587.5 + 1780000008.0 / 86400.0, "only blob 1 was written");
 
     // A blob-1 transfer cut off: blob 0 stays usable, the incomplete blob 1 is not read.
@@ -622,7 +624,7 @@ int main(void) {
     restart();
     check(state_of(FIRST + 7, &wanted) == CACHE_FRESH && wanted == 0 &&
           catalog_open(index_of(FIRST + 7), &catalog) && decodes_satellites(&catalog) &&
-          !catalog_satellite_elements(&catalog, 0, &elements) &&
+          !catalog_satellite_elements(&catalog, 0, 25544 + 0, &elements) &&
           catalog_elements_due(index_of(FIRST + 7)), "cut off: blob 0 usable, blob 1 due again");
     for (int cut = 0; cut < 4; ++cut) {  // header, two chunks, complete mark
       s_fail_after = cut;
@@ -630,11 +632,11 @@ int main(void) {
       s_fail_after = -1;
       restart();
       check(state_of(FIRST + 7, &wanted) == CACHE_FRESH && catalog_open(index_of(FIRST + 7), &catalog) &&
-            decodes_satellites(&catalog) && !catalog_satellite_elements(&catalog, 0, &elements),
+            decodes_satellites(&catalog) && !catalog_satellite_elements(&catalog, 0, 25544 + 0, &elements),
             "a failed write leaves blob 0 usable and blob 1 unused");
     }
     check(transfer(FIRST + 7, 1, &el3, -1) == CATALOG_OK && !catalog_elements_due(index_of(FIRST + 7)) &&
-          catalog_open(index_of(FIRST + 7), &catalog) && catalog_satellite_elements(&catalog, 0, &elements),
+          catalog_open(index_of(FIRST + 7), &catalog) && catalog_satellite_elements(&catalog, 0, 25544 + 0, &elements),
           "a later transfer completes blob 1");
 
     // Headers that do not match the format are refused.
@@ -645,13 +647,13 @@ int main(void) {
       catalog_dir_apply(s_message, length);
       check(transfer(FIRST + 7, 1, malformed[k], -1) == CATALOG_OK &&
             catalog_open(index_of(FIRST + 7), &catalog) &&
-            !catalog_satellite_elements(&catalog, 0, &elements),
+            !catalog_satellite_elements(&catalog, 0, 25544 + 0, &elements),
             "a blob 1 with a bad header gives no elements");
     }
     // Catalogs that are not satellite catalogs have none.
     // (With one slot the catalog is no longer cached; then there is nothing to read either.)
     check(!catalog_open(index_of(FIRST + 6), &catalog) ||
-          !catalog_satellite_elements(&catalog, 0, &elements), "only a satellite catalog has elements");
+          !catalog_satellite_elements(&catalog, 0, 25544 + 0, &elements), "only a satellite catalog has elements");
   } else {
     check(catalog_dir_apply(s_message, length) < 0, "satellites are refused here");
   }
