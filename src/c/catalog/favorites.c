@@ -10,9 +10,12 @@
 #define REFS_PER_KEY 50u
 #define LIST_KEYS (FAVORITES_LIMIT / REFS_PER_KEY)
 #define MAX_ENTRIES (FAVORITES_LIMIT + FAVORITES_SLACK)
-// Entry flags: the change is not confirmed by the phone yet; the entry is a removed favorite.
-#define PENDING 0x01
+#define FNV_BASIS 2166136261u
+// Entry flags: the entry was changed on the watch and no stored phone list reflects it yet; the
+// entry is a removed favorite; the phone confirmed the change (it is not sent again this session).
+#define CHANGED 0x01
 #define REMOVED 0x02
+#define SENT 0x04
 
 /* Entries of 4 bytes: the reference (3 bytes, little-endian) and the flags. */
 static uint8_t s_entries[MAX_ENTRIES * 4];
@@ -20,10 +23,15 @@ static uint8_t s_count;
 // The oldest unconfirmed change was sent and its result is awaited (stop and wait).
 static bool s_awaiting;
 static bool s_request_wanted;
-static bool s_pending_dirty;    // unconfirmed changes differ from key 16
-static bool s_confirmed_dirty;  // the confirmed list differs from keys 14 and 15
 static bool s_full_refused;
 static uint32_t s_writes;
+// What keys 14/15 (the list) and 16 (the changes) hold: FNV-1a checksum and length, so that a
+// value is written only when it differs, with no read-back buffer on the 2 KB stack. A count of
+// 0xFF after a failed write never matches.
+static uint32_t s_list_hash, s_changes_hash;
+static uint8_t s_list_count, s_changes_bytes;
+// The changes as [ref(3), state(1)] x n, for key 16 and while a received list replaces the entries.
+static uint8_t s_changes[FAVORITES_MAX_PENDING * 4];
 // The source catalog of the last object read; built-in catalogs do not change while running.
 static Catalog s_source;
 
@@ -31,6 +39,16 @@ static uint8_t *entry(uint8_t position) { return s_entries + position * 4; }
 
 static uint32_t ref_at(const uint8_t *e) {
   return (uint32_t)e[0] | ((uint32_t)e[1] << 8) | ((uint32_t)e[2] << 16);
+}
+
+static uint32_t fnv(const uint8_t *data, uint16_t length) {
+  uint32_t hash = FNV_BASIS;
+  while (length--) hash = (hash ^ *data++) * 16777619u;
+  return hash;
+}
+
+uint32_t favorites_writes(void) {
+  return s_writes;
 }
 
 uint8_t favorites_count(void) {
@@ -72,18 +90,18 @@ static void remove_entry(uint8_t position) {
   --s_count;
 }
 
-static uint8_t pending_count(void) {
+static uint8_t changed_count(void) {
   uint8_t count = 0;
-  for (uint8_t i = 0; i < s_count; ++i) count += entry(i)[3] & PENDING;
+  for (uint8_t i = 0; i < s_count; ++i) count += entry(i)[3] & CHANGED;
   return count;
 }
 
-// Applies an unconfirmed change to the list: the state is 1 to add or 0 to remove.
+// Applies a change to the list, not sent yet: the state is 1 to add or 0 to remove.
 static void apply_change(uint32_t ref, uint8_t state) {
   uint16_t position;
   uint8_t *e = favorites_find(ref, &position) ? entry((uint8_t)position) :
                state ? add_entry(ref, 0) : NULL;
-  if (e) e[3] = (uint8_t)(PENDING | (state ? 0 : REMOVED));
+  if (e) e[3] = (uint8_t)(CHANGED | (state ? 0 : REMOVED));
 }
 
 
@@ -96,23 +114,28 @@ void favorites_init(void) {
                                  REFS_PER_KEY * 3);
     if (read > 0) s_count = (uint8_t)(s_count + (uint8_t)read / 3);
   }
+  s_list_count = s_count;
+  s_list_hash = fnv(s_entries, s_count * 3u);
   // Spread the 3-byte references to entries, from the end.
   for (int i = s_count - 1; i >= 0; --i) {
     memmove(entry((uint8_t)i), s_entries + i * 3, 3);
     entry((uint8_t)i)[3] = 0;
   }
-  uint8_t pending[FAVORITES_MAX_PENDING * 4];
   int read = persist_exists(PENDING_KEY) ?
-             persist_read_data(PENDING_KEY, pending, sizeof(pending)) : 0;
+             persist_read_data(PENDING_KEY, s_changes, sizeof(s_changes)) : 0;
+  s_changes_bytes = read > 0 ? (uint8_t)read : 0;
+  s_changes_hash = fnv(s_changes, s_changes_bytes);
   for (int i = 0; i + 4 <= read; i += 4) {
-    uint32_t ref = ref_at(pending + i);
-    if (favorites_ref_catalog(ref) && pending[i + 3] <= 1) apply_change(ref, pending[i + 3]);
+    uint32_t ref = ref_at(s_changes + i);
+    if (favorites_ref_catalog(ref) && s_changes[i + 3] <= 1) apply_change(ref, s_changes[i + 3]);
   }
 }
 
-// Writes a stored value only if it differs (DESIGN §10.3).
-static __attribute__((noinline)) void store_list(const uint8_t *data, uint8_t count) {
-  uint8_t stored[REFS_PER_KEY * 3];
+// Stores the list in keys 14 and 15 if it differs from what they hold (DESIGN §10.3).
+static void store_list(const uint8_t *data, uint8_t count) {
+  uint32_t hash = fnv(data, count * 3u);
+  if (hash == s_list_hash && count == s_list_count) return;
+  bool ok = true;
   for (uint8_t k = 0; k < LIST_KEYS; ++k) {
     uint32_t key = LIST_KEY + k;
     uint32_t offset = k * REFS_PER_KEY * 3, bytes = 0;
@@ -125,38 +148,37 @@ static __attribute__((noinline)) void store_list(const uint8_t *data, uint8_t co
         persist_delete(key);
         ++s_writes;
       }
-    } else if (!(persist_exists(key) && persist_get_size(key) == (int)bytes &&
-                 persist_read_data(key, stored, bytes) == (int)bytes &&
-                 memcmp(stored, data + offset, bytes) == 0)) {
-      if (persist_write_data(key, data + offset, bytes) == (int)bytes) ++s_writes;
+    } else {
+      bool written = persist_write_data(key, data + offset, bytes) == (int)bytes;
+      ok = ok && written;
+      s_writes += written;
     }
   }
+  s_list_hash = hash;
+  s_list_count = ok ? count : 0xFF;
 }
 
+/* Exit: the changes no stored list reflects yet (confirmed by the phone or not) go to key 16, if
+ * they differ from it. The list (keys 14 and 15) is written only from a received list. */
 void favorites_deinit(void) {
-  uint8_t pending[FAVORITES_MAX_PENDING * 4];
-  uint8_t bytes = 0, confirmed = 0;
+  uint8_t bytes = 0;
   for (uint8_t i = 0; i < s_count; ++i) {
     const uint8_t *e = entry(i);
-    if (e[3] & PENDING) {
-      memcpy(pending + bytes, e, 3);
-      pending[bytes + 3] = !(e[3] & REMOVED);
+    if (e[3] & CHANGED) {
+      memcpy(s_changes + bytes, e, 3);
+      s_changes[bytes + 3] = !(e[3] & REMOVED);
       bytes += 4;
-    }
-    // Compacted in place: the entries are not used again.
-    if (!(e[3] & PENDING) || (e[3] & REMOVED)) {
-      memmove(s_entries + confirmed * 3, e, 3);
-      ++confirmed;
     }
   }
   if (bytes) {
-    if (s_pending_dirty && persist_write_data(PENDING_KEY, pending, bytes) == bytes) ++s_writes;
+    if ((bytes != s_changes_bytes || fnv(s_changes, bytes) != s_changes_hash) &&
+        persist_write_data(PENDING_KEY, s_changes, bytes) == bytes) {
+      ++s_writes;
+    }
   } else if (persist_exists(PENDING_KEY)) {
     persist_delete(PENDING_KEY);
     ++s_writes;
   }
-  // Confirmed changes the phone has not sent a list for yet.
-  if (s_confirmed_dirty) store_list(s_entries, confirmed);
 }
 
 bool favorites_object(uint16_t position, CatalogObject *object) {
@@ -174,12 +196,12 @@ bool favorites_object(uint16_t position, CatalogObject *object) {
          catalog_object(&s_source, favorites_ref_index(ref), object);
 }
 
-// Sends the oldest unconfirmed change, then the list request.
+// Sends the oldest change the phone has not confirmed, then the list request.
 static void send_next(void) {
   DictionaryIterator *iterator;
   uint8_t data[4];
   uint8_t i = 0;
-  while (i < s_count && !(entry(i)[3] & PENDING)) ++i;
+  while (i < s_count && (entry(i)[3] & (CHANGED | SENT)) != CHANGED) ++i;
   bool change = i < s_count && !s_awaiting;
   if (!change && !s_request_wanted) return;
   if (app_message_outbox_begin(&iterator) != APP_MSG_OK || !iterator) return;
@@ -201,13 +223,12 @@ FavoritesChange favorites_toggle(uint32_t ref) {
   uint8_t *e = exists ? entry((uint8_t)position) : NULL;
   bool shown = exists && !(e[3] & REMOVED);
   if (!shown && favorites_shown() >= FAVORITES_LIMIT) return FAVORITES_FULL;
-  if (!(exists && (e[3] & PENDING)) && pending_count() >= FAVORITES_MAX_PENDING) {
+  if (!(exists && (e[3] & CHANGED)) && changed_count() >= FAVORITES_MAX_PENDING) {
     return FAVORITES_PHONE_NEEDED;
   }
   if (!exists) e = add_entry(ref, 0);
   if (!e) return FAVORITES_PHONE_NEEDED;
-  e[3] = (uint8_t)(PENDING | (shown ? REMOVED : 0));
-  s_pending_dirty = true;
+  e[3] = (uint8_t)(CHANGED | (shown ? REMOVED : 0));
   send_next();
   return shown ? FAVORITES_REMOVED : FAVORITES_ADDED;
 }
@@ -236,16 +257,16 @@ bool favorites_full_refused(void) {
   return refused;
 }
 
-// The phone's list replaces the confirmed entries; the unconfirmed changes are applied again.
-static __attribute__((noinline)) bool process_list(const uint8_t *data, uint16_t length) {
+/* The phone's list replaces the entries. The changes it cannot reflect yet (not confirmed by the
+ * phone) are applied again; a confirmed one is in the list, which follows its FAV_RESULT. */
+static bool process_list(const uint8_t *data, uint16_t length) {
   uint8_t count = length ? data[0] : 0;
   if (!length || length < 1 + count * 3u) return false;
   if (count > FAVORITES_LIMIT) count = FAVORITES_LIMIT;
-  uint8_t pending[FAVORITES_MAX_PENDING * 4];
   uint8_t bytes = 0;
   for (uint8_t i = 0; i < s_count; ++i) {
-    if (entry(i)[3] & PENDING) {
-      memcpy(pending + bytes, entry(i), 4);
+    if ((entry(i)[3] & (CHANGED | SENT)) == CHANGED) {
+      memcpy(s_changes + bytes, entry(i), 4);
       bytes += 4;
     }
   }
@@ -253,9 +274,8 @@ static __attribute__((noinline)) bool process_list(const uint8_t *data, uint16_t
   s_count = 0;
   for (uint8_t i = 0; i < count; ++i) add_entry(ref_at(data + 1 + i * 3), 0);
   for (uint8_t i = 0; i < bytes; i += 4) {
-    apply_change(ref_at(pending + i), !(pending[i + 3] & REMOVED));
+    apply_change(ref_at(s_changes + i), !(s_changes[i + 3] & REMOVED));
   }
-  s_confirmed_dirty = false;
   return true;
 }
 
@@ -263,7 +283,7 @@ static bool process_result(const uint8_t *data) {
   uint16_t position;
   uint8_t status = data[3];
   s_awaiting = false;
-  if (!favorites_find(ref_at(data), &position) || !(entry((uint8_t)position)[3] & PENDING) ||
+  if (!favorites_find(ref_at(data), &position) || !(entry((uint8_t)position)[3] & CHANGED) ||
       status > 3) {
     return false;
   }
@@ -272,9 +292,12 @@ static bool process_result(const uint8_t *data) {
   // A result for an earlier change of the same object while a later one waits: not this one's.
   // Status 2 and 3 (full, invalid reference) always end the change, also a removal.
   if (status <= 1 && status != wanted) return false;
-  s_pending_dirty = s_confirmed_dirty = true;
-  if (status == 1) {
-    e[3] &= (uint8_t)~PENDING;
+  if (status <= 1) {
+    // Kept as a change (for key 16) until a received list reflects it. When confirmed changes
+    // pile up, ask for the list so they fold into keys 14/15 (one write) before the change
+    // limit refuses an add.
+    e[3] |= SENT;
+    if (changed_count() >= FAVORITES_MAX_PENDING - 4) s_request_wanted = true;
     return false;
   }
   s_full_refused = status == 2 && wanted;
@@ -292,14 +315,6 @@ bool favorites_process(DictionaryIterator *iterator) {
   tuple = dict_find(iterator, MESSAGE_KEY_FAV_LIST);
   if (tuple && tuple->type == TUPLE_BYTE_ARRAY) {
     changed = process_list(tuple->value->data, tuple->length) || changed;
-  }
-  tuple = dict_find(iterator, MESSAGE_KEY_JS_READY);
-  if (tuple && tuple->value->int32) favorites_resend();
-  tuple = dict_find(iterator, MESSAGE_KEY_TEST_CAPTURE);
-  if (tuple && (tuple->type == TUPLE_INT || tuple->type == TUPLE_UINT) &&
-      tuple->length == sizeof(tuple->value->uint32) && tuple->value->uint32) {
-    APP_LOG(APP_LOG_LEVEL_INFO, "TEST_FAVORITES %lu %lu %u", (unsigned long)tuple->value->uint32,
-            (unsigned long)s_writes, (unsigned)favorites_shown());
   }
   return changed;
 }

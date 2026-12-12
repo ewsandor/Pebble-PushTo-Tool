@@ -1430,7 +1430,10 @@ static void inbox_received(DictionaryIterator *iterator, void *context) {
   (void)context;
   if (catalog_phone_supported() && catalog_sync_process(iterator)) return;
   Tuple *ready = dict_find(iterator, MESSAGE_KEY_JS_READY);
-  if (ready && ready->value->int32) location_phone_ready();
+  if (ready && ready->value->int32) {
+    location_phone_ready();
+    favorites_resend();
+  }
   location_process_message(iterator);
   if (favorites_process(iterator)) favorites_changed();
   bool settings_changed = settings_apply(&s_settings, iterator);
@@ -1462,6 +1465,9 @@ static void inbox_received(DictionaryIterator *iterator, void *context) {
         (unsigned long)capture->value->uint32, (unsigned long)catalog_cache_writes(),
         s_catalog.id);
     }
+    APP_LOG(APP_LOG_LEVEL_INFO, "TEST_FAVORITES %lu %lu %u",
+      (unsigned long)capture->value->uint32, (unsigned long)favorites_writes(),
+      (unsigned)favorites_shown());
     ui_capture_next_frame(capture->value->uint32);
   }
 }

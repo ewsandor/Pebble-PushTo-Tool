@@ -18,7 +18,7 @@
 #define ACTIVE_ID_KEY 12
 #define HIDDEN_CATALOGS_KEY 13
 // Favorites (#7): the confirmed list (3 B per reference; 14 and, on emery and gabbro, 15),
-// then the changes the phone has not confirmed.
+// then the changes no received list reflects yet (written at exit).
 #define FAVORITES_LIST_KEY 14
 #define FAVORITES_PENDING_KEY 16
 // Catalog IDs are 16-bit, so this range overlaps no other key.

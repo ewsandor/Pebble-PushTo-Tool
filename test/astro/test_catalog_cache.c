@@ -200,7 +200,7 @@ static bool decodes(uint16_t id, uint16_t count) {
     snprintf(expected, sizeof(expected), "Phone object number %u with a long name", i);
     if (!catalog_object(&catalog, i, &object) || strcmp(object.name, expected) ||
         object.type != 7 || object.magnitude_known != true ||
-        object.type_hidden != (i & 1)) return false;
+        !object.type_hidden) return false;  // type 7 is in the mask
   }
   return catalog_type_hidden(&catalog, 7) && catalog_type_hidden(&catalog, 10) &&
          !catalog_type_hidden(&catalog, 0);

@@ -14,10 +14,10 @@
 #else
 #define FAVORITES_LIMIT 100
 #endif
-// Distinct objects whose change has not been confirmed by the phone.
+// Distinct objects changed on the watch that no stored phone list reflects yet.
 #define FAVORITES_MAX_PENDING 16
-// Entries beyond the limit: favorites removed on the watch that the phone has not confirmed yet.
-#define FAVORITES_SLACK 8
+// Entries beyond the limit: removed favorites that stay until a received list reflects the change.
+#define FAVORITES_SLACK FAVORITES_MAX_PENDING
 
 typedef enum {
   FAVORITES_ADDED,
@@ -40,7 +40,7 @@ static inline bool favorites_can_reference(uint16_t catalog_id, uint16_t index) 
 
 // Loads the stored list and applies the stored unconfirmed changes.
 void favorites_init(void);
-// Saves the unconfirmed changes (and the confirmed list if it changed); exit only.
+// Saves the changes no received list reflects yet to key 16 (if they differ); exit only.
 void favorites_deinit(void);
 /* The list holds entries: the favorites, in the order they were added, and the ones removed on
  * the watch that the phone has not confirmed yet (they stay until it does, so the one on screen
@@ -56,12 +56,13 @@ bool favorites_removed(uint16_t position);
 bool favorites_object(uint16_t position, CatalogObject *object);
 // Makes the object a favorite if it is not one, else removes it, and sends the change.
 FavoritesChange favorites_toggle(uint32_t ref);
-/* Handles the favorites keys of an AppMessage (FAV_RESULT, FAV_LIST, JS_READY) and the
- * TEST_CAPTURE log line. True if the entries changed. */
+// Handles the favorites keys of an AppMessage (FAV_RESULT, FAV_LIST). True if the entries changed.
 bool favorites_process(DictionaryIterator *iterator);
 // True once after the phone refused an add because its list is full.
 bool favorites_full_refused(void);
-// Sends the unconfirmed changes again (reconnect).
+// Persist writes of favorites values since launch (the TEST_FAVORITES line).
+uint32_t favorites_writes(void);
+// Sends the changes the phone has not confirmed again (JS_READY, reconnect).
 void favorites_resend(void);
 // Asks the phone for its list, after the unconfirmed changes.
 void favorites_request(void);
