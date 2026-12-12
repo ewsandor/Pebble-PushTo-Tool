@@ -62,8 +62,8 @@ function buildConfig(page) {
   advancedItems.push({
     type: 'toggle', id: 'advanced-filter-lists', messageKey: 'CFG_FILTER_LISTS',
     label: 'Apply filters to Favorites and lists',
-    description: 'Favorites and catalogs that skip the filters (such as the Solar System) follow ' +
-      'the elevation and magnitude filters too.'
+    description: 'Off: every favorite is shown while cycling. On: Favorites follows the ' +
+      'elevation and magnitude filters like the other catalogs (custom lists will too).'
   });
   displayItems.push(
     toggle('CFG_BANNER', 'Show object banner'),
