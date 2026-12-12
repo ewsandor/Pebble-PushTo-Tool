@@ -29,6 +29,12 @@ typedef enum {
   STR_PHONE_NEEDED,
   STR_OUT_OF_DATE,
   STR_TOO_LARGE,
+  STR_FAV_ADDED,
+  STR_FAV_REMOVED,
+  STR_FAV_ADDED_SYNC,
+  STR_FAV_REMOVED_SYNC,
+  STR_FAV_FULL,
+  STR_FAV_EMPTY,
   // Object type labels in object type code order (tools/build_catalogs.py OBJECT_TYPES).
   STR_TYPE_STAR,
   STR_TYPE_GALAXY,

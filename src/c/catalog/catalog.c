@@ -1,5 +1,7 @@
 #include "catalog.h"
 
+#include "favorites.h"
+
 #include <string.h>
 
 #define PACK_VERSION 3
@@ -132,7 +134,8 @@ bool catalog_entry(uint8_t index, uint16_t *id, uint8_t *flags) {
 }
 
 static uint16_t record_size(CatalogProvider provider) {
-  return provider == CATALOG_FIXED ? 20 : provider == CATALOG_SOLAR_SYSTEM ? 16 : 8;
+  return provider == CATALOG_FIXED ? 20 : provider == CATALOG_SOLAR_SYSTEM ? 16 :
+         provider == CATALOG_FAVORITES ? 0 : 8;
 }
 
 // Reads and checks the blob's header and titles; source, offset, length, id, flags and provider
@@ -147,10 +150,18 @@ static bool decode_header(Catalog *catalog) {
   catalog->records_offset = u32(header + 4);
   catalog->strings_offset = u32(header + 8);
   catalog->hidden_types = u16(header + 16);
-  return catalog->count && catalog->record_size == record_size(catalog->provider) &&
+  if (catalog->provider == CATALOG_FAVORITES) {
+    // No records: the count is the list's, and may be 0.
+    catalog->count = favorites_count();
+    catalog->record_size = 0;
+    catalog->records_offset = catalog->strings_offset;
+  }
+  return (catalog->count || catalog->provider == CATALOG_FAVORITES) &&
+         catalog->record_size == record_size(catalog->provider) &&
          catalog->records_offset >= sizeof(header) &&
          catalog->records_offset <= catalog->length &&
-         catalog->count <= (catalog->length - catalog->records_offset) / catalog->record_size &&
+         (!catalog->record_size ||
+          catalog->count <= (catalog->length - catalog->records_offset) / catalog->record_size) &&
          catalog->strings_offset >= catalog->records_offset +
                                     catalog->count * catalog->record_size &&
          read_string(catalog, u16(header + 12), catalog->title, sizeof(catalog->title)) &&
@@ -186,7 +197,7 @@ bool catalog_open(uint8_t index, Catalog *catalog) {
   if (!read_directory(index, directory)) return false;
   catalog->offset = u32(directory);
   catalog->length = u32(directory + 4);
-  if (directory[8] > CATALOG_SOLAR_SYSTEM || catalog->offset > s_pack_size ||
+  if ((directory[8] > CATALOG_SOLAR_SYSTEM && directory[8] != CATALOG_FAVORITES) || catalog->offset > s_pack_size ||
       catalog->length > s_pack_size - catalog->offset) {
     return false;
   }
@@ -208,6 +219,9 @@ bool catalog_type_hidden(const Catalog *catalog, uint8_t type) {
 
 bool catalog_object(const Catalog *catalog, uint16_t index, CatalogObject *object) {
   uint8_t record[20];
+  if (catalog && catalog->provider == CATALOG_FAVORITES) {
+    return object && favorites_object(index, object);
+  }
   // Satellite records are not decoded yet (#106).
   if (!catalog || !object || index >= catalog->count ||
       (catalog_phone_supported() && catalog->provider == CATALOG_SATELLITE) ||
@@ -216,6 +230,9 @@ bool catalog_object(const Catalog *catalog, uint16_t index, CatalogObject *objec
     return false;
   }
   memset(object, 0, sizeof(*object));
+  object->provider = (uint8_t)catalog->provider;
+  object->source_id = catalog->id;
+  object->source_index = index;
   uint16_t id_offset, name_offset;
   if (catalog->provider == CATALOG_FIXED) {
     object->ra_deg = (int32_t)u32(record) / 3600000.0;
@@ -239,6 +256,7 @@ bool catalog_object(const Catalog *catalog, uint16_t index, CatalogObject *objec
     name_offset = u16(record + 4);
     object->type = record[6];
   }
+  object->type_hidden = object->type_hidden || catalog_type_hidden(catalog, object->type);
   return read_string(catalog, id_offset, object->id, sizeof(object->id)) &&
          read_string(catalog, name_offset, object->name, sizeof(object->name));
 }
@@ -259,18 +277,17 @@ static __attribute__((noinline)) bool fixed_apparent(const CatalogObject *object
   return true;
 }
 
+/* The object's provider decides, not the catalog's: an object read through Favorites keeps its
+ * source catalog's. */
 bool catalog_apparent(const Catalog *catalog, const CatalogObject *object,
                       const AstroEphemeris *ephemeris, double jd_tt,
                       AstroBodyPosition *position) {
-  if (!catalog || !object || !position) {
+  (void)catalog;
+  if (!object || !position) {
     return false;
   }
-  if (catalog->provider == CATALOG_FIXED) {
-    return fixed_apparent(object, jd_tt, position);
-  }
-  if (catalog_phone_supported() && catalog->provider != CATALOG_SOLAR_SYSTEM) {
-    return false;
-  }
-  return astro_ephemeris_position(ephemeris, object->body_kind, object->body_index,
+  return object->provider == CATALOG_FIXED ? fixed_apparent(object, jd_tt, position) :
+         object->provider == CATALOG_SOLAR_SYSTEM &&
+         astro_ephemeris_position(ephemeris, object->body_kind, object->body_index,
                                   jd_tt, position);
 }

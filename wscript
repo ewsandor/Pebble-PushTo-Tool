@@ -80,6 +80,11 @@ def configure(ctx):
         ctx.env.PROJECT_INFO['longName'] = debug_name
         for platform in ctx.env.TARGET_PLATFORMS:
             ctx.all_envs[platform].append_value('DEFINES', ['ASTRO_DEBUG=1'])
+            # The 64 KB platforms have no room for a non-LTO debug build (DESIGN.md §12.2).
+            if platform in LOW_MEMORY_PLATFORMS:
+                ctx.all_envs[platform].append_value(
+                    'CFLAGS', ['-flto', '-fno-fat-lto-objects'])
+                ctx.all_envs[platform].append_value('LINKFLAGS', ['-flto'])
     else:
         for platform in ctx.env.TARGET_PLATFORMS:
             ctx.all_envs[platform].append_value(

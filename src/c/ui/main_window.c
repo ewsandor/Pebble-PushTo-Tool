@@ -315,7 +315,8 @@ static void draw_footer(GContext *context, GRect bounds, const Layout *item) {
     text_y = top + (bounds.size.h - top - FOOTER_TEXT_INK_H) / 2 - GOTHIC_18_INK_TOP;
   }
   if (s_screen->no_coordinates) {
-    if (!item->round) {
+    // A round screen shows a reason as its status icon only, except with no icon (empty Favorites).
+    if (!item->round || (s_screen->icon == STATUS_ICON_NONE && s_screen->reason[0])) {
       draw_text(context, s_screen->reason, item->footer_font,
                 GRect(4, text_y, width - 8, 24), GTextAlignmentCenter);
     }

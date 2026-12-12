@@ -72,7 +72,12 @@
       "CAT_CHUNK",
       "CAT_END",
       "CAT_ACK",
-      "CAT_DELETE"
+      "CAT_DELETE",
+      "FAV_SET",
+      "FAV_RESULT",
+      "FAV_REQUEST",
+      "FAV_LIST",
+      "CFG_FILTER_LISTS"
     ],
     "resources": {
       "media": [

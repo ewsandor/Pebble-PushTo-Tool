@@ -1,0 +1,8 @@
+# id: favorites
+# title: Favorites
+# short_title: Favorites
+# default: shown
+# provider: favorites
+# flags: bypass_filters
+# source: Chosen by the user; the list is kept on the phone and the watch
+# license: not applicable

@@ -6,6 +6,7 @@
 #include "astro/events.h"
 #include "catalog/catalog.h"
 #include "catalog/catalog_sync.h"
+#include "catalog/favorites.h"
 #include "logging.h"
 #include "services/l10n.h"
 #include "services/location.h"
@@ -255,8 +256,9 @@ static void append_banner_magnitude(char *buffer, size_t size, double magnitude)
   snprintf(buffer + length, size - length, "  MAG %s", formatted);
 }
 
+// Objects read through Favorites keep their source catalog's provider (CatalogObject.provider).
 static unsigned position_validity(const CatalogObject *object) {
-  if (s_catalog.provider == CATALOG_FIXED) return 3600;
+  if (object->provider == CATALOG_FIXED) return 3600;
   return object->body_kind == ASTRO_MOON ? 10 : 60;
 }
 
@@ -357,7 +359,7 @@ static NOINLINE void calculate_error(void) {
     .rate_az_deg_s = s_rate_az_deg_s,
     .rate_el_deg_s = s_rate_el_deg_s,
   };
-  if (s_catalog.provider == CATALOG_FIXED) {
+  if (s_object.provider == CATALOG_FIXED) {
     input.path = ASTRO_PATH_FIXED;
   } else {
     switch (s_object.body_kind) {
@@ -491,9 +493,9 @@ static void schedule_event(void) {
     .positions.start_jd_utc = astro_julian_day(now),
     .observer = observer,
     .requested = now,
-    .moving = s_catalog.provider == CATALOG_SOLAR_SYSTEM,
-    .sun = s_catalog.provider == CATALOG_SOLAR_SYSTEM && s_object.body_kind == ASTRO_SUN,
-    .moon = s_catalog.provider == CATALOG_SOLAR_SYSTEM && s_object.body_kind == ASTRO_MOON,
+    .moving = s_object.provider == CATALOG_SOLAR_SYSTEM,
+    .sun = s_object.provider == CATALOG_SOLAR_SYSTEM && s_object.body_kind == ASTRO_SUN,
+    .moon = s_object.provider == CATALOG_SOLAR_SYSTEM && s_object.body_kind == ASTRO_MOON,
   };
   ASTRO_LOG_TIMER_START_FIELDS(&s_event_job.started_seconds, &s_event_job.started_ms);
   s_event_timer = app_timer_register(
@@ -504,10 +506,9 @@ static void schedule_event(void) {
   }
 }
 
-// Label of the current object's type, or "" if the record or the catalog hides it.
+// Label of the current object's type, or "" if the record or its source catalog hides it.
 static const char *object_type_label(void) {
-  return s_object.type_hidden || catalog_type_hidden(&s_catalog, s_object.type) ?
-         "" : l10n_object_type(s_object.type);
+  return s_object.type_hidden ? "" : l10n_object_type(s_object.type);
 }
 
 static void update_display(void) {
@@ -546,7 +547,11 @@ static void update_display(void) {
   LocationStatus location = location_status(now);
   s_screen.no_coordinates = !clock_valid(now) || !has_location ||
                             !s_horizontal_valid || !s_horizontal.azimuth_defined;
-  if (!has_location && (location == LOCATION_ACQUIRING || location == LOCATION_MISSING)) {
+  if (!s_object_valid && s_catalog.provider == CATALOG_FAVORITES) {
+    // Empty Favorites: the title and what to do, in place of an object.
+    snprintf(s_screen.label, sizeof(s_screen.label), "%s", s_catalog.title);
+    snprintf(s_screen.reason, sizeof(s_screen.reason), "%s", l10n(STR_FAV_EMPTY));
+  } else if (!has_location && (location == LOCATION_ACQUIRING || location == LOCATION_MISSING)) {
     if (location != LOCATION_ACQUIRING || s_refresh_interval_ms != 1000 || now % 2 == 0) {
       s_screen.icon = STATUS_ICON_LOCATION;
     }
@@ -736,15 +741,21 @@ static NOINLINE bool object_elevation(time_t now, const AstroObserver *observer,
   return true;
 }
 
+// Objects in a bypass catalog were chosen on purpose: the filters do not apply to them, except
+// Favorites when the phone's "Apply filters to Favorites and lists" setting is on.
+static bool bypass_filters(const Catalog *catalog) {
+  return (catalog->flags & CATALOG_FLAG_BYPASS_FILTERS) &&
+         !(catalog->provider == CATALOG_FAVORITES && s_settings.filter_lists);
+}
+
 static SearchStatus find_object(const Catalog *catalog, uint16_t start, int direction,
                                 bool include_start, ObjectSearch *result) {
   ASTRO_LOG_TIMER_START();
   time_t now = time(NULL);
   AstroObserver observer;
   bool has_location = location_observer(&observer) && clock_valid(now);
-  // Objects in a bypass catalog were chosen on purpose: show them whatever the filters say.
-  // The flag is read where it is tested: a local copy would enlarge this deep frame.
-  result->notices.ignored_elevation = !(catalog->flags & CATALOG_FLAG_BYPASS_FILTERS) &&
+  // The bypass test is repeated where it is used: a local copy would enlarge this deep frame.
+  result->notices.ignored_elevation = !bypass_filters(catalog) &&
                                       s_settings.min_elevation_enabled && !has_location;
   result->notices.skipped_elevation = false;
   bool failed = false;
@@ -754,6 +765,8 @@ static SearchStatus find_object(const Catalog *catalog, uint16_t start, int dire
     searched = step + 1;
     int32_t candidate_index = (int32_t)start + direction * (int32_t)(step + !include_start);
     candidate_index = (candidate_index % catalog->count + catalog->count) % catalog->count;
+    // Removed favorites wait for the phone's answer and are not navigated to.
+    if (catalog->provider == CATALOG_FAVORITES && favorites_removed(candidate_index)) continue;
     if (!catalog_object(catalog, candidate_index, &result->object)) {
       ASTRO_LOG(APP_LOG_LEVEL_ERROR, "Could not read catalog entry %ld", (long)candidate_index);
       failed = true;
@@ -763,9 +776,10 @@ static SearchStatus find_object(const Catalog *catalog, uint16_t start, int dire
       .magnitude = result->object.magnitude,
       .magnitude_known = result->object.magnitude_known,
     };
-    if (s_search_yield && catalog == &s_catalog && candidate_index < SOLAR_CACHE_SIZE &&
-        catalog->provider == CATALOG_SOLAR_SYSTEM &&
-        !solar_cached(&s_solar_cache[candidate_index], &result->object, now)) {
+    if (s_search_yield && result->object.provider == CATALOG_SOLAR_SYSTEM &&
+        !(catalog == &s_catalog && catalog->provider == CATALOG_SOLAR_SYSTEM &&
+          candidate_index < SOLAR_CACHE_SIZE &&
+          solar_cached(&s_solar_cache[candidate_index], &result->object, now))) {
       // Calculate one uncached position per pass so button releases can cancel held steps.
       if (s_search_calculated) {
         status = SEARCH_PENDING;
@@ -780,10 +794,10 @@ static SearchStatus find_object(const Catalog *catalog, uint16_t start, int dire
       failed = true;
       continue;
     }
-    if (!(catalog->flags & CATALOG_FLAG_BYPASS_FILTERS) && s_settings.max_magnitude_enabled &&
+    if (!bypass_filters(catalog) && s_settings.max_magnitude_enabled &&
         result->position.magnitude_known &&
         result->position.magnitude > s_settings.max_magnitude) continue;
-    if (!(catalog->flags & CATALOG_FLAG_BYPASS_FILTERS) && s_settings.min_elevation_enabled &&
+    if (!bypass_filters(catalog) && s_settings.min_elevation_enabled &&
         has_location) {
       double elevation_deg;
       if (!object_elevation(now, &observer, &result->position.equatorial, &elevation_deg)) {
@@ -887,12 +901,34 @@ static void activate_object(const ObjectSearch *selection) {
   schedule_prefetch();
 }
 
+/* Empty Favorites shows its title and a hint instead of an object. */
+static void activate_empty(void) {
+  s_object_index = 0;
+  s_object_valid = false;
+  memset(&s_object, 0, sizeof(s_object));
+  s_current.valid = false;
+  s_event_valid = false;
+  cancel_timer(&s_event_timer);
+  cancel_timer(&s_prefetch_timer);
+  reset_label_history();
+  calculate_position(false);
+}
+
 static SearchStatus select_catalog(uint8_t catalog_index, bool filter_new,
                                    FilterNotices *notices) {
   static Catalog next;
   if (!catalog_open(catalog_index, &next)) {
     ASTRO_LOG(APP_LOG_LEVEL_ERROR, "Could not open catalog %u", catalog_index);
     return SEARCH_CATALOG_UNAVAILABLE;
+  }
+  if (next.provider == CATALOG_FAVORITES && !favorites_shown()) {
+    s_catalog = next;
+    s_catalog_index = s_cursor_index = catalog_index;
+    memset(s_solar_cache, 0, sizeof(s_solar_cache));
+    activate_empty();
+    if (notices) *notices = (FilterNotices){0};
+    favorites_request();
+    return SEARCH_MATCH;
   }
   int32_t index = 0;
   bool saved = selection_object(next.id, &index);
@@ -917,6 +953,7 @@ static SearchStatus select_catalog(uint8_t catalog_index, bool filter_new,
   memset(s_solar_cache, 0, sizeof(s_solar_cache));
   activate_object(&s_search);
   if (notices) *notices = s_search.notices;
+  if (s_catalog.provider == CATALOG_FAVORITES) favorites_request();
   return SEARCH_MATCH;
 }
 
@@ -934,16 +971,28 @@ static bool cycle_object(int direction, bool animate) {
     show_selection_banner();
     return false;
   }
+  bool favorites = s_catalog.provider == CATALOG_FAVORITES;
+  if (favorites && s_object_valid && !favorites_shown()) {
+    activate_empty();  // the last favorite was removed while it was shown
+    show_selection_banner();
+    return false;
+  }
   if (!s_object_valid) return false;
   memset(&s_search, 0, sizeof(s_search));
-  SearchStatus status = find_object(&s_catalog, s_object_index, direction, false, &s_search);
+  /* A favorite that left the list stays shown until the user moves: Down then goes to the entry
+   * that took its place. */
+  bool left = favorites && !favorites_find(
+      favorites_make_ref(s_object.source_id, s_object.source_index), NULL);
+  uint16_t start = left && direction > 0 ?
+      (uint16_t)((s_object_index + s_catalog.count - 1) % s_catalog.count) : s_object_index;
+  SearchStatus status = find_object(&s_catalog, start, direction, false, &s_search);
   if (status == SEARCH_PENDING) return true;
   if (status != SEARCH_MATCH) {
     start_banner(l10n(status == SEARCH_FAILED ? STR_EVALUATION_FAILED : STR_NO_MATCHES), false);
     return false;
   }
   // With one visible object, the search wraps around to the current one.
-  bool moved = s_search.index != s_object_index;
+  bool moved = s_search.index != s_object_index || left;
   activate_object(&s_search);
   save_selection_later();
   if (animate && moved) ui_slide_next_update(direction > 0 ? UI_SLIDE_UP : UI_SLIDE_DOWN);
@@ -1109,6 +1158,43 @@ static void down_long(ClickRecognizerRef recognizer, void *context) {
   start_banner(l10n(STR_UPDATING_LOCATION), false);
 }
 
+/* The entries changed: follow the shown object to its position, or show the first favorite in an
+ * empty Favorites. */
+static void favorites_changed(void) {
+  uint16_t position;
+  if (s_catalog.provider == CATALOG_FAVORITES) {
+    s_catalog.count = favorites_count();
+    if (s_object_valid) {
+      if (favorites_find(favorites_make_ref(s_object.source_id, s_object.source_index),
+                         &position)) {
+        s_object_index = position;
+      }
+    } else if (favorites_shown()) {
+      memset(&s_search, 0, sizeof(s_search));
+      if (find_object(&s_catalog, 0, 1, true, &s_search) == SEARCH_MATCH) activate_object(&s_search);
+    }
+    update_display();
+  }
+  if (favorites_full_refused()) start_banner(l10n(STR_FAV_FULL), false);
+}
+
+static void up_long(ClickRecognizerRef recognizer, void *context) {
+  (void)recognizer; (void)context;
+  vibes_short_pulse();
+  if (!s_object_valid || !favorites_can_reference(s_object.source_id, s_object.source_index)) {
+    return;
+  }
+  FavoritesChange change = favorites_toggle(
+      favorites_make_ref(s_object.source_id, s_object.source_index));
+  // Added, removed (each with "will sync" when the phone is away), then full and phone needed.
+  StringId text = change == FAVORITES_FULL ? STR_FAV_FULL :
+                  change == FAVORITES_PHONE_NEEDED ? STR_PHONE_NEEDED :
+                  (StringId)(STR_FAV_ADDED + change +
+                             (connection_service_peek_pebble_app_connection() ? 0 : 2));
+  if (change <= FAVORITES_REMOVED) favorites_changed();
+  start_banner(l10n(text), false);
+}
+
 static void select_long(ClickRecognizerRef recognizer, void *context) {
   (void)recognizer; (void)context;
   if (s_banner_controls) cycle_catalog(-1);
@@ -1169,17 +1255,22 @@ static void deferred_step(void *context) {
 }
 
 static NOINLINE bool step_may_be_slow(int direction) {
-  if (!s_slow_positions || !s_object_valid || s_catalog.provider != CATALOG_SOLAR_SYSTEM) {
+  if (!s_slow_positions || !s_object_valid || !s_catalog.count ||
+      (s_catalog.provider != CATALOG_SOLAR_SYSTEM && s_catalog.provider != CATALOG_FAVORITES)) {
     return false;
   }
   time_t now = time(NULL);
-  bool filtered = !(s_catalog.flags & CATALOG_FLAG_BYPASS_FILTERS) &&
+  bool filtered = !bypass_filters(&s_catalog) &&
                   (s_settings.min_elevation_enabled || s_settings.max_magnitude_enabled);
   for (uint16_t step = 1; step <= (filtered ? s_catalog.count : 1); ++step) {
     uint16_t index = (s_object_index + direction * step + s_catalog.count * 2) % s_catalog.count;
     CatalogObject object;
-    if (index >= SOLAR_CACHE_SIZE || !catalog_object(&s_catalog, index, &object) ||
-        !solar_cached(&s_solar_cache[index], &object, now)) {
+    if (!catalog_object(&s_catalog, index, &object)) return true;
+    // Fixed objects are quick; a Solar System one is slow unless it is in the position cache,
+    // which only the Solar System catalog itself has.
+    if (object.provider == CATALOG_SOLAR_SYSTEM &&
+        (s_catalog.provider != CATALOG_SOLAR_SYSTEM || index >= SOLAR_CACHE_SIZE ||
+         !solar_cached(&s_solar_cache[index], &object, now))) {
       return true;
     }
   }
@@ -1254,6 +1345,7 @@ static void click_provider(void *context) {
     window_single_click_subscribe(BUTTON_ID_DOWN, down_click);
     window_single_click_subscribe(BUTTON_ID_BACK, main_back);
     window_long_click_subscribe(BUTTON_ID_DOWN, 700, down_long, NULL);
+    window_long_click_subscribe(BUTTON_ID_UP, 700, up_long, NULL);
   }
   window_single_click_subscribe(BUTTON_ID_SELECT, select_click);
   window_long_click_subscribe(BUTTON_ID_SELECT, 700, select_long, NULL);
@@ -1270,6 +1362,7 @@ static void location_changed(bool new_fix) {
 
 static void connection_changed(bool connected) {
   location_connection_changed(connected);
+  if (connected) favorites_resend();
   update_display();
 }
 
@@ -1338,6 +1431,7 @@ static void inbox_received(DictionaryIterator *iterator, void *context) {
   Tuple *ready = dict_find(iterator, MESSAGE_KEY_JS_READY);
   if (ready && ready->value->int32) location_phone_ready();
   location_process_message(iterator);
+  if (favorites_process(iterator)) favorites_changed();
   bool settings_changed = settings_apply(&s_settings, iterator);
   // A catalog hidden while it is on screen stays until the next Select.
   visibility_apply(iterator);
@@ -1376,8 +1470,14 @@ static void inbox_dropped(AppMessageResult reason, void *context) {
   ASTRO_LOG(APP_LOG_LEVEL_ERROR, "Incoming message dropped: %d", (int)reason);
 }
 
+static void outbox_sent(DictionaryIterator *iterator, void *context) {
+  (void)iterator; (void)context;
+  favorites_outbox_sent();
+}
+
 static void outbox_failed(DictionaryIterator *iterator, AppMessageResult reason, void *context) {
   (void)iterator; (void)context;
+  favorites_outbox_failed();
   ASTRO_LOG(APP_LOG_LEVEL_WARNING, "Outgoing message failed: %d", (int)reason);
   location_outbox_failed();
 }
@@ -1399,6 +1499,7 @@ static NOINLINE void init(void) {
   if (!s_catalogs_ready) ASTRO_LOG(APP_LOG_LEVEL_ERROR, "Could not initialize catalog resources");
   if (!s_ephemeris_ready) ASTRO_LOG(APP_LOG_LEVEL_ERROR, "Could not initialize ephemeris resources");
   selection_migrate();
+  favorites_init();
   if (s_catalogs_ready) visibility_load(settings_existed);
   uint16_t saved_id;
   uint8_t saved_catalog = 0;
@@ -1416,7 +1517,9 @@ static NOINLINE void init(void) {
       saved_catalog = visibility_step(saved_catalog, 1);
     }
   }
-  if (s_catalogs_ready && select_catalog(saved_catalog, false, NULL) != SEARCH_MATCH) {
+  // A saved Favorites selection whose object cannot be read opens the first catalog.
+  if (s_catalogs_ready && select_catalog(saved_catalog, false, NULL) != SEARCH_MATCH &&
+      (!saved_catalog || select_catalog(0, false, NULL) != SEARCH_MATCH)) {
     s_catalogs_ready = false;
   }
   if (!ui_init(click_provider)) {
@@ -1426,6 +1529,7 @@ static NOINLINE void init(void) {
   s_ui_ready = true;
   app_message_register_inbox_received(inbox_received);
   app_message_register_inbox_dropped(inbox_dropped);
+  app_message_register_outbox_sent(outbox_sent);
   app_message_register_outbox_failed(outbox_failed);
   AppMessageResult result = app_message_open(512, 64);
   if (result != APP_MSG_OK) ASTRO_LOG(APP_LOG_LEVEL_ERROR, "Could not open AppMessage: %d", (int)result);
@@ -1460,6 +1564,7 @@ static void deinit(void) {
   flashlight_off(NULL);
   location_deinit();
   cancel_timer(&s_refresh_timer);
+  favorites_deinit();
   tick_timer_service_unsubscribe();
   connection_service_unsubscribe();
   app_message_deregister_callbacks();

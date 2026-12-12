@@ -23,6 +23,8 @@ typedef struct {
   uint8_t flashlight_minutes;
   // Added after the first release; older saved settings end before it.
   uint8_t animations;
+  // Added with Favorites; saved settings may end before it.
+  uint8_t filter_lists;
 } Settings;
 
 void settings_load(Settings *settings);

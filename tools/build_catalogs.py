@@ -24,7 +24,9 @@ BODY_RECORD = struct.Struct("<BBHHB9x")
 UNKNOWN_MAGNITUDE = -32768
 # FixedRecord.flags bit 0: do not print the type label for this record (CSV `hide_type` = 1).
 TYPE_HIDDEN = 0x01
-PROVIDERS = {"fixed": 0, "solar_system": 1}
+PROVIDERS = {"fixed": 0, "solar_system": 1, "favorites": 3}
+# A favorite is a 24-bit reference (catalog ID, object index): the index has 9 bits.
+MAX_OBJECTS = 512
 BODY_KINDS = {"sun": 0, "moon": 1, "planet": 2, "pluto": 3, "minor": 4}
 CATALOG_FLAGS = {"bypass_filters": 0x01, "fast_mover": 0x02}
 HIDDEN_BY_DEFAULT = 0x04
@@ -149,12 +151,18 @@ def _read_catalog(path):
     for key, limit in (("title", 39), ("short_title", 23), ("source", 127)):
         if len(metadata[key].encode("utf-8")) > limit:
             raise ValueError(f"{path}: {key} exceeds {limit} UTF-8 bytes")
+    if metadata["provider"] == "favorites":
+        # The list lives on the phone and the watch: the catalog has a title and no records.
+        if "".join(data).strip():
+            raise ValueError(f"{path}: a favorites catalog has no records")
+        return metadata, []
     reader = csv.DictReader(io.StringIO("".join(data)))
     if not reader.fieldnames or len(set(reader.fieldnames)) != len(reader.fieldnames):
         raise ValueError(f"{path}: missing or duplicate CSV columns")
     rows = list(reader)
-    if not rows or len(rows) > 65535:
-        raise ValueError(f"{path}: catalog must contain 1 to 65535 objects")
+    if not rows or len(rows) > MAX_OBJECTS:
+        raise ValueError(f"{path}: catalog must contain 1 to {MAX_OBJECTS} objects "
+                         "(a favorite refers to an object by a 9-bit index)")
     return metadata, rows
 
 
@@ -182,7 +190,7 @@ def _compile_catalog(path):
     title = intern(metadata["title"])
     short_title = intern(metadata["short_title"])
     provider = metadata["provider"]
-    record_format = FIXED_RECORD if provider == "fixed" else BODY_RECORD
+    record_format = {"fixed": FIXED_RECORD, "solar_system": BODY_RECORD}.get(provider)
     records = bytearray()
     seen = set()
     for row_number, row in enumerate(rows, start=1):
@@ -239,8 +247,9 @@ def _compile_catalog(path):
                 OBJECT_TYPES[object_type]))
     records_offset = CATALOG_HEADER.size
     strings_offset = records_offset + len(records)
+    # A favorites catalog has no records: the watch takes its count from the list (record size 0).
     header = CATALOG_HEADER.pack(
-        len(rows), record_format.size, records_offset, strings_offset,
+        len(rows), record_format.size if rows else 0, records_offset, strings_offset,
         title, short_title, hidden_types, 0)
     return {"provider": PROVIDERS[provider], "flags": flags, "slug": metadata["id"],
             "id": catalog_id(metadata["id"]), "blob": header + records + strings}
@@ -335,6 +344,10 @@ def build(registry_path, output_path, json_path=None, markdown_path=None):
                 "catalog id hash collision"
             raise ValueError(f"{name}: {relation} with {other[0]} "
                              f"({catalog['slug']!r}, {other[1]!r}); choose another id")
+    # The watch finds the Favorites catalog by its provider and cycles to it last.
+    favorites = [i for i, catalog in enumerate(catalogs) if catalog["provider"] == PROVIDERS["favorites"]]
+    if favorites and favorites != [len(catalogs) - 1]:
+        raise ValueError("the favorites catalog must be the only one and the last in the registry")
     offset = PACK_HEADER.size + DIRECTORY_ENTRY.size * len(catalogs)
     entries = bytearray()
     blobs = bytearray()
