@@ -1498,7 +1498,8 @@ migration costs six `persist_exists` calls. `test/astro/test_selection.c` covers
   there is none, the object type label (§8.3) unless the catalog hides that type (§8.2), else
   nothing. "ID only" shows the ID, or the shown name if there is no ID. "Name only" shows the
   common name, else the ID (never the type label), else the shown name. "ID and name" (the
-  default) shows the ID, two spaces and the shown name, for example `M92  Globular cluster`.
+  default) shows the ID, a colon and the shown name, for example `M13: Hercules Cluster` or
+  `M92: Globular cluster`.
 * The status icons are the flashlight-on indicator (§6.8) and the location status icon (§9.7). They
   appear only when those conditions are active.
 * At 0.01° precision, `"359.99°"` measures about 158 px in LECO 42, which still fits within 200 px.

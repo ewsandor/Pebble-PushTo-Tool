@@ -528,7 +528,7 @@ static void update_display(void) {
                s_object.name[0] ? s_object.name : s_object.id[0] ? s_object.id : shown_name);
     } else {
       snprintf(s_screen.label, sizeof(s_screen.label), "%s%s%s", s_object.id,
-               s_object.id[0] && shown_name[0] ? "  " : "", shown_name);
+               s_object.id[0] && shown_name[0] ? ": " : "", shown_name);
     }
   }
   AstroObserver observer;
