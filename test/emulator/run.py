@@ -45,6 +45,7 @@ INTERACTIONS = {
     "ui-repeat": ("navigation", "sanity"),
     "ui-flashlight": ("navigation", "sanity"),
     "ui-catalog-visibility": ("navigation", "sanity"),
+    "ui-phone-catalog": ("navigation", "sanity"),
     "ui-location-refresh": ("navigation", "sanity"),
     "ui-main-layout": ("display", "sanity"),
     "ui-weather": ("weather", "sanity"),
@@ -103,6 +104,22 @@ def catalog_ids():
 def hidden_list(*ids):
     """CFG_HIDDEN_CATALOGS payload: little-endian uint16 catalog IDs."""
     return b"".join(struct.pack("<H", catalog_id) for catalog_id in ids)
+
+
+# A small catalog (one transfer chunk or two) and a larger one (about 40 chunks).
+PHONE_SMALL_ROWS, PHONE_BIG_ROWS = 6, 160
+# Platforms that hold catalogs from the phone: PHONE_CATALOG_PLATFORMS in wscript.
+PHONE_CATALOG_PLATFORMS = ("emery", "gabbro")
+
+
+def phone_catalog_csv(slug, title, rows):
+    lines = [f"# id: {slug}", f"# title: {title}", f"# short_title: {title}",
+             "# provider: fixed", "# source: emulator test", "# license: CC0-1.0",
+             "# hide_types: star",
+             "id,name,ra_deg,dec_deg,mag,type"]
+    lines += [f"{slug[:2].upper()}{n},{title} object {n},{(n * 7.3) % 360:.4f},"
+              f"{((n * 3.1) % 120) - 60:.4f},5.0,star" for n in range(rows)]
+    return "\n".join(lines) + "\n"
 
 
 def host_positions(cases, objects):
@@ -740,6 +757,183 @@ print("TEST_INTERACTIONS_COMPLETE")
             raise AssertionError(f"Messier opened at {(catalog, obj)} after relaunch, "
                                  f"expected {saved_object}")
 
+    def set_phone_catalogs(self, items, mute=False):
+        """Replaces the catalogs the phone holds with `items` (id, csv) and sends the directory.
+
+        The phone side has a test hook for this: a settings page response with a
+        "phoneCatalogs" list (src/pkjs/index.js). With `mute` the phone side then ignores the
+        watch's catalog requests, like a phone that is out of reach. (The emulator's own
+        Bluetooth switch cannot be used: the pebble tool cannot talk to the watch while it is
+        off, so nothing could be driven or read until it was on again.)
+        """
+        import urllib.parse
+        response = urllib.parse.quote(json.dumps(
+            {"phoneCatalogs": [{"id": item[0], "csv": item[1]} for item in items],
+             "mute": mute}))
+        script = f"""def inject():
+    from libpebble2.communication.transports.websocket import MessageTargetPhone
+    import time
+    from libpebble2.communication.transports.websocket.protocol import AppConfigResponse, AppConfigSetup, WebSocketPhonesimAppConfig
+    # The phone simulator takes a response only while it has a settings page open.
+    pebble.transport.send_packet(WebSocketPhonesimAppConfig(config=AppConfigSetup()), target=MessageTargetPhone())
+    time.sleep(3)
+    pebble.transport.send_packet(WebSocketPhonesimAppConfig(config=AppConfigResponse(data={response!r})), target=MessageTargetPhone())
+    print("TEST_PHONE_CATALOGS_SENT", flush=True)
+
+inject()
+"""
+        args = self.args("repl")
+        self.commands.write(" ".join(args) + f" # phone catalogs {[item[0] for item in items]}\n")
+        self.commands.flush()
+        result = subprocess.run(args, input=script, cwd=ROOT, env=self.env, text=True,
+                                capture_output=True, timeout=60)
+        self.commands.write(result.stdout + result.stderr)
+        self.commands.flush()
+        if result.returncode or "TEST_PHONE_CATALOGS_SENT" not in result.stdout:
+            raise RuntimeError(f"Phone catalog injection failed; see {self.output / 'commands.log'}")
+        time.sleep(3)
+
+    def persist_writes(self, n=None):
+        """Cache writes the app has made, as of capture `n` (the latest by default)."""
+        found = re.findall(rf"TEST_PERSIST {n if n is not None else r'\d+'} (\d+) (\d+)", self.logs())
+        if not found:
+            raise AssertionError("No TEST_PERSIST line in the app log")
+        return int(found[-1][0])
+
+    def select_quickly(self, count):
+        """Select `count` times faster than the catalog hold time, capturing after each click.
+
+        Returns the last capture; self.visited holds the catalog index after every click.
+        """
+        captures = self.quick_interactions(
+            [action for _ in range(count) for action in (("click", "select", 0.1), ("capture",))])
+        self.visited = [capture[1][0] for capture in captures]
+        return captures[-1]
+
+    def check_phone_catalog(self, objects):
+        """Phone catalogs: load, cycle, restart, cache and an unreachable phone (#101).
+
+        The other platforms hold none: the phone must send them nothing and Select must cycle
+        the built-in catalogs only.
+        """
+        count = len(objects)
+        small, big = count, count + 1
+        # New IDs each run: copies of earlier runs stay cached on the watch (and would open
+        # without a transfer) until they are replaced.
+        base = 0x8000 + (int(time.time()) % 0x3000) * 2
+        phone_cache_id, phone_big_id = base, base + 1
+        supported = self.platform in PHONE_CATALOG_PLATFORMS
+        small_csv = phone_catalog_csv("phone_small", "Small", PHONE_SMALL_ROWS)
+        big_csv = phone_catalog_csv("phone_big", "Big", PHONE_BIG_ROWS)
+        try:
+            self.set_phone_catalogs([])  # a failed earlier run may have left some
+            self.capture({"CFG_BANNER": 0})
+            self.navigate(0, 0, objects)
+            # Hidden catalogs are skipped, so count the clicks of one full cycle.
+            visible = 0
+            while visible < count:
+                visible += 1
+                self.select_quickly(1)
+                if self.selection[0] == 0:
+                    break
+            if not supported:
+                # The phone sends no directory and the cycle is unchanged.
+                self.set_phone_catalogs([(phone_cache_id, small_csv)])
+                self.select_quickly(visible)
+                if self.selection[0] != 0 or "TEST_PERSIST" in self.logs():
+                    raise AssertionError("A watch without phone catalogs listed one: "
+                                         f"{self.selection}")
+                return
+            # (a) The phone's directory adds a catalog after the built-ins; Select loads it.
+            self.set_phone_catalogs([(phone_cache_id, small_csv)])
+            self.select_quickly(visible)
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline:
+                time.sleep(1)
+                _, (catalog, _, _), _ = self.capture()
+                if catalog == small and self.persist_writes() and self.selection[0] == small:
+                    break
+            if self.selection[0] != small:
+                raise AssertionError(f"Select did not open the phone catalog: {self.selection}")
+            written = self.persist_writes()
+            if not written:
+                raise AssertionError("Loading the phone catalog wrote nothing to the cache")
+            # Back to a built-in and again to the phone catalog: the cached copy opens at once
+            # and nothing is written.
+            self.select_quickly(1)
+            if self.selection[0] != 0:
+                raise AssertionError("Select after the last catalog did not wrap to the first")
+            self.select_quickly(visible)
+            time.sleep(2)
+            self.capture()
+            if self.selection[0] != small or self.persist_writes() != written:
+                raise AssertionError("Reopening the cached phone catalog wrote or did not open: "
+                                     f"{self.selection}, {self.persist_writes()} writes, "
+                                     f"expected {written}")
+            # It survives an app restart.
+            self.set_app_running(False)
+            self.set_app_running(True)
+            time.sleep(1)
+            self.capture()
+            if self.selection[0] != small or self.persist_writes() != 0:
+                raise AssertionError("The phone catalog did not survive a restart without writes: "
+                                     f"{self.selection}, {self.persist_writes()} writes")
+            # The restarted phone side sent its own settings: show every catalog again.
+            self.capture(BASE_SETTINGS)
+            # (d) A second, uncached catalog: Select passes it faster than the hold time, so
+            # nothing is requested or written.
+            self.set_phone_catalogs([(phone_cache_id, small_csv), (phone_big_id, big_csv)])
+            self.capture()
+            written = self.persist_writes()
+            self.set_phone_catalogs([(phone_cache_id, small_csv), (phone_big_id, big_csv)])
+            self.capture()
+            if self.persist_writes() != written:
+                raise AssertionError("Re-sending an unchanged directory wrote to the cache")
+            self.select_quickly(2)
+            time.sleep(2.5)
+            self.capture()
+            if self.selection[0] != 0 or self.persist_writes() != written:
+                raise AssertionError("Passing an uncached catalog loaded or wrote: "
+                                     f"{self.selection}, {self.persist_writes()} writes, "
+                                     f"expected {written}")
+            # (b) Phone out of reach: the cached catalog opens at once. The uncached one is
+            # requested after the hold time, gets no answer and says "Phone needed".
+            self.set_phone_catalogs([(phone_cache_id, small_csv), (phone_big_id, big_csv)],
+                                    mute=True)
+            self.capture()
+            written = self.persist_writes()
+            self.select_quickly(visible + 1)  # through the small catalog to the big one
+            if self.visited[-2] != small:
+                raise AssertionError(f"The cached catalog did not open offline: {self.visited}")
+            time.sleep(1.5)
+            self.screenshot(self.output / "loading.png")
+            # The request times out after 5 s and the notice is up for 1 s: capture every
+            # quarter second for 12 s.
+            banners = [capture[4] or "" for capture in self.quick_interactions(
+                [("wait", 0.25), ("capture",)] * 40)]
+            if not any("Phone" in text for text in banners):
+                raise AssertionError(f"Expected the Phone needed banner: {banners}")
+            self.capture()
+            if self.selection[0] != small or self.persist_writes() != written:
+                raise AssertionError("The uncached catalog opened or wrote with no phone: "
+                                     f"{self.selection}, {self.persist_writes()} writes")
+            # (c) The phone answers again: the second catalog is fetched and opens.
+            self.set_phone_catalogs([(phone_cache_id, small_csv), (phone_big_id, big_csv)])
+            self.select_quickly(visible + 1)  # round from the big catalog to the small one
+            self.select_quickly(1)
+            deadline = time.monotonic() + 45
+            while time.monotonic() < deadline and self.selection[0] != big:
+                time.sleep(1)
+                self.capture()
+            if self.selection[0] != big or self.persist_writes() <= written:
+                raise AssertionError(f"The second catalog did not load: {self.selection}, "
+                                     f"{self.persist_writes()} writes, was {written}")
+        finally:
+            self.set_phone_catalogs([])
+            self.capture(BASE_SETTINGS)
+        if self.selection[0] >= count:
+            raise AssertionError(f"Removing the phone catalogs left catalog {self.selection[0]} open")
+
     def check_interaction(self, name, reference, objects):
         # Reset settings and location so each named case can be run on its own.
         _, (_, _, now), _ = self.capture(BASE_SETTINGS)
@@ -765,6 +959,8 @@ print("TEST_INTERACTIONS_COMPLETE")
                 raise AssertionError("Long Select on the banner did not select the previous catalog")
         elif name == "ui-catalog-visibility":
             self.check_catalog_visibility(objects)
+        elif name == "ui-phone-catalog":
+            self.check_phone_catalog(objects)
         elif name == "ui-repeat":
             self.navigate(1, 0, objects)
             self.capture({"CFG_BANNER": 1})

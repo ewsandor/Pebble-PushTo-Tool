@@ -35,7 +35,7 @@ function READINGS(pairs) {
 }
 
 /* A companion with its own storage; returns what the tests need to drive it. */
-function startCompanion(storage, credits, withPlugins) {
+function startCompanion(storage, credits, withPlugins, platform = 'emery') {
   const listeners = {};
   const sent = [];
   const fakes = {subscriptions: [], gps: []};
@@ -51,10 +51,10 @@ function startCompanion(storage, credits, withPlugins) {
     console: {log(message) { (fakes.logs = fakes.logs || []).push(message); }},
     require(id) {
       if (id === '@rebble/clay') return FakeClay;
-      if (id === './config') return require(path.join(__dirname, '../../src/pkjs/config.js'));
+      if (id.startsWith('./')) return require(path.join(__dirname, '../../src/pkjs', id));
       return credits;
     },
-    setTimeout,
+    setTimeout, clearTimeout,
     localStorage: {
       getItem(key) { return storage[key] || null; },
       setItem(key, value) { storage[key] = value; }
@@ -63,7 +63,7 @@ function startCompanion(storage, credits, withPlugins) {
     Pebble: {
       addEventListener(name, callback) { listeners[name] = callback; },
       openURL() {},
-      getActiveWatchInfo() { return {platform: 'emery'}; },
+      getActiveWatchInfo() { return {platform}; },
       sendAppMessage(message, success) { sent.push(message); success(); }
     }
   };
@@ -253,9 +253,7 @@ async function main() {
     console: {log() {}},
     require(id) {
       if (id === '@rebble/clay') return FakeClay;
-      if (id === './config') {
-        return require(path.join(__dirname, '../../src/pkjs/config.js'));
-      }
+      if (id.startsWith('./')) return require(path.join(__dirname, '../../src/pkjs', id));
       assert.equal(id, '../../resources/generated/catalog_credits.json');
       return TEST_CREDITS;
     },
@@ -639,6 +637,35 @@ async function main() {
   boxes.toggleBox(1);
   assert.deepEqual(boxes.get(), [false, true, true]);
   assert.equal(note.visible, false);
+
+  // Test hook: a page response with phone catalogs stores them and sends the directory; the
+  // watch's request then starts a transfer.
+  const phone = startCompanion({}, TEST_CREDITS);
+  const csv = fs.readFileSync(path.join(__dirname, 'fixtures', 'phone_catalog.csv'), 'utf8');
+  phone.listeners.webviewclosed({response: encodeURIComponent(
+    JSON.stringify({phoneCatalogs: [{id: 0x8001, csv}]}))});
+  assert.equal(phone.sent.at(-1).CAT_DIRECTORY[0], 1);
+  phone.listeners.appmessage({payload: {CAT_REQUEST: [1, 0x80, 1]}});
+  assert.deepEqual(phone.sent.at(-1).CAT_BEGIN.slice(0, 3), [1, 0x80, 0]);
+  const reloaded = startCompanion(phone.storage, TEST_CREDITS);
+  assert.equal(reloaded.sent.filter(m => m.CAT_DIRECTORY).length, 1);
+  // The platform list matches wscript's PHONE_CATALOG_PLATFORMS.
+  const wscript = fs.readFileSync(path.join(__dirname, '../../wscript'), 'utf8');
+  const listed = wscript.match(/PHONE_CATALOG_PLATFORMS = \(([^)]*)\)/)[1].match(/\w+/g);
+  for (const platform of ['flint', 'basalt', 'chalk', 'diorite', 'emery', 'gabbro']) {
+    const other = startCompanion({...phone.storage}, TEST_CREDITS, false, platform);
+    assert.equal(other.sent.some(m => m.CAT_DIRECTORY), listed.includes(platform), platform);
+  }
+  // A watch without phone catalogs (flint, basalt, chalk, diorite) is sent no directory and no
+  // catalog, even if catalogs are stored or a page response tries to add them.
+  for (const platform of ['flint', 'basalt', 'chalk', 'diorite', 'gabbro']) {
+    const other = startCompanion({...phone.storage}, TEST_CREDITS, false, platform);
+    other.listeners.webviewclosed({response: encodeURIComponent(
+      JSON.stringify({phoneCatalogs: [{id: 0x8002, csv}]}))});
+    other.listeners.appmessage({payload: {CAT_REQUEST: [1, 0x80, 1]}});
+    const catalogMessages = other.sent.filter(m => Object.keys(m).some(k => k.startsWith('CAT_')));
+    assert.equal(catalogMessages.length > 0, platform === 'gabbro', platform);
+  }
 
   await weatherSelectionTests();
   console.log('PebbleKit JS companion tests passed');

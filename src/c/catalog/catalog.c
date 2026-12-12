@@ -45,11 +45,21 @@ bool catalog_init(void) {
     return false;
   }
   s_count = header[5];
+  if (catalog_phone_supported()) catalog_cache_init();
   return true;
 }
 
 uint8_t catalog_count(void) {
-  return s_count;
+  return catalog_phone_supported() ? s_count + catalog_dir_count() : s_count;
+}
+
+/* All reads of a catalog's records and strings go through this one function, selected by the
+ * catalog's source: the resource pack, or the persist cache's chunk buffer. */
+static bool read_blob(const Catalog *catalog, uint32_t offset, void *buffer, size_t length) {
+  if (catalog_phone_supported() && catalog->source == CATALOG_SOURCE_PHONE) {
+    return catalog_cache_read(catalog->id, 0, offset, buffer, length);
+  }
+  return catalog_resource_read(s_pack, catalog->offset + offset, buffer, length);
 }
 
 static bool read_string(const Catalog *catalog, uint16_t string_offset,
@@ -64,7 +74,7 @@ static bool read_string(const Catalog *catalog, uint16_t string_offset,
     uint8_t bytes[32];
     size_t available = catalog->length - offset;
     size_t batch = available < sizeof(bytes) ? available : sizeof(bytes);
-    if (!catalog_resource_read(s_pack, catalog->offset + offset, bytes, batch)) {
+    if (!read_blob(catalog, offset, bytes, batch)) {
       return false;
     }
     for (size_t i = 0; i < batch; ++i) {
@@ -87,10 +97,9 @@ static bool read_directory(uint8_t index, uint8_t directory[DIRECTORY_ENTRY_SIZE
 }
 
 bool catalog_find(uint16_t id, uint8_t *index) {
-  uint8_t directory[DIRECTORY_ENTRY_SIZE];
-  for (uint8_t i = 0; id && i < s_count; ++i) {
-    if (!read_directory(i, directory)) return false;
-    if (u16(directory + 10) == id) {
+  for (uint8_t i = 0; id && i < catalog_count(); ++i) {
+    uint16_t found;
+    if (catalog_entry(i, &found, NULL) && found == id) {
       *index = i;
       return true;
     }
@@ -98,48 +107,99 @@ bool catalog_find(uint16_t id, uint8_t *index) {
   return false;
 }
 
+bool catalog_is_phone(uint8_t index) {
+  return index >= s_count;
+}
+
+const char *catalog_short_title(uint8_t index) {
+  return index < s_count ? "" : catalog_dir_title(index - s_count);
+}
+
+CacheState catalog_availability(uint8_t index, uint8_t *wanted) {
+  if (wanted) *wanted = 0;
+  return index < s_count ? CACHE_FRESH : catalog_dir_state(index - s_count, wanted);
+}
+
 bool catalog_entry(uint8_t index, uint16_t *id, uint8_t *flags) {
   uint8_t directory[DIRECTORY_ENTRY_SIZE];
+  if (catalog_phone_supported() && index >= s_count) {
+    return catalog_dir_get(index - s_count, id, flags);
+  }
   if (!read_directory(index, directory)) return false;
   if (id) *id = u16(directory + 10);
   if (flags) *flags = directory[9];
   return true;
 }
 
-bool catalog_open(uint8_t index, Catalog *catalog) {
-  uint8_t directory[DIRECTORY_ENTRY_SIZE], header[CATALOG_HEADER_SIZE];
-  if (!catalog || !read_directory(index, directory)) {
+static uint16_t record_size(CatalogProvider provider) {
+  return provider == CATALOG_FIXED ? 20 : provider == CATALOG_SOLAR_SYSTEM ? 16 : 8;
+}
+
+// Reads and checks the blob's header and titles; source, offset, length, id, flags and provider
+// are set.
+static bool decode_header(Catalog *catalog) {
+  uint8_t header[CATALOG_HEADER_SIZE];
+  if (catalog->length < sizeof(header) || !read_blob(catalog, 0, header, sizeof(header))) {
     return false;
   }
-  memset(catalog, 0, sizeof(*catalog));
-  catalog->offset = u32(directory);
-  catalog->length = u32(directory + 4);
-  if (directory[8] > CATALOG_SOLAR_SYSTEM || catalog->offset > s_pack_size ||
-      catalog->length > s_pack_size - catalog->offset || catalog->length < sizeof(header) ||
-      !catalog_resource_read(s_pack, catalog->offset, header, sizeof(header))) {
-    return false;
-  }
-  catalog->provider = (CatalogProvider)directory[8];
-  catalog->flags = directory[9];
-  catalog->id = u16(directory + 10);
   catalog->count = u16(header);
   catalog->record_size = u16(header + 2);
   catalog->records_offset = u32(header + 4);
   catalog->strings_offset = u32(header + 8);
   catalog->hidden_types = u16(header + 16);
-  if (!catalog->count || catalog->record_size !=
-      (catalog->provider == CATALOG_FIXED ? 20 : 16) ||
-      catalog->records_offset < sizeof(header) ||
-      catalog->records_offset > catalog->length ||
-      catalog->count > (catalog->length - catalog->records_offset) / catalog->record_size ||
-      catalog->strings_offset < catalog->records_offset +
-                                catalog->count * catalog->record_size ||
-      !read_string(catalog, u16(header + 12), catalog->title, sizeof(catalog->title)) ||
-      !read_string(catalog, u16(header + 14), catalog->short_title,
-                   sizeof(catalog->short_title))) {
+  return catalog->count && catalog->record_size == record_size(catalog->provider) &&
+         catalog->records_offset >= sizeof(header) &&
+         catalog->records_offset <= catalog->length &&
+         catalog->count <= (catalog->length - catalog->records_offset) / catalog->record_size &&
+         catalog->strings_offset >= catalog->records_offset +
+                                    catalog->count * catalog->record_size &&
+         read_string(catalog, u16(header + 12), catalog->title, sizeof(catalog->title)) &&
+         read_string(catalog, u16(header + 14), catalog->short_title,
+                     sizeof(catalog->short_title));
+}
+
+static bool open_phone(uint8_t position, Catalog *catalog) {
+  CatalogCacheInfo info;
+  uint16_t id;
+  uint8_t flags;
+  if (!catalog_dir_get(position, &id, &flags) || !catalog_cache_info(id, &info) ||
+      info.provider > CATALOG_SATELLITE ||
+      (info.provider == CATALOG_SATELLITE && !astro_satellites_supported())) {
     return false;
   }
+  catalog->source = CATALOG_SOURCE_PHONE;
+  catalog->length = info.length[0];
+  catalog->extra_length = info.length[1];
+  catalog->provider = (CatalogProvider)info.provider;
+  catalog->flags = flags;
+  catalog->id = id;
   return true;
+}
+
+bool catalog_open(uint8_t index, Catalog *catalog) {
+  uint8_t directory[DIRECTORY_ENTRY_SIZE];
+  if (!catalog) return false;
+  memset(catalog, 0, sizeof(*catalog));
+  if (catalog_phone_supported() && index >= s_count) {
+    return open_phone(index - s_count, catalog) && decode_header(catalog);
+  }
+  if (!read_directory(index, directory)) return false;
+  catalog->offset = u32(directory);
+  catalog->length = u32(directory + 4);
+  if (directory[8] > CATALOG_SOLAR_SYSTEM || catalog->offset > s_pack_size ||
+      catalog->length > s_pack_size - catalog->offset) {
+    return false;
+  }
+  catalog->provider = (CatalogProvider)directory[8];
+  catalog->flags = directory[9];
+  catalog->id = u16(directory + 10);
+  return decode_header(catalog);
+}
+
+bool catalog_extra_read(const Catalog *catalog, uint32_t offset, void *buffer, size_t length) {
+  return catalog && catalog->source == CATALOG_SOURCE_PHONE && offset <= catalog->extra_length &&
+         length <= catalog->extra_length - offset &&
+         catalog_cache_read(catalog->id, 1, offset, buffer, length);
 }
 
 bool catalog_type_hidden(const Catalog *catalog, uint8_t type) {
@@ -148,9 +208,11 @@ bool catalog_type_hidden(const Catalog *catalog, uint8_t type) {
 
 bool catalog_object(const Catalog *catalog, uint16_t index, CatalogObject *object) {
   uint8_t record[20];
+  // Satellite records are not decoded yet (#106).
   if (!catalog || !object || index >= catalog->count ||
-      !catalog_resource_read(s_pack, catalog->offset + catalog->records_offset +
-                             index * catalog->record_size, record, catalog->record_size)) {
+      (catalog_phone_supported() && catalog->provider == CATALOG_SATELLITE) ||
+      !read_blob(catalog, catalog->records_offset + index * catalog->record_size, record,
+                 catalog->record_size)) {
     return false;
   }
   memset(object, 0, sizeof(*object));
@@ -205,6 +267,9 @@ bool catalog_apparent(const Catalog *catalog, const CatalogObject *object,
   }
   if (catalog->provider == CATALOG_FIXED) {
     return fixed_apparent(object, jd_tt, position);
+  }
+  if (catalog_phone_supported() && catalog->provider != CATALOG_SOLAR_SYSTEM) {
+    return false;
   }
   return astro_ephemeris_position(ephemeris, object->body_kind, object->body_index,
                                   jd_tt, position);

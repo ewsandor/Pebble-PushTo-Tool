@@ -39,6 +39,7 @@ before changing behavior, and update it when you change what it describes.
 - No hardware FPU: double-precision `libm` is soft-float. Don't use the SDK trig
   lookups for astronomy (not accurate enough). `snprintf` has no `%f`; format
   numbers with fixed-point code.
+- Write persist storage only when a value changes; debounce writes caused by user input.
 - Display resolution (0.01°) is the accuracy threshold for algorithms and data: drop any term or
   precision that cannot change a displayed value, and budget the total of dropped terms against
   `docs/DESIGN.md` §7.9 (not per term).

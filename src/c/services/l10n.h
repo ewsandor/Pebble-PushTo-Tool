@@ -25,6 +25,10 @@ typedef enum {
   STR_CATALOG_UNAVAILABLE,
   STR_MAGNITUDE,
   STR_MAG_SHORT,
+  STR_LOADING,
+  STR_PHONE_NEEDED,
+  STR_OUT_OF_DATE,
+  STR_TOO_LARGE,
   // Object type labels in object type code order (tools/build_catalogs.py OBJECT_TYPES).
   STR_TYPE_STAR,
   STR_TYPE_GALAXY,

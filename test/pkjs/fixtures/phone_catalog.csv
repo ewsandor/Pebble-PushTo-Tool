@@ -1,0 +1,17 @@
+# id: phone_test
+# title: Phone test catalog, with a long title
+# short_title: Phone test
+# provider: fixed
+# source: Test fixture
+# license: CC0-1.0
+# flags: bypass_filters
+# default: hidden
+# hide_types: star, moon
+id,name,ra_deg,dec_deg,pm_ra_mas_yr,pm_dec_mas_yr,mag,type,hide_type
+T1,"Alpha, the ""first""",0.0000001,-0.0000001,-12.5,13.5,-1.465,star,1
+T2,Café Nebula,83.8221,-5.3911,,,4.0,nebula,
+,Unnamed galaxy,10.6847,41.2687,0.5,1.5,,galaxy,
+T4,Edge,359.9999999,-90,-32768,32767,327.67,other,1
+T5,Half even,0.00000000417,0.00000000417,2.5,3.5,0.005,asterism,
+T6,Test variable,150.5,20.25,,,7.5,variable_star,
+T7,Test double,10,10,,,5,multiple_star,1

@@ -58,7 +58,13 @@ bool selection_object(uint16_t catalog_id, int32_t *object_index) {
   return true;
 }
 
+// Persist storage is written only when a value changes (DESIGN §10.3).
+static bool save_changed(uint32_t key, int32_t value) {
+  return (persist_exists(key) && persist_read_int(key) == value) ||
+         persist_write_int(key, value) >= 0;
+}
+
 bool selection_save(uint16_t catalog_id, uint16_t object_index) {
-  return persist_write_int(ACTIVE_ID_KEY, catalog_id) >= 0 &&
-         persist_write_int(SELECTION_KEY + catalog_id, object_index) >= 0;
+  return save_changed(ACTIVE_ID_KEY, catalog_id) &&
+         save_changed(SELECTION_KEY + catalog_id, object_index);
 }

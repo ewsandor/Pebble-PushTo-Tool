@@ -5,6 +5,7 @@
 #include "astro/ephemeris.h"
 #include "astro/events.h"
 #include "catalog/catalog.h"
+#include "catalog/catalog_sync.h"
 #include "logging.h"
 #include "services/l10n.h"
 #include "services/location.h"
@@ -25,6 +26,8 @@
 #define SOLAR_CACHE_SIZE 14
 #define BANNER_MS 1500
 #define NOTICE_MS 1000
+// A phone catalog that is not cached is fetched only after it stayed selected this long.
+#define LOAD_HOLD_MS 1000
 #define OBJECT_REPEAT_DELAY_MS 400
 #define OBJECT_REPEAT_MS 200
 #define WORKING_THRESHOLD_MS 100
@@ -95,6 +98,11 @@ static CatalogObject s_object;
 // Catalog navigation runs serially; shared scratch keeps large objects off the app stack.
 static ObjectSearch s_search;
 static uint8_t s_catalog_index;
+// The catalog the user last selected with Select: the open one, or one waiting to be fetched.
+static uint8_t s_cursor_index;
+static int8_t s_cursor_direction;
+static AppTimer *s_load_timer;
+static bool s_loading_banner;
 static uint16_t s_object_index;
 static bool s_object_valid;
 static PositionCache s_solar_cache[SOLAR_CACHE_SIZE];
@@ -148,6 +156,8 @@ static bool precise_display(void) {
 #endif
 }
 static bool s_filter_notice_acknowledged;
+// Whether storage holds "notice pending" (false, written by show_filter_banner).
+static bool s_filter_notice_pending_saved;
 static bool s_filter_notice_active;
 static bool s_flashlight_on;
 static char s_banner_message[128];
@@ -650,14 +660,18 @@ static void banner_finished(void *context) {
   resume_event_after_banner();
 }
 
-static void start_banner(const char *message, bool selection_after) {
+/* Shows a banner for `ms`; 0 keeps it until it is replaced or hidden (the loading banner). */
+static void banner_for(const char *message, bool selection_after, uint32_t ms) {
   if (s_filter_notice_active) return;
   cancel_timer(&s_banner_timer);
-  snprintf(s_banner_message, sizeof(s_banner_message), "%s", message ? message : "");
+  if (message != s_banner_message) {
+    snprintf(s_banner_message, sizeof(s_banner_message), "%s", message ? message : "");
+  }
   s_banner_active = true;
+  s_loading_banner = !ms;
   s_selection_after_banner = selection_after && s_settings.banner;
-  s_banner_timer = app_timer_register(message ? NOTICE_MS : BANNER_MS, banner_finished, NULL);
-  if (!s_banner_timer) {
+  if (ms) s_banner_timer = app_timer_register(ms, banner_finished, NULL);
+  if (ms && !s_banner_timer) {
     ASTRO_LOG(APP_LOG_LEVEL_ERROR, "Could not schedule banner dismissal");
     s_banner_active = false;
     s_selection_after_banner = false;
@@ -666,11 +680,16 @@ static void start_banner(const char *message, bool selection_after) {
   resume_event_after_banner();
 }
 
+static void start_banner(const char *message, bool selection_after) {
+  banner_for(message, selection_after, message ? NOTICE_MS : BANNER_MS);
+}
+
 static void show_selection_banner(void) {
   if (s_filter_notice_active) return;
   if (s_settings.banner && s_object_valid) start_banner(NULL, false);
   else {
     cancel_timer(&s_banner_timer);
+    s_loading_banner = false;
     s_banner_active = false;
     s_selection_after_banner = false;
     update_display();
@@ -794,8 +813,13 @@ static void show_filter_banner(FilterNotices notices) {
   if (notices.ignored_elevation) {
     start_banner(l10n(STR_FILTER_NEEDS_LOCATION), true);
   } else if (notices.skipped_elevation && !s_filter_notice_acknowledged) {
-    if (persist_write_bool(FILTER_NOTICE_ACK_KEY, false) < 0) {
-      ASTRO_LOG(APP_LOG_LEVEL_ERROR, "Could not save pending filter notice");
+    // Persist storage is written only when the value changes (DESIGN §10.3).
+    if (!s_filter_notice_pending_saved) {
+      if (persist_write_bool(FILTER_NOTICE_ACK_KEY, false) < 0) {
+        ASTRO_LOG(APP_LOG_LEVEL_ERROR, "Could not save pending filter notice");
+      } else {
+        s_filter_notice_pending_saved = true;
+      }
     }
     show_filter_notice();
   } else {
@@ -889,7 +913,7 @@ static SearchStatus select_catalog(uint8_t catalog_index, bool filter_new,
     }
   }
   s_catalog = next;
-  s_catalog_index = catalog_index;
+  s_catalog_index = s_cursor_index = catalog_index;
   memset(s_solar_cache, 0, sizeof(s_solar_cache));
   activate_object(&s_search);
   if (notices) *notices = s_search.notices;
@@ -904,6 +928,8 @@ static bool cycle_object(int direction, bool animate) {
     s_banner_active = false;
     if (persist_write_bool(FILTER_NOTICE_ACK_KEY, true) < 0) {
       ASTRO_LOG(APP_LOG_LEVEL_ERROR, "Could not save filter notice acknowledgement");
+    } else {
+      s_filter_notice_pending_saved = false;
     }
     show_selection_banner();
     return false;
@@ -979,23 +1005,95 @@ static void down_click(ClickRecognizerRef recognizer, void *context) {
   request_step(1, 0);
 }
 
-static void cycle_catalog(int direction) {
-  if (s_filter_notice_active) return;
-  if (!s_catalogs_ready) return;
-  uint8_t next = visibility_step(s_catalog_index, direction);
-  if (next == s_catalog_index) return;
+static void hide_loading_banner(void) {
+  if (!s_loading_banner) return;
+  s_loading_banner = false;
+  s_banner_active = false;
+  update_display();
+  resume_event_after_banner();
+}
+
+static void cancel_load(void) {
+  if (!catalog_phone_supported()) return;
+  cancel_timer(&s_load_timer);
+  catalog_sync_cancel();
+  hide_loading_banner();
+}
+
+// Opens the catalog at the cursor; `out_of_date` says that a phone catalog's old copy opens.
+static void open_catalog(bool out_of_date) {
+  int direction = s_cursor_direction;
   cancel_timer(&s_save_timer);
   save_selection(NULL);
   FilterNotices notices = {0};
-  SearchStatus status = select_catalog(next, true, &notices);
+  SearchStatus status = select_catalog(s_cursor_index, true, &notices);
   if (status == SEARCH_MATCH) {
     save_selection_later();
     ui_slide_next_update(direction > 0 ? UI_SLIDE_LEFT : UI_SLIDE_RIGHT);
-    show_filter_banner(notices);
+    if (out_of_date) start_banner(l10n(STR_OUT_OF_DATE), false);
+    else show_filter_banner(notices);
   } else {
     start_banner(l10n(status == SEARCH_NO_MATCH ? STR_NO_MATCHES :
                       status == SEARCH_FAILED ? STR_EVALUATION_FAILED :
                       STR_CATALOG_UNAVAILABLE), false);
+  }
+}
+
+/* The fetch ended, or could not start: open the catalog, its old copy with a note, or say why
+ * not. (With one cache slot the fetch has replaced the open catalog's copy; its objects then
+ * fail to read until another catalog is selected.) */
+static void load_ended(CatalogStatus status) {
+  CacheState state = catalog_availability(s_cursor_index, NULL);
+  hide_loading_banner();
+  if (status == CATALOG_OK) open_catalog(false);
+  else if (state != CACHE_MISSING) open_catalog(true);
+  else start_banner(l10n(status == CATALOG_ERR_TOO_LARGE ? STR_TOO_LARGE :
+                         status == CATALOG_ERR_UNAVAILABLE ? STR_CATALOG_UNAVAILABLE :
+                         STR_PHONE_NEEDED), false);
+}
+
+static void catalog_loaded(uint16_t id, CatalogStatus status) {
+  (void)id;
+  load_ended(status);
+}
+
+static void load_hold_done(void *context) {
+  (void)context;
+  s_load_timer = NULL;
+  if (!catalog_sync_start(s_cursor_index)) load_ended(CATALOG_ERR_TIMEOUT);
+}
+
+// The phone changed its list: indexes may have moved.
+static void directory_changed(void) {
+  cancel_load();
+  if (!s_catalogs_ready) return;
+  if (catalog_find(s_catalog.id, &s_catalog_index)) {
+    s_cursor_index = s_catalog_index;
+  } else {  // the open catalog left the phone's list: open the first shown one
+    s_cursor_index = visibility_step((uint8_t)(catalog_count() - 1), 1);
+    open_catalog(false);
+  }
+}
+
+static void cycle_catalog(int direction) {
+  if (s_filter_notice_active) return;
+  if (!s_catalogs_ready) return;
+  cancel_load();
+  uint8_t next = visibility_step(s_cursor_index, direction);
+  if (next == s_cursor_index) return;
+  s_cursor_index = next;
+  s_cursor_direction = (int8_t)direction;
+  if (next == s_catalog_index) return;  // back on the open catalog: nothing to load
+  CacheState state = catalog_phone_supported() ? catalog_availability(next, NULL) : CACHE_FRESH;
+  if (state == CACHE_FRESH) {
+    open_catalog(false);
+  } else if (!connection_service_peek_pebble_app_connection()) {
+    load_ended(CATALOG_ERR_TIMEOUT);
+  } else {
+    // Cycling past the catalog starts no fetch: it must stay selected for LOAD_HOLD_MS.
+    banner_for(l10n(STR_LOADING), false, 0);
+    s_load_timer = app_timer_register(LOAD_HOLD_MS, load_hold_done, NULL);
+    if (!s_load_timer) load_hold_done(NULL);
   }
 }
 
@@ -1236,6 +1334,7 @@ static void process_weather(DictionaryIterator *iterator) {
 
 static void inbox_received(DictionaryIterator *iterator, void *context) {
   (void)context;
+  if (catalog_phone_supported() && catalog_sync_process(iterator)) return;
   Tuple *ready = dict_find(iterator, MESSAGE_KEY_JS_READY);
   if (ready && ready->value->int32) location_phone_ready();
   location_process_message(iterator);
@@ -1263,6 +1362,11 @@ static void inbox_received(DictionaryIterator *iterator, void *context) {
     APP_LOG(APP_LOG_LEVEL_INFO, "TEST_TARGET %lu %u %u %ld",
       (unsigned long)capture->value->uint32, s_catalog_index, s_object_index,
       (long)time(NULL));
+    if (catalog_phone_supported()) {
+      APP_LOG(APP_LOG_LEVEL_INFO, "TEST_PERSIST %lu %lu %u",
+        (unsigned long)capture->value->uint32, (unsigned long)catalog_cache_writes(),
+        s_catalog.id);
+    }
     ui_capture_next_frame(capture->value->uint32);
   }
 }
@@ -1286,6 +1390,7 @@ static NOINLINE void init(void) {
   settings_load(&s_settings);
   bool filter_notice_saved = persist_exists(FILTER_NOTICE_ACK_KEY);
   s_filter_notice_acknowledged = filter_notice_saved && persist_read_bool(FILTER_NOTICE_ACK_KEY);
+  s_filter_notice_pending_saved = filter_notice_saved && !s_filter_notice_acknowledged;
   apply_backlight();
   s_catalogs_ready = catalog_init();
   ResHandle ephemeris_resource = resource_get_handle(RESOURCE_ID_EPHEMERIS_PACK);
@@ -1299,6 +1404,11 @@ static NOINLINE void init(void) {
   uint8_t saved_catalog = 0;
   // A catalog that is no longer in the pack falls back to the first one.
   if (selection_active(&saved_id)) catalog_find(saved_id, &saved_catalog);
+  // A phone catalog whose cached copy is gone opens the first catalog; nothing is fetched at launch.
+  if (catalog_phone_supported() && s_catalogs_ready &&
+      catalog_availability(saved_catalog, NULL) == CACHE_MISSING) {
+    saved_catalog = 0;
+  }
   // A hidden saved catalog opens the next shown one; its saved object is kept.
   if (s_catalogs_ready) {
     uint16_t id;
@@ -1319,6 +1429,7 @@ static NOINLINE void init(void) {
   app_message_register_outbox_failed(outbox_failed);
   AppMessageResult result = app_message_open(512, 64);
   if (result != APP_MSG_OK) ASTRO_LOG(APP_LOG_LEVEL_ERROR, "Could not open AppMessage: %d", (int)result);
+  if (catalog_phone_supported()) catalog_sync_init(catalog_loaded, directory_changed);
   location_init(location_changed);
   connection_service_subscribe((ConnectionHandlers){.pebble_app_connection_handler = connection_changed});
   tick_timer_service_subscribe(MINUTE_UNIT, tick);
@@ -1335,6 +1446,10 @@ static void deinit(void) {
   if (s_save_timer) {
     cancel_timer(&s_save_timer);
     save_selection(NULL);
+  }
+  if (catalog_phone_supported()) {
+    cancel_timer(&s_load_timer);
+    catalog_sync_deinit();
   }
   cancel_timer(&s_event_timer);
   cancel_timer(&s_prefetch_timer);
