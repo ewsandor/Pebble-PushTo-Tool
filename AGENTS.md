@@ -82,9 +82,6 @@ python3 test/emulator/run.py --tier sanity     # PR gate (release + debug, all p
   watch, an open log stream keeps Bluetooth on and drains the batteries.
 - `Connection refused` from emulator commands in an IPv4-only container: see the
   README's "IPv4-only containers" section.
-- A `.pbw` handed to the maintainer to test (a PR or branch) is the **debug** build
-  (`pebble build -- --mode=debug`) unless they explicitly ask for release. It installs as
-  "PushTo Tool Debug" with its own UUID, so it does not replace their release install.
 
 ## SDK documentation
 
