@@ -18,8 +18,6 @@
 #define STATUS_TEXT_INK_H 11
 #define FOOTER_TEXT_INK_H 14
 
-// Remove this definition to build without screen transitions.
-#define UI_ANIMATIONS
 // Held buttons repeat 200 ms after a step finishes, so a slide never queues up.
 #define SLIDE_MS 200
 #define CRT_OPEN_MS 250
@@ -62,7 +60,7 @@ static const CoordinateFont s_coordinate_fonts[] = {
 
 static Window *s_window;
 static Layer *s_canvas;
-static GDrawCommandImage *s_icons[6];
+static GDrawCommandImage *s_icons[STATUS_ICON_FLASHLIGHT + 1];
 static const ScreenState *s_screen;
 static GFont s_value_font;
 static const CoordinateFont *s_value_metrics;
@@ -82,22 +80,24 @@ typedef enum {
   TRANSITION_BUMP,
 } Transition;
 
-// A copy of a drawn state, so the outgoing screen can still be drawn while
-// the caller's state already holds the next one.
-typedef struct {
-  ScreenState state;
-  char message[128];
-  char catalog[40];
-  char catalog_short[24];
-  char id[32];
-  char name[64];
-} Snapshot;
+// Duration and curve of each transition.
+static const struct {
+  uint16_t ms;
+  AnimationCurve curve;
+} s_transition_timing[] = {
+  [TRANSITION_SLIDE] = {SLIDE_MS, AnimationCurveEaseInOut},
+  [TRANSITION_CRT_OPEN] = {CRT_OPEN_MS, AnimationCurveEaseOut},
+  [TRANSITION_CRT_CLOSE] = {CRT_CLOSE_MS, AnimationCurveEaseOut},
+  [TRANSITION_BUMP] = {BUMP_MS, AnimationCurveEaseInOut},
+};
 
 // The back layer shows the screen that is uncovered during a transition.
 static Layer *s_back;
-static const Snapshot *s_back_snapshot;
-static const Snapshot *s_front_snapshot;
-static Snapshot s_snapshots[2];
+// Copies of the drawn states, so the outgoing screen can still be drawn while the caller's
+// state already holds the next one.
+static const ScreenState *s_back_snapshot;
+static const ScreenState *s_front_snapshot;
+static ScreenState s_snapshots[2];
 static uint8_t s_current;
 static bool s_shown;
 static Animation *s_animation;
@@ -161,6 +161,23 @@ static const char *fit_font(const char *text, int width, const char *const *font
     if (text_width(text, fonts[i]) <= width) return fonts[i];
   }
   return fonts[count - 1];
+}
+
+// The index of the first font of `fonts` from `first` (largest first) in which `text`, wrapped
+// to `width` and centered, is at most `max_h` high; the last if none is. `height` gets the
+// text height in that font.
+static unsigned fit_font_height(const char *text, int width, int max_h,
+                                   const char *const *fonts, unsigned count, unsigned first,
+                                   int *height) {
+  unsigned i = first;
+  int h;
+  while ((h = graphics_text_layout_get_content_size(text, fonts_get_system_font(fonts[i]),
+             GRect(0, 0, width, 1000), GTextOverflowModeWordWrap, GTextAlignmentCenter).h) >
+             max_h && i + 1 < count) {
+    ++i;
+  }
+  if (height) *height = h;
+  return i;
 }
 
 static void choose_font(const Layout *item, int16_t width) {
@@ -296,9 +313,9 @@ static void update_icons(const ScreenState *state, const ScreenState *outgoing) 
   load_icon(state->icon);
   if (outgoing) load_icon(outgoing->icon);
   if (flashlight_visible(state) || (outgoing && flashlight_visible(outgoing))) {
-    load_icon(5);
+    load_icon(STATUS_ICON_FLASHLIGHT);
   } else {
-    unload_icon(5);
+    unload_icon(STATUS_ICON_FLASHLIGHT);
   }
 }
 
@@ -348,15 +365,13 @@ static void draw_footer(GContext *context, GRect bounds, const Layout *item) {
   }
   if (s_screen->magnitude[0]) {
     snprintf(magnitude, sizeof(magnitude), "%s %s", l10n(STR_MAGNITUDE), s_screen->magnitude);
-    int available = width - 8;
-    if (text_width(s_screen->event, item->footer_font) + text_width(magnitude, item->footer_font) +
-        (s_screen->event[0] ? 12 : 0) > available) {
+    // The event and a gap, then the magnitude in its long form, its short form or not at all.
+    int room = width - 8 - text_width(s_screen->event, item->footer_font) -
+               (s_screen->event[0] ? 12 : 0);
+    if (text_width(magnitude, item->footer_font) > room) {
       snprintf(magnitude, sizeof(magnitude), "%s %s", l10n(STR_MAG_SHORT), s_screen->magnitude);
     }
-    if (text_width(s_screen->event, item->footer_font) + text_width(magnitude, item->footer_font) +
-        (s_screen->event[0] ? 12 : 0) > available) {
-      magnitude[0] = '\0';
-    }
+    if (text_width(magnitude, item->footer_font) > room) magnitude[0] = '\0';
   }
   draw_text(context, s_screen->event, item->footer_font,
             GRect(4, text_y, width - 8, 24), GTextAlignmentLeft);
@@ -389,13 +404,14 @@ static void draw_main(GContext *context, GRect bounds, Layout *item) {
       draw_icon(context, s_screen->icon, x, icon_y, icon_size);
       x -= icon_size;
     }
-    if (s_screen->flashlight) draw_icon(context, 5, x, icon_y, icon_size);
+    if (s_screen->flashlight) draw_icon(context, STATUS_ICON_FLASHLIGHT, x, icon_y, icon_size);
     draw_separator(context, width, item->status_h);
     draw_text(context, s_screen->label, item->label_font,
               GRect(4, item->label_y - 2, width - 8, item->label_h), GTextAlignmentLeft);
   } else {
     static char status[40];  // Off the 2 KB stack; see draw_footer.
-    unsigned icon = s_screen->icon ? s_screen->icon : (s_screen->flashlight ? 5 : 0);
+    unsigned icon = s_screen->icon ? s_screen->icon :
+                    (s_screen->flashlight ? STATUS_ICON_FLASHLIGHT : STATUS_ICON_NONE);
     bool show_temperature = width >= 200 && s_screen->temperature[0] && !icon;
     snprintf(status, sizeof(status), "%s%s%s", s_screen->clock,
              s_screen->clock[0] && show_temperature ? "  " : "",
@@ -431,34 +447,24 @@ static void draw_banner(GContext *context, GRect bounds, const Layout *item) {
   bool small = width < 200;
   int top = item->round ? (small ? 18 : 40) : 0;
   int side = item->round ? (small ? 24 : 36) : 4;
-  if (s_screen->banner_message[0]) {
+  if (s_screen->has_message) {
     GRect message_rect = GRect(side, height / 2 - 32, width - 2 * side, 80);
     if (s_screen->filter_notice) {
       int margin = item->round ? (small ? 30 : 40) : 8;
       message_rect = GRect(side, margin, width - 2 * side, height - 2 * margin);
     }
-    GFont message_font = fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD);
-    GSize message_size = graphics_text_layout_get_content_size(s_screen->banner_message,
-      message_font, GRect(0, 0, message_rect.size.w, 1000),
-      GTextOverflowModeWordWrap, GTextAlignmentCenter);
-    if (message_size.h > message_rect.size.h) {
-      message_font = fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD);
-      message_size = graphics_text_layout_get_content_size(s_screen->banner_message,
-        message_font, GRect(0, 0, message_rect.size.w, 1000),
-        GTextOverflowModeWordWrap, GTextAlignmentCenter);
-      if (message_size.h > message_rect.size.h) {
-        message_font = fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD);
-        message_size = graphics_text_layout_get_content_size(s_screen->banner_message,
-          message_font, GRect(0, 0, message_rect.size.w, 1000),
-          GTextOverflowModeWordWrap, GTextAlignmentCenter);
-      }
-    }
-    if (s_screen->filter_notice && message_size.h < message_rect.size.h) {
-      message_rect.origin.y += (message_rect.size.h - message_size.h) / 2;
-      message_rect.size.h = message_size.h;
+    static const char *const message_fonts[] = {FONT_KEY_GOTHIC_24_BOLD, FONT_KEY_GOTHIC_18_BOLD,
+                                                FONT_KEY_GOTHIC_14_BOLD};
+    int message_h;
+    const char *message_font = message_fonts[fit_font_height(s_screen->banner_message,
+        message_rect.size.w, message_rect.size.h, message_fonts, ARRAY_LENGTH(message_fonts), 0,
+        &message_h)];
+    if (s_screen->filter_notice && message_h < message_rect.size.h) {
+      message_rect.origin.y += (message_rect.size.h - message_h) / 2;
+      message_rect.size.h = message_h;
     }
     graphics_draw_text(context, s_screen->banner_message,
-      message_font, message_rect,
+      fonts_get_system_font(message_font), message_rect,
       GTextOverflowModeWordWrap, GTextAlignmentCenter, NULL);
     return;
   }
@@ -499,8 +505,7 @@ static void draw_banner(GContext *context, GRect bounds, const Layout *item) {
     // The title shares one row with the index; it falls back to the short title.
     int room = width - 2 * side - 4 - text_width(index, FONT_KEY_GOTHIC_18_BOLD);
     if (text_width(catalog, title_font) > room) title_font = FONT_KEY_GOTHIC_14_BOLD;
-    if (text_width(catalog, title_font) > room && s_screen->banner_catalog_short &&
-        s_screen->banner_catalog_short[0]) {
+    if (text_width(catalog, title_font) > room && s_screen->banner_catalog_short[0]) {
       catalog = s_screen->banner_catalog_short;
       title_font = text_width(catalog, FONT_KEY_GOTHIC_18_BOLD) <= room ?
                    FONT_KEY_GOTHIC_18_BOLD : FONT_KEY_GOTHIC_14_BOLD;
@@ -535,13 +540,8 @@ static void draw_banner(GContext *context, GRect bounds, const Layout *item) {
     // The largest font that fits the name's row, then ellipsis.
     const char *name_fonts[] = {FONT_KEY_GOTHIC_28_BOLD, FONT_KEY_GOTHIC_24_BOLD,
                                 FONT_KEY_GOTHIC_18_BOLD};
-    unsigned name_step = large ? 0 : 1;
-    while (name_step + 1 < ARRAY_LENGTH(name_fonts) &&
-           graphics_text_layout_get_content_size(secondary,
-             fonts_get_system_font(name_fonts[name_step]), GRect(0, 0, width - 2 * side, 1000),
-             GTextOverflowModeWordWrap, GTextAlignmentCenter).h > name_h) {
-      ++name_step;
-    }
+    unsigned name_step = fit_font_height(secondary, width - 2 * side, name_h, name_fonts,
+                                         ARRAY_LENGTH(name_fonts), large ? 0 : 1, NULL);
     static const uint8_t name_pads[] = {10, 10, 7};
     graphics_draw_text(context, secondary, fonts_get_system_font(name_fonts[name_step]),
       GRect(side, name_cap - name_pads[name_step], width - 2 * side, name_h),
@@ -560,24 +560,6 @@ static void draw_banner(GContext *context, GRect bounds, const Layout *item) {
   }
 }
 
-static const char *copy_text(char *buffer, size_t size, const char *text) {
-  snprintf(buffer, size, "%s", text ? text : "");
-  return buffer;
-}
-
-static void snapshot_copy(Snapshot *snapshot, const ScreenState *state) {
-  snapshot->state = *state;
-  snapshot->state.banner_message = copy_text(snapshot->message, sizeof(snapshot->message),
-                                             state->banner_message);
-  snapshot->state.banner_catalog = copy_text(snapshot->catalog, sizeof(snapshot->catalog),
-                                             state->banner_catalog);
-  snapshot->state.banner_catalog_short = copy_text(snapshot->catalog_short,
-      sizeof(snapshot->catalog_short), state->banner_catalog_short);
-  snapshot->state.banner_id = copy_text(snapshot->id, sizeof(snapshot->id), state->banner_id);
-  snapshot->state.banner_name = copy_text(snapshot->name, sizeof(snapshot->name),
-                                          state->banner_name);
-}
-
 static void place_layer(Layer *layer, GRect frame, GSize screen) {
   layer_set_frame(layer, frame);
   // Content stays where it is on screen when the frame only clips it.
@@ -590,8 +572,8 @@ static void apply_transition(void) {
   if (!s_canvas || !s_back) return;
   GSize screen = layer_get_bounds(window_get_root_layer(s_window)).size;
   GRect full = GRect(0, 0, screen.w, screen.h);
-  const Snapshot *current = &s_snapshots[s_current];
-  const Snapshot *outgoing = &s_snapshots[s_current ^ 1];
+  const ScreenState *current = &s_snapshots[s_current];
+  const ScreenState *outgoing = &s_snapshots[s_current ^ 1];
   int32_t remaining = ANIMATION_NORMALIZED_MAX - s_progress;
   s_front_snapshot = current;
   s_back_snapshot = outgoing;
@@ -644,7 +626,7 @@ static void transition_update(Animation *animation, const AnimationProgress prog
 
 static void finish_transition(void) {
   s_transition = TRANSITION_NONE;
-  if (s_shown) update_icons(&s_snapshots[s_current].state, NULL);
+  if (s_shown) update_icons(&s_snapshots[s_current], NULL);
   apply_transition();
 }
 
@@ -657,15 +639,19 @@ static void transition_stopped(Animation *animation, bool finished, void *contex
   finish_transition();
 }
 
-static void stop_transition(void) {
+// Unschedules the running animation without calling transition_stopped's finish.
+static void cancel_animation(void) {
   Animation *animation = s_animation;
   s_animation = NULL;
   if (animation) animation_unschedule(animation);
+}
+
+static void stop_transition(void) {
+  cancel_animation();
   finish_transition();
 }
 
-#ifdef UI_ANIMATIONS
-static void start_transition(Transition transition, uint32_t duration, AnimationCurve curve) {
+static void start_transition(Transition transition) {
   static const AnimationImplementation implementation = {.update = transition_update};
   Animation *animation = animation_create();
   if (!animation) {
@@ -673,8 +659,8 @@ static void start_transition(Transition transition, uint32_t duration, Animation
     return;
   }
   animation_set_implementation(animation, &implementation);
-  animation_set_duration(animation, duration);
-  animation_set_curve(animation, curve);
+  animation_set_duration(animation, s_transition_timing[transition].ms);
+  animation_set_curve(animation, s_transition_timing[transition].curve);
   animation_set_handlers(animation, (AnimationHandlers){.stopped = transition_stopped}, NULL);
   s_animation = animation;
   s_transition = transition;
@@ -700,7 +686,7 @@ static GPoint slide_origin(UiSlide slide) {
 static Transition choose_transition(const ScreenState *state, UiSlide slide, UiSlide bump,
                                     GPoint *from) {
   if (!state->animate || !s_shown || !s_canvas || !s_back) return TRANSITION_NONE;
-  const ScreenState *shown = &s_snapshots[s_current].state;
+  const ScreenState *shown = &s_snapshots[s_current];
   // Theme and precision changes redraw at once.
   if (shown->inverted != state->inverted || shown->precise != state->precise) {
     return TRANSITION_NONE;
@@ -719,7 +705,6 @@ static Transition choose_transition(const ScreenState *state, UiSlide slide, UiS
   }
   return TRANSITION_NONE;
 }
-#endif
 
 // The edges of a CRT band are drawn as bright scan lines.
 static void draw_band_edges(GContext *context, GRect visible, GSize screen) {
@@ -731,9 +716,9 @@ static void draw_band_edges(GContext *context, GRect visible, GSize screen) {
 }
 
 static void canvas_update(Layer *layer, GContext *context) {
-  const Snapshot *snapshot = layer == s_back ? s_back_snapshot : s_front_snapshot;
+  const ScreenState *snapshot = layer == s_back ? s_back_snapshot : s_front_snapshot;
   if (!snapshot) return;
-  s_screen = &snapshot->state;
+  s_screen = snapshot;
   GRect frame = layer_get_frame(layer);
   GRect bounds = layer_get_bounds(layer);
   // Drawing is relative to the bounds origin; cover all of the visible frame.
@@ -753,17 +738,21 @@ static void canvas_update(Layer *layer, GContext *context) {
     draw_band_edges(context, visible, bounds.size);
   }
   if (s_capture && snapshot == &s_snapshots[s_current]) {
+    // The markers, rise/set and magnitude share storage with the banner text: they read as
+    // empty during a banner.
+    const bool main = !s_screen->banner;
     APP_LOG(APP_LOG_LEVEL_INFO, "TEST_SCREEN %lu %d %d %d %s|%s|%s |%s|%s",
       (unsigned long)s_capture, s_screen->banner, s_screen->inverted,
       s_screen->precise, s_screen->label,
-      s_screen->azimuth, s_screen->elevation, s_screen->az_marker, s_screen->el_marker);
+      s_screen->azimuth, s_screen->elevation,
+      main ? s_screen->az_marker : "", main ? s_screen->el_marker : "");
     APP_LOG(APP_LOG_LEVEL_INFO, "TEST_DETAIL %lu %d %d %d %s|%s|%s|%s|%s",
       (unsigned long)s_capture, s_screen->flashlight, s_screen->filter_notice,
       s_screen->icon, s_screen->clock, s_screen->temperature,
-      s_screen->event, s_screen->magnitude, s_screen->reason);
+      main ? s_screen->event : "", main ? s_screen->magnitude : "", s_screen->reason);
     if (s_screen->banner) {
       APP_LOG(APP_LOG_LEVEL_INFO, "TEST_BANNER %lu %s", (unsigned long)s_capture,
-              s_screen->banner_message);
+              s_screen->has_message ? s_screen->banner_message : "");
     }
     s_capture = 0;
   }
@@ -827,50 +816,29 @@ void ui_update(const ScreenState *state) {
   if (!state) return;
   UiSlide slide = s_pending_slide, bump = s_pending_bump;
   s_pending_slide = s_pending_bump = UI_SLIDE_NONE;
-  Transition transition = TRANSITION_NONE;
   GPoint from = GPointZero;
-#ifdef UI_ANIMATIONS
-  transition = choose_transition(state, slide, bump, &from);
-#else
-  (void)slide; (void)bump;
-#endif
+  Transition transition = choose_transition(state, slide, bump, &from);
   // A bump uncovers the window behind the canvas.
   if (s_window) {
     window_set_background_color(s_window, state->inverted ? GColorBlack : GColorWhite);
   }
   if (transition != TRANSITION_NONE) {
     // An interrupted transition continues from the screen it was bringing in.
-    Animation *animation = s_animation;
-    s_animation = NULL;
-    if (animation) animation_unschedule(animation);
+    cancel_animation();
     s_current ^= 1;
   }
-  snapshot_copy(&s_snapshots[s_current], state);
+  s_snapshots[s_current] = *state;
   s_shown = true;
   set_icon_theme(state->inverted);
-#ifdef UI_ANIMATIONS
   if (transition != TRANSITION_NONE) {
     s_slide_from = from;
-    if (transition == TRANSITION_SLIDE) {
-      start_transition(transition, SLIDE_MS, AnimationCurveEaseInOut);
-    } else if (transition == TRANSITION_BUMP) {
-      start_transition(transition, BUMP_MS, AnimationCurveEaseInOut);
-    } else if (transition == TRANSITION_CRT_OPEN) {
-      start_transition(transition, CRT_OPEN_MS, AnimationCurveEaseOut);
-    } else {
-      start_transition(transition, CRT_CLOSE_MS, AnimationCurveEaseOut);
-    }
+    start_transition(transition);
   }
-#endif
   // Turning animations off also ends a transition that is still running.
-  if (!state->animate && s_animation) {
-    Animation *animation = s_animation;
-    s_animation = NULL;
-    animation_unschedule(animation);
-  }
+  if (!state->animate) cancel_animation();
   if (!s_animation) s_transition = TRANSITION_NONE;
-  update_icons(&s_snapshots[s_current].state,
-               s_transition != TRANSITION_NONE ? &s_snapshots[s_current ^ 1].state : NULL);
+  update_icons(&s_snapshots[s_current],
+               s_transition != TRANSITION_NONE ? &s_snapshots[s_current ^ 1] : NULL);
   apply_transition();
 }
 

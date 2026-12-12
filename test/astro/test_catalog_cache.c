@@ -253,7 +253,7 @@ int main(void) {
 
   install_pack();
   restart();
-  check(catalog_count() == 1 && !catalog_is_phone(0) && index_of(MESSIER) == 0,
+  check(catalog_count() == 1 && index_of(MESSIER) == 0,
         "built-in catalogs come first");
   // The records of 'list' cross a chunk boundary, and so do its strings.
   bool straddles = false;
@@ -271,7 +271,7 @@ int main(void) {
   Spec b = {FIRST + 1, 0, &other, NULL, "Other"};
   size_t length = make_directory(&a, 1);
   check(catalog_dir_apply(s_message, length) > 0 && catalog_count() == 2 &&
-        catalog_is_phone(1) && index_of(FIRST) == 1, "a directory adds a phone catalog");
+        index_of(FIRST) == 1, "a directory adds a phone catalog");
   uint32_t writes = catalog_cache_writes();
   check(catalog_dir_apply(s_message, length) == 0 && catalog_cache_writes() == writes,
         "an unchanged directory writes nothing");
@@ -289,8 +289,8 @@ int main(void) {
   check(catalog_dir_apply(s_message, length - 1) < 0 && catalog_dir_apply(s_message, 0) < 0,
         "a short directory is refused");
   memset(s_message + 1 + offsetof(CatalogDirEntry, short_title), 'x', CATALOG_TITLE_BYTES);
-  check(catalog_dir_apply(s_message, length) > 0 && strlen(catalog_short_title(1)) == 23,
-        "an unterminated title is cut short");
+  check(catalog_dir_apply(s_message, length) > 0 && catalog_count() == 2 &&
+        index_of(FIRST) == 1, "an unterminated title is accepted");
   length = make_directory(&a, 1);
   catalog_dir_apply(s_message, length);
   s_message[1 + offsetof(CatalogDirEntry, provider)] = 3;

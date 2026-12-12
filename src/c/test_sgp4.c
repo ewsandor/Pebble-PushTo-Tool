@@ -8,6 +8,7 @@
 #include "astro/astro.h"
 #include "astro/sgp4.h"
 #include "services/location.h"
+#include "util/format.h"
 
 #define CALLS 100
 
@@ -36,12 +37,6 @@ __attribute__((noinline)) void test_sgp4_init(void) {
   s_ready = astro_sgp4_init(&iss, &s_state);
   APP_LOG(APP_LOG_LEVEL_INFO, "SGP4 test: init %s, state %u bytes, heap free %u",
           s_ready ? "ok" : "failed", (unsigned)sizeof(s_state), (unsigned)heap_bytes_free());
-}
-
-// Milli-degrees as "-12.345" (APP_LOG has no %f).
-static void format_deg(char *out, size_t size, double degrees) {
-  int milli = (int)(degrees * 1000.0 + (degrees < 0 ? -0.5 : 0.5));
-  snprintf(out, size, "%s%d.%03d", milli < 0 ? "-" : "", abs(milli) / 1000, abs(milli) % 1000);
 }
 
 __attribute__((noinline)) void test_sgp4_tick(void) {
@@ -82,8 +77,8 @@ __attribute__((noinline)) void test_sgp4_tick(void) {
     return;
   }
   char alt[12], az[12];
-  format_deg(alt, sizeof alt, horizontal.elevation_deg);
-  format_deg(az, sizeof az, horizontal.azimuth_deg);
+  format_fixed(alt, sizeof alt, horizontal.elevation_deg, 3);  // APP_LOG has no %f
+  format_fixed(az, sizeof az, horizontal.azimuth_deg, 3);
   APP_LOG(APP_LOG_LEVEL_INFO,
           "SGP4 test: %d calls in %d ms (%d us/call), t=%d min, r=%d km, alt %s az %s",
           CALLS, total_ms, total_ms * 1000 / CALLS, (int)minutes,

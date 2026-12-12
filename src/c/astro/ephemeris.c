@@ -1,5 +1,7 @@
 #include "ephemeris.h"
 
+#include "../util/bytes.h"
+
 #include <string.h>
 
 #define LIGHT_DAYS_PER_AU 0.0057755183
@@ -29,15 +31,6 @@ typedef struct {
  * out of line so that only a small frame sits under those reads. */
 #define EPHEMERIS_NOINLINE __attribute__((noinline))
 
-static uint16_t u16(const uint8_t *p) {
-  return (uint16_t)p[0] | (uint16_t)((uint16_t)p[1] << 8);
-}
-
-static uint32_t u32(const uint8_t *p) {
-  return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
-         ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
-}
-
 static double f64(const uint8_t *p) {
   uint64_t bits = 0;
   for (unsigned i = 0; i < 8; ++i) {
@@ -49,7 +42,7 @@ static double f64(const uint8_t *p) {
 }
 
 static __attribute__((noinline)) double f32(const uint8_t *p) {
-  uint32_t bits = u32(p);
+  uint32_t bits = bytes_u32(p);
   float value;
   memcpy(&value, &bits, sizeof(value));
   return value;
@@ -60,24 +53,24 @@ bool astro_ephemeris_init(AstroEphemeris *ephemeris, AstroResourceRead read,
   uint8_t header[HEADER_SIZE];
   if (!ephemeris || !read || !read(context, 0, header, sizeof(header)) ||
       memcmp(header, "ASEP", 4) != 0 || header[4] != FORMAT_VERSION || header[5] != 8 ||
-      header[6] != 3 || header[7] != 6 || u16(header + 8) != 4 ||
-      u16(header + 10) < 2 || u16(header + 12) == 0 ||
-      u32(header + 24) < HEADER_SIZE || u32(header + 28) < u32(header + 24) ||
-      u32(header + 32) < u32(header + 28) || u16(header + 36) == 0 ||
-      u16(header + 38) == 0 || u16(header + 40) == 0) {
+      header[6] != 3 || header[7] != 6 || bytes_u16(header + 8) != 4 ||
+      bytes_u16(header + 10) < 2 || bytes_u16(header + 12) == 0 ||
+      bytes_u32(header + 24) < HEADER_SIZE || bytes_u32(header + 28) < bytes_u32(header + 24) ||
+      bytes_u32(header + 32) < bytes_u32(header + 28) || bytes_u16(header + 36) == 0 ||
+      bytes_u16(header + 38) == 0 || bytes_u16(header + 40) == 0) {
     return false;
   }
   ephemeris->read = read;
   ephemeris->context = context;
-  ephemeris->epoch_count = u16(header + 10);
-  ephemeris->epoch_step = u16(header + 12);
+  ephemeris->epoch_count = bytes_u16(header + 10);
+  ephemeris->epoch_step = bytes_u16(header + 12);
   ephemeris->first_epoch = f64(header + 16);
-  ephemeris->directory_offset = u32(header + 24);
-  ephemeris->minor_offset = u32(header + 28);
-  ephemeris->meeus_offset = u32(header + 32);
-  ephemeris->moon_longitude_count = u16(header + 36);
-  ephemeris->moon_latitude_count = u16(header + 38);
-  ephemeris->pluto_count = u16(header + 40);
+  ephemeris->directory_offset = bytes_u32(header + 24);
+  ephemeris->minor_offset = bytes_u32(header + 28);
+  ephemeris->meeus_offset = bytes_u32(header + 32);
+  ephemeris->moon_longitude_count = bytes_u16(header + 36);
+  ephemeris->moon_latitude_count = bytes_u16(header + 38);
+  ephemeris->pluto_count = bytes_u16(header + 40);
   return astro_isfinite(ephemeris->first_epoch);
 }
 
@@ -118,9 +111,9 @@ static bool vsop(const AstroEphemeris *ephemeris, unsigned planet, double jd_tt,
         return false;
       }
       // Each series stores its `wide` leading terms as doubles, the rest as floats.
-      uint32_t term_offset = u32(entry);
-      unsigned count = u16(entry + 4);
-      unsigned wide = u16(entry + 6);
+      uint32_t term_offset = bytes_u32(entry);
+      unsigned count = bytes_u16(entry + 4);
+      unsigned wide = bytes_u16(entry + 6);
       if (wide > count || term_offset > ephemeris->minor_offset ||
           (uint32_t)wide * WIDE_TERM_SIZE + (uint32_t)(count - wide) * COMPACT_TERM_SIZE >
             ephemeris->minor_offset - term_offset) {
@@ -256,8 +249,8 @@ bool astro_moon_ecliptic(const AstroEphemeris *ephemeris, double jd_tt, double *
       double angle = (int8_t)term[0] * d + tm * m + (int8_t)term[2] * mp + (int8_t)term[3] * f;
       double sa, ca;
       astro_sincos(angle, &sa, &ca);
-      sum_l += factor * (int32_t)u32(term + 4) * sa;
-      sum_r += factor * (int32_t)u32(term + 8) * ca;
+      sum_l += factor * (int32_t)bytes_u32(term + 4) * sa;
+      sum_r += factor * (int32_t)bytes_u32(term + 8) * ca;
     }
     offset += batch * MOON_LONGITUDE_SIZE;
     done += batch;
@@ -272,7 +265,7 @@ bool astro_moon_ecliptic(const AstroEphemeris *ephemeris, double jd_tt, double *
       const uint8_t *term = terms + i * MOON_LATITUDE_SIZE;
       int8_t tm = (int8_t)term[1];
       double angle = (int8_t)term[0] * d + tm * m + (int8_t)term[2] * mp + (int8_t)term[3] * f;
-      sum_b += moon_eccentricity_factor(tm, e) * (int32_t)u32(term + 4) * astro_sin(angle);
+      sum_b += moon_eccentricity_factor(tm, e) * (int32_t)bytes_u32(term + 4) * astro_sin(angle);
     }
     offset += batch * MOON_LATITUDE_SIZE;
     done += batch;

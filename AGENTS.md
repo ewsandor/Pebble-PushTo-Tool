@@ -27,6 +27,8 @@ before changing behavior, and update it when you change what it describes.
 - `src/c/pebble_pushto_tool.c`: `main()` and app coordinator (events, selection, filters, banners, flashlight).
 - `src/c/ui/`: main window drawing. `src/c/services/`: settings, location, l10n.
 - `src/c/catalog/`: catalog resources. `src/c/astro/`: time, coordinates, ephemeris, rise/set.
+- `src/c/util/`: shared headers (`bytes.h` little-endian readers, `timer.h` `cancel_timer`, `format.[ch]`
+  fixed-point formatting). `src/c/services/persist_keys.h`: every persist key and the free ranges.
 - `src/pkjs/`: phone side (location, weather, Clay settings page).
 - `catalogs/`, `ephemeris/` and `tools/`: source data and builders. `wscript`
   regenerates `resources/generated/` on every build.

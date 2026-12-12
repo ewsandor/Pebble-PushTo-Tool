@@ -1,10 +1,11 @@
 #include "location.h"
 
 #include "../logging.h"
+#include "../util/timer.h"
+#include "persist_keys.h"
 
 #include <string.h>
 
-#define LOCATION_KEY 2
 #define LOCATION_VERSION 1
 #define REQUEST_TIMEOUT_MS 45000
 
@@ -15,18 +16,11 @@ static bool s_requesting;
 static bool s_sent;
 static bool s_forced;
 static bool s_fresh_this_session;
-static uint8_t s_error;
+static uint8_t s_error;  // LocationError
 static unsigned s_retry_index;
 static AppTimer *s_next_timer;
 static AppTimer *s_timeout_timer;
 static LocationChanged s_changed;
-
-static void cancel_timer(AppTimer **timer) {
-  if (*timer) {
-    app_timer_cancel(*timer);
-    *timer = NULL;
-  }
-}
 
 static bool valid_fix(const LocationFix *fix) {
   return fix->version == LOCATION_VERSION && fix->source <= 1 &&
@@ -56,7 +50,7 @@ static void schedule_next(uint32_t delay_ms) {
   }
 }
 
-static void request_failed(uint8_t error) {
+static void request_failed(LocationError error) {
   static const uint32_t retry_ms[] = {60000, 120000, 300000, 600000, 900000};
   cancel_timer(&s_timeout_timer);
   s_requesting = false;
@@ -72,7 +66,7 @@ static void request_timeout(void *context) {
   (void)context;
   s_timeout_timer = NULL;
   ASTRO_LOG(APP_LOG_LEVEL_WARNING, "Location request timed out");
-  request_failed(3);
+  request_failed(LOCATION_ERR_FAILED);
 }
 
 static void send_request(void) {
@@ -80,23 +74,25 @@ static void send_request(void) {
     return;
   }
   DictionaryIterator *iterator = NULL;
+  const char *failure = NULL;
   AppMessageResult status = app_message_outbox_begin(&iterator);
+  int result = (int)status;
   if (status != APP_MSG_OK || !iterator) {
-    ASTRO_LOG(APP_LOG_LEVEL_ERROR, "Location outbox unavailable: %d", (int)status);
-    request_failed(3);
-    return;
+    failure = "Location outbox unavailable";
+  } else {
+    DictionaryResult written = dict_write_uint8(iterator, MESSAGE_KEY_REQ_LOCATION,
+                                                 s_forced ? 2 : 1);
+    if (written != DICT_OK) {
+      failure = "Could not encode location request";
+      result = (int)written;
+    } else if ((status = app_message_outbox_send()) != APP_MSG_OK) {
+      failure = "Could not send location request";
+      result = (int)status;
+    }
   }
-  DictionaryResult written = dict_write_uint8(iterator, MESSAGE_KEY_REQ_LOCATION,
-                                               s_forced ? 2 : 1);
-  if (written != DICT_OK) {
-    ASTRO_LOG(APP_LOG_LEVEL_ERROR, "Could not encode location request: %d", (int)written);
-    request_failed(3);
-    return;
-  }
-  status = app_message_outbox_send();
-  if (status != APP_MSG_OK) {
-    ASTRO_LOG(APP_LOG_LEVEL_ERROR, "Could not send location request: %d", (int)status);
-    request_failed(3);
+  if (failure) {
+    ASTRO_LOG(APP_LOG_LEVEL_ERROR, "%s: %d", failure, result);
+    request_failed(LOCATION_ERR_FAILED);
     return;
   }
   s_sent = true;
@@ -135,11 +131,11 @@ void location_request(bool forced) {
   s_requesting = true;
   s_sent = false;
   s_forced = forced;
-  s_error = 0;
+  s_error = LOCATION_ERR_NONE;
   s_timeout_timer = app_timer_register(REQUEST_TIMEOUT_MS, request_timeout, NULL);
   if (!s_timeout_timer) {
     ASTRO_LOG(APP_LOG_LEVEL_ERROR, "Could not schedule location timeout");
-    request_failed(3);
+    request_failed(LOCATION_ERR_FAILED);
     return;
   }
   notify(false);
@@ -153,13 +149,13 @@ void location_connection_changed(bool connected) {
     }
   } else if (s_requesting) {
     ASTRO_LOG(APP_LOG_LEVEL_WARNING, "Phone disconnected during location request");
-    request_failed(3);
+    request_failed(LOCATION_ERR_FAILED);
   }
 }
 
 void location_outbox_failed(void) {
   if (s_requesting && s_sent) {
-    request_failed(3);
+    request_failed(LOCATION_ERR_FAILED);
   }
 }
 
@@ -168,7 +164,8 @@ void location_process_message(DictionaryIterator *iterator) {
   if (error) {
     int32_t code = error->value->int32;
     ASTRO_LOG(APP_LOG_LEVEL_WARNING, "Phone location error: %ld", (long)code);
-    request_failed(code >= 1 && code <= 3 ? (uint8_t)code : 3);
+    request_failed(code >= LOCATION_ERR_PROMPT && code <= LOCATION_ERR_FAILED ?
+                   (LocationError)code : LOCATION_ERR_FAILED);
     return;
   }
   Tuple *lat = dict_find(iterator, MESSAGE_KEY_LOC_LAT_E6);
@@ -183,14 +180,14 @@ void location_process_message(DictionaryIterator *iterator) {
   Tuple *timestamp = dict_find(iterator, MESSAGE_KEY_LOC_TIME);
   if (!lat || !lon || !alt || !alt_valid || !accuracy || !source || !timestamp) {
     ASTRO_LOG(APP_LOG_LEVEL_ERROR, "Incomplete location message");
-    request_failed(3);
+    request_failed(LOCATION_ERR_FAILED);
     return;
   }
   if (source->value->int32 < 0 || source->value->int32 > 1 ||
       alt_valid->value->int32 < 0 || alt_valid->value->int32 > 1 ||
       accuracy->value->int32 < 0 || timestamp->value->int32 <= 0) {
     ASTRO_LOG(APP_LOG_LEVEL_ERROR, "Rejected invalid location metadata");
-    request_failed(3);
+    request_failed(LOCATION_ERR_FAILED);
     return;
   }
   LocationFix fix = {
@@ -205,7 +202,7 @@ void location_process_message(DictionaryIterator *iterator) {
   };
   if (!valid_fix(&fix)) {
     ASTRO_LOG(APP_LOG_LEVEL_ERROR, "Rejected invalid phone location");
-    request_failed(3);
+    request_failed(LOCATION_ERR_FAILED);
     return;
   }
   s_fix = fix;
@@ -213,7 +210,7 @@ void location_process_message(DictionaryIterator *iterator) {
   s_fresh_this_session = true;
   s_requesting = false;
   s_sent = false;
-  s_error = 0;
+  s_error = LOCATION_ERR_NONE;
   s_retry_index = 0;
   cancel_timer(&s_timeout_timer);
   int written = persist_write_data(LOCATION_KEY, &s_fix, sizeof(s_fix));
@@ -256,9 +253,5 @@ uint32_t location_accuracy_m(void) {
 }
 
 bool location_denied(void) {
-  return s_error == 2;
-}
-
-bool location_altitude_known(void) {
-  return s_has_fix && s_fix.altitude_known;
+  return s_error == LOCATION_ERR_DENIED;
 }

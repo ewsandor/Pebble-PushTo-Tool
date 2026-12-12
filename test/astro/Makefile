@@ -23,7 +23,7 @@ test: $(OUT)/test_core $(OUT)/test_ephemeris $(OUT)/test_horizons $(OUT)/test_ho
       $(OUT)/test_math_full $(OUT)/test_math_low \
       $(OUT)/test_moon_truncation $(OUT)/test_vsop_truncation \
       $(OUT)/test_log_release $(OUT)/test_log_debug \
-      $(OUT)/test_selection $(OUT)/test_catalog_cache $(OUT)/test_catalog_cache_small $(OUT)/test_catalog_cache_off \
+      $(OUT)/test_selection $(OUT)/test_format $(OUT)/test_catalog_cache $(OUT)/test_catalog_cache_small $(OUT)/test_catalog_cache_off \
       $(OUT)/test_sgp4_full $(OUT)/test_sgp4_low $(OUT)/test_sgp4_off \
       $(EPHEMERIS) $(FULL_EPHEMERIS) $(FULL_VSOP_EPHEMERIS)
 	$(OUT)/test_core
@@ -40,6 +40,7 @@ test: $(OUT)/test_core $(OUT)/test_ephemeris $(OUT)/test_horizons $(OUT)/test_ho
 	$(OUT)/test_log_release
 	$(OUT)/test_log_debug
 	$(OUT)/test_selection
+	$(OUT)/test_format
 	$(OUT)/test_catalog_cache
 	$(OUT)/test_catalog_cache_small
 	$(OUT)/test_catalog_cache_off
@@ -53,7 +54,8 @@ $(OUT):
 	mkdir -p $@
 
 # Every astro test links astro.c and astro_math.c.
-ASTRO_CORE := $(SOURCE)/astro.c $(SOURCE)/astro_math.c $(SOURCE)/astro.h $(SOURCE)/astro_math.h
+ASTRO_CORE := $(SOURCE)/astro.c $(SOURCE)/astro_math.c $(SOURCE)/astro.h $(SOURCE)/astro_math.h \
+              $(ROOT)/src/c/util/bytes.h
 
 # $(call astro_test,target,test source,other astro modules,flags): $(OUT)/target from the test
 # source, ASTRO_CORE and src/c/astro/<module>.c for each module.
@@ -97,9 +99,13 @@ $(FULL_VSOP_EPHEMERIS): $(ROOT)/tools/build_ephemeris.py $(EPHEMERIS_INPUTS) | $
 $(OUT)/test_selection: test_selection.c $(ROOT)/src/c/services/selection.c $(ROOT)/src/c/services/selection.h stub/pebble.h | $(OUT)
 	$(CC) $(CFLAGS) -Istub $(filter %.c,$^) -o $@
 
+$(OUT)/test_format: test_format.c $(ROOT)/src/c/util/format.c $(ROOT)/src/c/util/format.h $(SOURCE)/astro_math.c $(SOURCE)/astro_math.h | $(OUT)
+	$(CC) $(CFLAGS) $(filter %.c,$^) $(LDLIBS) -o $@
+
 CATALOG_SOURCES := $(ROOT)/src/c/catalog/catalog.c $(ROOT)/src/c/catalog/catalog_cache.c \
                    $(SOURCE)/astro.c $(SOURCE)/astro_math.c $(SOURCE)/ephemeris.c
-CATALOG_HEADERS := $(wildcard $(ROOT)/src/c/catalog/*.h) $(ROOT)/src/c/logging.h stub/pebble.h
+CATALOG_HEADERS := $(wildcard $(ROOT)/src/c/catalog/*.h) $(wildcard $(ROOT)/src/c/util/*.h) \
+                   $(ROOT)/src/c/services/persist_keys.h $(ROOT)/src/c/logging.h stub/pebble.h
 
 # Phone catalogs on with four slots and no satellites, on with one slot, a small cache and
 # satellites, and off (the 64 KB platforms).

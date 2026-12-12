@@ -1696,6 +1696,21 @@ it on again is unreliable, so "phone out of reach" is a phone that ignores reque
 * The object/catalog banner can be turned off in settings (UX-7). The short confirmations are always
   shown, briefly (1 s), because they acknowledge a hidden gesture.
 
+**Screen state and transitions.** The coordinator (`update_display`) fills one `ScreenState`
+(`src/c/ui/main_window.h`) and passes it to `ui_update`, which copies it by value into one of two
+`s_snapshots` so the outgoing screen can still be drawn while the next is built. A screen is
+drawn either as the main screen or as a banner, so the two share storage in a union: the error
+markers, rise/set and magnitude are valid only while `banner` is false, the banner text (catalog
+title, short title, ID, name, AZ/EL preview) only while it is true, and a banner's
+`banner_message` (128 B) shares storage with the object texts (`has_message` says which). The
+label, azimuth and elevation stay outside the union: `test/emulator/store_screenshots.py` reads
+them from a banner capture. The strings are copied in, so a snapshot is a struct copy and holds no
+pointers except to static `l10n` strings (`reason`, `banner_type`). The three `ScreenState`
+buffers (the coordinator's, the shown screen and the one a transition replaces) are 416 B each.
+The `TEST_SCREEN` and `TEST_DETAIL` capture lines print the markers, rise/set and magnitude as
+empty while a banner is shown (no acceptance case reads them then). Durations and curves of the four transitions are in the
+`s_transition_timing` table; the runtime "animations" setting still turns them off.
+
 ### 9.4 Main screen — Pebble 2 Duo (flint, 144×168) and Round 2 (gabbro, 260×260)
 
 ![main screen on flint and gabbro, and with 12-hour clock and local weather](images/sheets/flint_gabbro_main_screens.png)
@@ -1754,7 +1769,9 @@ does not touch the right-aligned digits); round layouts center the caption and l
 ### 9.6 Number formatting
 
 * Angles are rounded to integer tenths or hundredths of a degree according to the coordinate
-  precision setting (display resolution), then formatted manually (no `%f`). The digits are
+  precision setting (display resolution), then formatted manually (no `%f`) by `format_fixed`
+  and its siblings in `src/c/util/format.[ch]` (also the banner preview, magnitude, temperature
+  and the `---.-` placeholder; `test/astro/test_format.c` checks them against the code they replaced). The digits are
   independent of the estimated error; the error is shown separately as the caption label (§9.5).
 * Azimuth `0.0°…359.9°` (360.0 wraps to 0.0), not zero-padded. Elevation `-90.0°…90.0°`, with a
   sign **only when negative** (`41.7°`, `-3.2°`). Both rows share the same right alignment, so the
@@ -1977,6 +1994,9 @@ button.
 The inbox and outbox are opened with 512 and 64 bytes, respectively.
 
 ### 10.3 Persistent storage (watch)
+
+Every key is defined in `src/c/services/persist_keys.h`, which also lists the free ranges for new
+features.
 
 | Key | Content | Notes |
 |---|---|---|
@@ -2345,6 +2365,27 @@ function was measured and rejected: the chain to `__indirect_call` grew from 840
 shared frame with the minor-planet elements sits above `vsop`). Folding the two Moon series loops
 into one grew `moon_position`, live under the Moon reads, from 280 B to 288 B, so it was also
 rejected.
+
+**Code-bloat cleanup, part 2 (issue #120).** Dead code is gone (`UI_ANIMATIONS`,
+`STR_ALTITUDE_UNKNOWN`, `catalog_sync_deinit`, `location_altitude_known`, `catalog_is_phone`,
+`catalog_short_title`, `catalog_dir_title`, the SDK template leftovers in `wscript`), and shared
+code has one home each: `src/c/util/bytes.h` (little-endian readers), `util/timer.h`
+(`cancel_timer`), `util/format.[ch]` (fixed-point formatting), `services/persist_keys.h` and the
+`LocationError` codes in `location.h`. The UI snapshots shrank (§9.3): `.bss` falls by 480 B on
+flint because the three `ScreenState` copies went from 376 + 2 × 664 B to 3 × 416 B and the status
+reason is a pointer. Release, LTO, SDK 4.44, against `main` 85e20f8:
+
+| Platform | `.text` before | after | `.data` before | after | `.bss` before | after | Free heap at load before | after |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| flint | 54,005 B | 53,578 B | 296 B | 304 B | 3,792 B | 3,312 B | 7,443 B | 8,342 B |
+| basalt, diorite | 53,901 B | 53,474 B | 296 B | 304 B | 3,788 B | 3,308 B | 7,551 B | 8,450 B |
+| chalk | 53,536 B | 53,117 B | 296 B | 304 B | 3,796 B | 3,316 B | 7,908 B | 8,799 B |
+| emery | 61,522 B | 61,075 B | 548 B | 556 B | 3,848 B | 3,376 B | 65,154 B | 66,065 B |
+| gabbro | 61,405 B | 60,982 B | 548 B | 556 B | 3,888 B | 3,416 B | 65,231 B | 66,118 B |
+
+Stack (`pebble-stack` static analysis, release LTO, flint and emery) is unchanged: every chain
+to `__indirect_call` and to `resource_load_byte_range` has the same depth as before, and
+`canvas_update` stays at 336 B.
 
 ### 12.3 Power
 

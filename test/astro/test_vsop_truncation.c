@@ -125,13 +125,13 @@ static void prv_load_series(const PrvResource *resource, unsigned planet, PrvSer
     for (unsigned power = 0; power < 6; ++power) {
       const uint8_t *entry = resource->data + resource->ephemeris.directory_offset +
         ((planet * 3u + axis) * 6u + power) * DIRECTORY_ENTRY_SIZE;
-      unsigned count = u16(entry + 4);
-      assert(u16(entry + 6) == count);  // --full-vsop stores every term as doubles.
+      unsigned count = bytes_u16(entry + 4);
+      assert(bytes_u16(entry + 6) == count);  // --full-vsop stores every term as doubles.
       series->counts[axis][power] = count;
       series->terms[axis][power] = calloc(count ? count : 1, sizeof(PrvTerm));
       assert(series->terms[axis][power]);
       for (unsigned i = 0; i < count; ++i) {
-        const uint8_t *term = resource->data + u32(entry) + i * WIDE_TERM_SIZE;
+        const uint8_t *term = resource->data + bytes_u32(entry) + i * WIDE_TERM_SIZE;
         series->terms[axis][power][i] = (PrvTerm){f64(term), f64(term + 8), f64(term + 16),
                                                   0, 0, 0, 0};
       }

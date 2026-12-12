@@ -1,11 +1,11 @@
 #include "settings.h"
 
 #include "../logging.h"
+#include "persist_keys.h"
 
 #include <stddef.h>
 #include <string.h>
 
-#define SETTINGS_KEY 1
 #define SETTINGS_VERSION 1
 
 static Settings defaults(void) {
