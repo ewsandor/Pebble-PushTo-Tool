@@ -902,7 +902,7 @@ static NOINLINE void debug_log_satellite(void) {
     return;
   }
   double jd_utc = astro_julian_day(now);
-  char age[12], elevation[12], azimuth[12] = "-";
+  char age[16], elevation[24], azimuth[24] = "-";
   int tenths = (int)((jd_utc - elements.epoch_jd_utc) * 240.0 + 0.5);
   snprintf(age, sizeof(age), "%d.%d", tenths / 10, abs(tenths) % 10);
   snprintf(elevation, sizeof(elevation), "-");

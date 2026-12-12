@@ -198,7 +198,10 @@ jobs:
       - name: Tool tests
         run: python3 -m unittest discover -s test/tools -v
       - name: Companion tests
-        run: node test/pkjs/companion.test.js
+        run: |
+          node test/pkjs/companion.test.js
+          node test/pkjs/catalog_blob.test.js
+          node test/pkjs/satellites.test.js
       - name: Install emulator test dependencies
         run: python3 -m pip install -r test/emulator/requirements.txt
       - name: Emulator runner tests

@@ -308,6 +308,8 @@ Run the host tests (Node.js is needed for the companion test):
 make -C test/astro
 python3 -m unittest discover -s test/tools -v
 node test/pkjs/companion.test.js   # includes catalog hiding, upgrade defaults and the settings page script
+node test/pkjs/catalog_blob.test.js   # phone catalog encoder against the builder
+node test/pkjs/satellites.test.js     # CelesTrak parser, element cache, refresh rules and blob encoders
 ```
 
 `make -C test/astro` includes the SGP4 satellite propagator (`test_sgp4`, full and
