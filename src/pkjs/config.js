@@ -23,7 +23,7 @@ function toggle(key, label, description) {
   return {type: 'toggle', messageKey: key, label: label, description: description};
 }
 
-/* page: {notice, catalogCredits, platform} supplied when the page opens. Items that depend on a
+/* page: {notice, catalogCredits, platform, favorites, favoritesLimit} supplied when the page opens. Items that depend on a
  * toggle carry an id and are shown only while it allows them (REVEALED_BY in index.js). */
 function buildConfig(page) {
   var credits = (page.catalogCredits || []).map(function(credit) {
@@ -59,6 +59,12 @@ function buildConfig(page) {
     description: 'Corrects elevation for the bending of light near the horizon. Uses the local ' +
       'weather temperature when available, otherwise 10 °C.'
   });
+  advancedItems.push({
+    type: 'toggle', id: 'advanced-filter-lists', messageKey: 'CFG_FILTER_LISTS',
+    label: 'Apply filters to Favorites and lists',
+    description: 'Favorites and catalogs that skip the filters (such as the Solar System) follow ' +
+      'the elevation and magnitude filters too.'
+  });
   displayItems.push(
     toggle('CFG_BANNER', 'Show object banner'),
     toggle('CFG_INVERT', 'Invert colors')
@@ -68,6 +74,20 @@ function buildConfig(page) {
   var config = [{type: 'heading', defaultValue: appName}];
   if (page.notice) config.push({type: 'text', defaultValue: page.notice});
   var catalogs = page.catalogCredits || [];
+  var favorites = page.favorites || [];
+  var favoritesItems = [{type: 'heading', defaultValue: 'Favorites'}];
+  if (favorites.length) {
+    favoritesItems.push({
+      type: 'checkboxgroup', messageKey: 'FAVORITES', label: 'Uncheck to remove',
+      options: favorites.map(escapeHtml), defaultValue: favorites.map(function() { return true; })
+    });
+    if (page.favoritesLimit && favorites.length > page.favoritesLimit) {
+      favoritesItems.push(note('favorites-limit-note',
+                               'This watch shows the first ' + page.favoritesLimit + '.'));
+    }
+  } else {
+    favoritesItems.push(note('favorites-empty', 'Hold Up on the watch to add the selected object.'));
+  }
   return config.concat([
     {type: 'section', items: [
       {type: 'heading', defaultValue: 'Catalogs'},
@@ -76,6 +96,7 @@ function buildConfig(page) {
        defaultValue: catalogs.map(function(credit) { return credit.default_shown !== false; })},
       note('catalogs-note', 'At least one catalog must stay on.')
     ]},
+    {type: 'section', items: favoritesItems},
     {type: 'section', items: [
       {type: 'heading', defaultValue: 'Filters'},
       toggle('CFG_MIN_ELEV_ENABLED', 'Skip objects below elevation'),

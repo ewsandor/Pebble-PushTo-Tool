@@ -48,6 +48,9 @@ def generate_resources():
          ['catalogs/catalogs.json'] + [os.path.join('catalogs', name) for name in catalog_files],
          ['--credits-json', 'resources/generated/catalog_credits.json',
           '--credits-md', 'CREDITS.md']),
+        ('tools/build_catalog_index.py', ['resources/generated/catalog_index.json'],
+         ['catalogs/catalogs.json', 'tools/build_catalogs.py'] +
+         [os.path.join('catalogs', name) for name in catalog_files], []),
         ('tools/build_ephemeris.py', ['resources/generated/ephemeris.bin'],
          ['ephemeris/minor_planets.csv'] +
          ['ephemeris/meeus/{}.csv'.format(name)

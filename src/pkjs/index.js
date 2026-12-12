@@ -4,7 +4,9 @@
 var Clay = require('@rebble/clay');
 var buildConfig = require('./config');
 var catalogCredits = require('../../resources/generated/catalog_credits.json');
+var catalogIndex = require('../../resources/generated/catalog_index.json');
 var createPhoneCatalogs = require('./catalog_phone').createPhoneCatalogs;
+var favoritesModule = require('./favorites');
 
 var SETTINGS_KEY = 'pebble-pushto-tool.settings.v1';
 var LAST_FIX_KEY = 'pebble-pushto-tool.lastGpsFix.v1';
@@ -19,7 +21,7 @@ var WATCH_KEYS = {
   maxMagnitudeEnabled: 'CFG_MAX_MAG_ENABLED', maxMagnitude: 'CFG_MAX_MAG',
   refraction: 'CFG_REFRACTION', redTint: 'CFG_TINT',
   flashlightEnabled: 'CFG_FLASHLIGHT_ENABLED', flashlightMinutes: 'CFG_FLASHLIGHT_MIN',
-  animations: 'CFG_ANIMATIONS'
+  animations: 'CFG_ANIMATIONS', filterLists: 'CFG_FILTER_LISTS'
 };
 /* The page shows 'manual' inverted, as "Use phone GPS"; storage keeps 'manual'. */
 var PHONE_KEYS = {manual: 'USE_GPS', latitude: 'LATITUDE', longitude: 'LONGITUDE', elevation: 'ELEVATION',
@@ -36,7 +38,7 @@ var LOCATION_SETTINGS = ['latitude', 'longitude', 'elevation'];
 var BOOLEAN_SETTINGS = [
   'showTime', 'showEvent', 'showMagnitude', 'useWeather', 'precision', 'banner',
   'inverted', 'minElevationEnabled', 'maxMagnitudeEnabled', 'refraction', 'redTint',
-  'flashlightEnabled', 'manual', 'animations', 'advanced'
+  'flashlightEnabled', 'manual', 'animations', 'advanced', 'filterLists'
 ];
 var ALLOWED = {
   labelMode: [0, 1, 2], flashlightMinutes: [1, 2, 5, 10]
@@ -58,6 +60,7 @@ var queue = [];
 var sending = false;
 var phoneCatalogs = null;
 var phoneMuted = false;
+var favorites = null;
 
 function defaults() {
   return {
@@ -65,7 +68,7 @@ function defaults() {
     precision: 0, banner: 1, inverted: 0,
     minElevationEnabled: 1, minElevation: 0, maxMagnitudeEnabled: 0, maxMagnitude: 8,
     refraction: 1, redTint: 1, flashlightEnabled: platform === 'emery' ? 1 : 0,
-    flashlightMinutes: 5, animations: 1, advanced: 0, catalogs: {}, manual: 0, latitude: 51.4778, longitude: -0.0015, elevation: 46
+    flashlightMinutes: 5, animations: 1, advanced: 0, filterLists: 0, catalogs: {}, manual: 0, latitude: 51.4778, longitude: -0.0015, elevation: 46
   };
 }
 
@@ -491,7 +494,8 @@ function settingsPageScript() {
     // Items shown only while a toggle is on (or, with off: true, off). Hidden items stay in
     // the page, so their values are still saved and come back when the toggle does.
     var REVEALED_BY = [
-      {toggle: 'ADVANCED', ids: ['advanced-precision', 'advanced-refraction']},
+      {toggle: 'ADVANCED', ids: ['advanced-precision', 'advanced-refraction',
+                                       'advanced-filter-lists']},
       {toggle: 'CFG_MIN_ELEV_ENABLED', ids: ['min-elevation']},
       {toggle: 'CFG_MAX_MAG_ENABLED', ids: ['max-magnitude']},
       {toggle: 'CFG_FLASHLIGHT_ENABLED', ids: ['flashlight-duration']},
@@ -571,6 +575,12 @@ function permissionNotice(state) {
   return '';
 }
 
+function shortTitles() {
+  var titles = {};
+  catalogCredits.forEach(function(credit) { titles[credit.id] = credit.short_title; });
+  return titles;
+}
+
 function showSettings() {
   var timeout = new Promise(function(resolve) { setTimeout(resolve, 2000, 'unknown'); });
   Promise.race([permissionState(), timeout]).then(function(state) {
@@ -581,7 +591,9 @@ function showSettings() {
     clay.config = buildConfig({
       notice: permissionNotice(state),
       catalogCredits: catalogCredits,
-      platform: platform
+      platform: platform,
+      favorites: favorites.pageItems(shortTitles()),
+      favoritesLimit: favoritesModule.limitFor(platform)
     });
     stored.CATALOGS = catalogCredits.map(function(credit) { return catalogShown(credit.id); });
     clay.meta.userData = {lastFix: lastFix};
@@ -656,6 +668,9 @@ function saveSettingsPage(response) {
   });
   var catalogChange = catalogChoicesFromPage(values.CATALOGS);
   if (catalogChange) changes.catalogs = catalogChange;
+  if (values.FAVORITES && !favorites.applyPage(values.FAVORITES.value)) {
+    console.log('Ignoring favorites: the list changed while the page was open');
+  }
   applyChanges(changes);
 }
 
@@ -666,6 +681,14 @@ Pebble.addEventListener('ready', function() {
   lastFix = readMigratedStorage(LAST_FIX_KEY, LEGACY_LAST_FIX_KEY);
   send({JS_READY: 1}, true);
   sendSettings();
+  // Favorites serve every platform. The watch asks for its list (FAV_REQUEST); nothing is pushed.
+  favorites = favoritesModule.createFavorites({
+    storage: localStorage,
+    index: catalogIndex,
+    send: function(message, done) { send(message, false, done); },
+    log: function(text) { console.log(text); }
+  });
+  favorites.remap();
   phoneCatalogs = PHONE_CATALOG_PLATFORMS.indexOf(platform) === -1 ? null : createPhoneCatalogs({
     storage: localStorage,
     send: function(message, done) { send(message, false, done); },
@@ -680,6 +703,11 @@ Pebble.addEventListener('ready', function() {
 Pebble.addEventListener('appmessage', function(event) {
   if (event.payload && event.payload.REQ_LOCATION) {
     requestLocation(event.payload.REQ_LOCATION === 2);
+  }
+  if (favorites && event.payload) {
+    var limit = favoritesModule.limitFor(platform);
+    if (event.payload.FAV_SET) favorites.onSet(event.payload.FAV_SET, limit);
+    if (event.payload.FAV_REQUEST) favorites.onRequest(limit);
   }
   if (phoneCatalogs && event.payload) {
     if (event.payload.CAT_REQUEST && !phoneMuted) phoneCatalogs.onRequest(event.payload.CAT_REQUEST);
@@ -713,9 +741,27 @@ function phoneCatalogsFromResponse(response) {
   return true;
 }
 
+/* Test hook: a settings-page response that holds {"favorites": [{"catalogId", "objectId"}]}
+ * replaces the favorites list; "mute": true also makes the phone ignore FAV_SET and FAV_REQUEST
+ * until a hook response without it (test/emulator/run.py). The settings page never produces one. */
+function favoritesFromResponse(response) {
+  var parsed;
+  try {
+    parsed = JSON.parse(decodeURIComponent(response));
+  } catch (error) {
+    return false;
+  }
+  if (!parsed || !Array.isArray(parsed.favorites)) return false;
+  favorites.replace(parsed.favorites);
+  favorites.mute(parsed.mute === true);
+  return true;
+}
+
 Pebble.addEventListener('showConfiguration', showSettings);
 
 Pebble.addEventListener('webviewclosed', function(event) {
   if (!event || !event.response) return;
-  if (!phoneCatalogsFromResponse(event.response)) saveSettingsPage(event.response);
+  var catalogsHook = phoneCatalogsFromResponse(event.response);
+  var favoritesHook = favoritesFromResponse(event.response);
+  if (!catalogsHook && !favoritesHook) saveSettingsPage(event.response);
 });

@@ -16,6 +16,10 @@ const TEST_CREDITS = [
    source: 'Test source', license: 'CC0-1.0'}
 ];
 const SETTINGS_KEY = 'pebble-pushto-tool.settings.v1';
+/* Stands for resources/generated/catalog_index.json, which only exists after a build. */
+const TEST_INDEX = {catalogs: [
+  {id: 100, slug: 'test', title: 'Test catalog', objects: [['A', 'Alpha'], ['B', 'Beta']]}
+]};
 
 /* preferences/weather_location instances: the current-location entry and a saved place. */
 function CURRENT(id) {
@@ -52,6 +56,7 @@ function startCompanion(storage, credits, withPlugins, platform = 'emery') {
     require(id) {
       if (id === '@rebble/clay') return FakeClay;
       if (id.startsWith('./')) return require(path.join(__dirname, '../../src/pkjs', id));
+      if (id.endsWith('catalog_index.json')) return TEST_INDEX;
       return credits;
     },
     setTimeout, clearTimeout,
@@ -203,6 +208,7 @@ function fakePage(shownCatalogs, advanced) {
   const items = {
     ADVANCED: new Item(advanced), CATALOGS: new Item(shownCatalogs),
     'advanced-precision': new Item('0'), 'advanced-refraction': new Item(true),
+    'advanced-filter-lists': new Item(false),
     'catalogs-note': new Item(''), 'last-fix': new Item(null),
     CFG_MIN_ELEV_ENABLED: new Item(true), 'min-elevation': new Item(0),
     CFG_MAX_MAG_ENABLED: new Item(false), 'max-magnitude': new Item(8),
@@ -254,6 +260,7 @@ async function main() {
     require(id) {
       if (id === '@rebble/clay') return FakeClay;
       if (id.startsWith('./')) return require(path.join(__dirname, '../../src/pkjs', id));
+      if (id.endsWith('catalog_index.json')) return TEST_INDEX;
       assert.equal(id, '../../resources/generated/catalog_credits.json');
       return TEST_CREDITS;
     },
@@ -538,7 +545,7 @@ async function main() {
   const layout = buildConfig({platform: 'emery', catalogCredits: TEST_CREDITS});
   const headings = layout.filter(item => item.type === 'section')
     .map(section => section.items[0].defaultValue);
-  assert.deepEqual(headings, ['Catalogs', 'Filters', 'Display', 'Backlight',
+  assert.deepEqual(headings, ['Catalogs', 'Favorites', 'Filters', 'Display', 'Backlight',
                               'Location', 'Advanced', 'About']);
   // Save comes before About; the catalog credits are collapsed.
   const order = layout.map(item => item.type === 'section' ? item.items[0].defaultValue : item.type);
@@ -567,7 +574,7 @@ async function main() {
   const clayPage = fakePage([true, false, true], false);
   fresh.fakes.clay.customFn.call(clayPage.config);
   clayPage.build();
-  const advancedIds = ['advanced-precision', 'advanced-refraction'];
+  const advancedIds = ['advanced-precision', 'advanced-refraction', 'advanced-filter-lists'];
   advancedIds.forEach(id => assert.equal(clayPage.items[id].visible, false, id));
   assert.equal(clayPage.items.ADVANCED.visible, true);
   clayPage.items.ADVANCED.set(true);
@@ -668,6 +675,7 @@ async function main() {
   }
 
   await weatherSelectionTests();
+  await require('./favorites.test.js').run();
   console.log('PebbleKit JS companion tests passed');
 }
 
