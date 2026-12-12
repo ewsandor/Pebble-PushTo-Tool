@@ -88,18 +88,34 @@ void catalog_sync_cancel(void) {
   stop();
 }
 
-bool catalog_sync_start(uint8_t index) {
+static bool request_blobs(uint8_t index, uint8_t mask) {
   uint16_t id;
   Request request = {0};
-  stop();
-  catalog_availability(index, &request.mask);
-  if (!catalog_entry(index, &id, NULL) || !request.mask) return false;
+  if (!mask || !catalog_entry(index, &id, NULL)) return false;
   request.id = id;
+  request.mask = mask;
   if (!send(MESSAGE_KEY_CAT_REQUEST, &request, sizeof(request))) return false;
   s.id = request.id;
   s.mask = request.mask;
   arm();
   return true;
+}
+
+bool catalog_sync_start(uint8_t index) {
+  uint8_t mask = 0;
+  stop();
+  catalog_availability(index, &mask);
+  return request_blobs(index, mask);
+}
+
+bool catalog_sync_elements(uint8_t index) {
+  if (!catalog_elements_due(index)) return false;  // leaves a transfer in flight alone
+  stop();
+  return request_blobs(index, 0x02);
+}
+
+bool catalog_sync_active(void) {
+  return s.id != 0;
 }
 
 // Each handler answers the phone, then ends the transfer if it cannot go on.
@@ -174,6 +190,8 @@ void catalog_sync_init(CatalogSyncDone done, void (*directory_changed)(void)) {
 }
 void catalog_sync_deinit(void) {}
 bool catalog_sync_start(uint8_t index) { (void)index; return false; }
+bool catalog_sync_elements(uint8_t index) { (void)index; return false; }
+bool catalog_sync_active(void) { return false; }
 void catalog_sync_cancel(void) {}
 bool catalog_sync_process(DictionaryIterator *iterator) { (void)iterator; return false; }
 

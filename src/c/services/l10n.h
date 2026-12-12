@@ -46,10 +46,11 @@ typedef enum {
   STR_TYPE_MOON,
   STR_TYPE_VARIABLE_STAR,
   STR_TYPE_MULTIPLE_STAR,
+  STR_TYPE_SATELLITE,
   STR_COUNT,
 } StringId;
 
-#define L10N_OBJECT_TYPE_COUNT 16
+#define L10N_OBJECT_TYPE_COUNT 17
 
 const char *l10n(StringId id);
 // Label of an object type code; "" for an unknown code.

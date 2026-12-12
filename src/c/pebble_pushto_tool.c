@@ -18,6 +18,7 @@
 #include <locale.h>
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define DEG "\xc2\xb0"
@@ -102,6 +103,13 @@ static uint8_t s_catalog_index;
 static uint8_t s_cursor_index;
 static int8_t s_cursor_direction;
 static AppTimer *s_load_timer;
+// Satellites (#106): the timer that asks for blob 1 once an object stayed current for
+// LOAD_HOLD_MS, and whether that request is in flight.
+static AppTimer *s_elements_timer;
+static bool s_elements_busy;
+#if defined(ASTRO_DEBUG)
+static bool s_elements_requested;  // a request was sent since the object changed
+#endif
 static bool s_loading_banner;
 static uint16_t s_object_index;
 static bool s_object_valid;
@@ -874,6 +882,81 @@ static void schedule_prefetch(void) {
   if (!s_prefetch_timer) ASTRO_LOG(APP_LOG_LEVEL_ERROR, "Could not schedule prefetch");
 }
 
+#if defined(ASTRO_DEBUG)
+// Hundredths of a degree as "-12.34" (APP_LOG has no %f).
+static void format_centideg(char *out, size_t size, double degrees) {
+  int centi = (int)(degrees * 100.0 + (degrees < 0 ? -0.5 : 0.5));
+  snprintf(out, size, "%s%d.%02d", centi < 0 ? "-" : "", abs(centi) / 100, abs(centi) % 100);
+}
+
+/* Debug stub for #106: proves that the elements arrived and decode, with one propagation at the
+ * current time. The SGP4 state is static (in catalog.c), not on the stack. */
+static NOINLINE void debug_log_satellite(void) {
+  AstroSatElements elements;
+  AstroObserver observer;
+  AstroBodyPosition position;
+  AstroHorizontal horizontal;
+  time_t now = time(NULL);
+  if (!clock_valid(now) || !s_object_valid || s_catalog.provider != CATALOG_SATELLITE ||
+      !catalog_satellite_elements(&s_catalog, s_object.element_index, &elements)) {
+    return;
+  }
+  double jd_utc = astro_julian_day(now);
+  char age[12], elevation[12], azimuth[12] = "-";
+  int tenths = (int)((jd_utc - elements.epoch_jd_utc) * 240.0 + 0.5);
+  snprintf(age, sizeof(age), "%d.%d", tenths / 10, abs(tenths) % 10);
+  snprintf(elevation, sizeof(elevation), "-");
+  if (location_observer(&observer) &&
+      catalog_apparent(&s_catalog, &s_object, NULL, astro_julian_tt(jd_utc), &position) &&
+      astro_horizontal(jd_utc, &observer, &position.equatorial, s_settings.refraction,
+                       temperature_c(now), &horizontal)) {
+    format_centideg(elevation, sizeof(elevation), horizontal.elevation_deg);
+    format_centideg(azimuth, sizeof(azimuth), horizontal.azimuth_deg);
+  }
+  APP_LOG(APP_LOG_LEVEL_INFO, "SAT %s age=%sh req=%d el=%s az=%s", s_object.id, age,
+          s_elements_requested ? 1 : 0, elevation, azimuth);
+}
+#endif
+
+// The current satellite stayed current for LOAD_HOLD_MS: ask for blob 1 if it is missing or
+// changed. One request at a time; a failed one is retried only after the next object or
+// directory change (schedule_elements).
+static NOINLINE void elements_hold_done(void *context) {
+  (void)context;
+  s_elements_timer = NULL;
+  if (!s_object_valid || s_catalog.provider != CATALOG_SATELLITE || s_elements_busy ||
+      s_load_timer || catalog_sync_active()) {
+    return;
+  }
+  if (catalog_sync_elements(s_catalog_index)) {
+    s_elements_busy = true;
+#if defined(ASTRO_DEBUG)
+    s_elements_requested = true;
+    APP_LOG(APP_LOG_LEVEL_INFO, "SAT req %d", 0x02);
+#endif
+  }
+#if defined(ASTRO_DEBUG)
+  debug_log_satellite();
+#endif
+}
+
+static void schedule_elements(void) {
+  if (!catalog_phone_supported() || !astro_satellites_supported()) return;
+  cancel_timer(&s_elements_timer);
+  if (!s_object_valid || s_catalog.provider != CATALOG_SATELLITE) return;
+  s_elements_timer = app_timer_register(LOAD_HOLD_MS, elements_hold_done, NULL);
+}
+
+// A blob-1 transfer ended (it was not a catalog load).
+static void elements_ended(CatalogStatus status) {
+  s_elements_busy = false;
+#if defined(ASTRO_DEBUG)
+  if (status == CATALOG_OK) debug_log_satellite();
+#else
+  (void)status;
+#endif
+}
+
 static void activate_object(const ObjectSearch *selection) {
   s_object_index = selection->index;
   s_object = selection->object;
@@ -885,6 +968,10 @@ static void activate_object(const ObjectSearch *selection) {
   calculate_position(false);
   schedule_event();
   schedule_prefetch();
+#if defined(ASTRO_DEBUG)
+  s_elements_requested = false;
+#endif
+  schedule_elements();
 }
 
 static SearchStatus select_catalog(uint8_t catalog_index, bool filter_new,
@@ -1016,7 +1103,9 @@ static void hide_loading_banner(void) {
 static void cancel_load(void) {
   if (!catalog_phone_supported()) return;
   cancel_timer(&s_load_timer);
+  cancel_timer(&s_elements_timer);
   catalog_sync_cancel();
+  s_elements_busy = false;
   hide_loading_banner();
 }
 
@@ -1054,7 +1143,8 @@ static void load_ended(CatalogStatus status) {
 
 static void catalog_loaded(uint16_t id, CatalogStatus status) {
   (void)id;
-  load_ended(status);
+  if (s_elements_busy) elements_ended(status);
+  else load_ended(status);
 }
 
 static void load_hold_done(void *context) {
@@ -1073,6 +1163,7 @@ static void directory_changed(void) {
     s_cursor_index = visibility_step((uint8_t)(catalog_count() - 1), 1);
     open_catalog(false);
   }
+  schedule_elements();  // blob 1 may have changed
 }
 
 static void cycle_catalog(int direction) {
@@ -1080,10 +1171,16 @@ static void cycle_catalog(int direction) {
   if (!s_catalogs_ready) return;
   cancel_load();
   uint8_t next = visibility_step(s_cursor_index, direction);
-  if (next == s_cursor_index) return;
+  if (next == s_cursor_index) {
+    schedule_elements();
+    return;
+  }
   s_cursor_index = next;
   s_cursor_direction = (int8_t)direction;
-  if (next == s_catalog_index) return;  // back on the open catalog: nothing to load
+  if (next == s_catalog_index) {  // back on the open catalog: nothing to load
+    schedule_elements();
+    return;
+  }
   CacheState state = catalog_phone_supported() ? catalog_availability(next, NULL) : CACHE_FRESH;
   if (state == CACHE_FRESH) {
     open_catalog(false);
@@ -1449,6 +1546,7 @@ static void deinit(void) {
   }
   if (catalog_phone_supported()) {
     cancel_timer(&s_load_timer);
+    cancel_timer(&s_elements_timer);
     catalog_sync_deinit();
   }
   cancel_timer(&s_event_timer);

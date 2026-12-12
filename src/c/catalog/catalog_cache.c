@@ -209,6 +209,14 @@ int catalog_dir_apply(const uint8_t *data, size_t length) {
   return changed;
 }
 
+/* A blob is current when it is complete and its length and checksum match the directory entry
+ * (read into s.entry by the caller). */
+static bool blob_current(const SlotHeader *h, uint8_t blob) {
+  return ((h->complete >> blob) & 1) && h->length[blob] == s.entry.length[blob] &&
+         h->checksum[blob] == s.entry.checksum[blob];
+}
+
+// Freshness is judged on blob 0 alone: the second blob never makes an openable catalog stale.
 CacheState catalog_dir_state(uint8_t index, uint8_t *wanted) {
   static const SlotHeader none;
   uint8_t want = 0;
@@ -216,15 +224,17 @@ CacheState catalog_dir_state(uint8_t index, uint8_t *wanted) {
   if (index < s.dir_count && dir_read(index)) {
     uint8_t slot = find_slot(s.entry.id);
     if (slot != NO_SLOT) h = &s.slot[slot];
-    for (uint8_t blob = 0; blob < CATALOG_BLOBS; ++blob) {
-      if (s.entry.length[blob] && (!((h->complete >> blob) & 1) ||
-          h->length[blob] != s.entry.length[blob] || h->checksum[blob] != s.entry.checksum[blob])) {
-        want |= (uint8_t)(1u << blob);
-      }
-    }
+    if (s.entry.length[0] && !blob_current(h, 0)) want = 1;
   }
   if (wanted) *wanted = want;
   return !(h->complete & 1) ? CACHE_MISSING : want ? CACHE_STALE : CACHE_FRESH;
+}
+
+bool catalog_dir_extra_due(uint8_t index) {
+  if (index >= s.dir_count || !dir_read(index) || !s.entry.length[1]) return false;
+  uint8_t slot = find_slot(s.entry.id);
+  // Only into an existing, complete slot: a blob 1 alone never creates or replaces a slot.
+  return slot != NO_SLOT && (s.slot[slot].complete & 1) && !blob_current(&s.slot[slot], 1);
 }
 
 bool catalog_cache_info(uint16_t id, CatalogCacheInfo *info) {
@@ -387,6 +397,7 @@ CacheState catalog_dir_state(uint8_t index, uint8_t *wanted) {
   (void)index; (void)wanted;
   return CACHE_MISSING;
 }
+bool catalog_dir_extra_due(uint8_t index) { (void)index; return false; }
 bool catalog_cache_info(uint16_t id, CatalogCacheInfo *info) {
   (void)id; (void)info;
   return false;

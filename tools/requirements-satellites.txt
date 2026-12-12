@@ -1,0 +1,6 @@
+# tools/measure_satellite_age_error.py (SGP4 element-age error, issue #106).
+# test/astro/test_sgp4_sweep.py also uses sgp4 when it is installed.
+sgp4==2.25
+skyfield==1.55
+numpy==2.5.3
+jplephem==2.24

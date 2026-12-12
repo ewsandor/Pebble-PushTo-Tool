@@ -32,12 +32,15 @@ function toHex(bytes) {
 }
 
 /* services: {storage: localStorage-like, send(message, done(ok)), log(text), later(fn, ms)
- * returning a cancel function}. */
+ * returning a cancel function, onElementsRequest() called when the watch asks for blob 1 of the
+ * satellite catalog (optional)}. The satellite catalog is not stored here: satellites.js keeps
+ * the elements and installs the catalog with setSatellite(). */
 function createPhoneCatalogs(services) {
   var store = load();
   var transfers = [];
   var active = null;
   var lastError = null;
+  var satellite = null;
 
   function load() {
     try {
@@ -53,9 +56,21 @@ function createPhoneCatalogs(services) {
 
   function validId(id) { return typeof id === 'number' && id >= MIN_ID && id <= MAX_ID && id % 1 === 0; }
 
+  /* What the directory and the transfers need to know about a catalog, whichever kind:
+   * {provider, flags, shortTitle, length: [blob 0, blob 1], checksum: [..], bytes(index)}. */
+  function describe(id) {
+    if (satellite && satellite.id === id) return satellite;
+    var item = store.items[id];
+    if (!item) return null;
+    return {provider: item.provider, flags: item.flags, shortTitle: item.shortTitle,
+            length: [item.length, 0], checksum: [item.checksum, 0],
+            bytes: function(index) { return index === 0 ? fromHex(item.hex) : null; }};
+  }
+
   /* Adds or replaces a catalog from its CSV text. Returns an error text, or '' if stored. */
   function add(id, csv) {
     if (!validId(id)) return 'catalog id must be 0x8000 to 0xFFFF';
+    if (satellite && satellite.id === id) return 'catalog id is reserved';
     var made;
     try {
       made = blob.encodeCatalog(csv);
@@ -83,16 +98,51 @@ function createPhoneCatalogs(services) {
     save();
   }
 
+  /* The directory holds at most MAX_ENTRIES (the watch drops a longer one whole): the satellite
+   * catalog first in line, then stored catalogs in order. */
+  function directoryIds() {
+    var room = MAX_ENTRIES - (satellite ? 1 : 0);
+    return store.order.slice(0, room).concat(satellite ? [satellite.id] : []);
+  }
+
   function directoryBytes() {
-    var out = [store.order.length];
-    store.order.forEach(function(id) {
-      var item = store.items[id];
+    var list = directoryIds();
+    var out = [list.length];
+    list.forEach(function(id) {
+      var item = describe(id);
       var title = blob.utf8(item.shortTitle).slice(0, TITLE_BYTES - 1);
       while (title.length < TITLE_BYTES) title.push(0);
-      out = out.concat(le(id, 2), [item.provider, item.flags], le(item.length, 4), le(0, 4),
-                       le(item.checksum, 4), le(0, 4), title);
+      out = out.concat(le(id, 2), [item.provider, item.flags], le(item.length[0], 4),
+                       le(item.length[1], 4), le(item.checksum[0], 4), le(item.checksum[1], 4), title);
     });
     return out;
+  }
+
+  /* Installs or replaces the satellite catalog. entry: {id, provider, flags, shortTitle,
+   * blobs: [blob 0 bytes, blob 1 bytes or null]}. The directory is sent only when the catalog
+   * appears or a checksum changes, and not at all when `quiet`. */
+  function setSatellite(entry, quiet) {
+    var checksum = entry.blobs.map(function(bytes) { return bytes ? blob.fnv1a(bytes) : 0; });
+    var changed = !satellite || satellite.checksum[0] !== checksum[0] ||
+      satellite.checksum[1] !== checksum[1] || satellite.shortTitle !== entry.shortTitle;
+    if (store.items[entry.id]) remove(entry.id);
+    satellite = {
+      id: entry.id, provider: entry.provider, flags: entry.flags, shortTitle: entry.shortTitle,
+      length: entry.blobs.map(function(bytes) { return bytes ? bytes.length : 0; }),
+      checksum: checksum,
+      bytes: function(index) { return entry.blobs[index]; }
+    };
+    if (changed && !quiet) sendDirectory();
+  }
+
+  /* Takes the satellite catalog out of the directory and drops its pending transfers. */
+  function removeSatellite(quiet) {
+    if (!satellite) return;
+    var id = satellite.id;
+    satellite = null;
+    transfers = transfers.filter(function(item) { return item.id !== id; });
+    if (active && active.id === id) finish('catalog removed');
+    if (!quiet) sendDirectory();
   }
 
   function sendDirectory() {
@@ -101,10 +151,10 @@ function createPhoneCatalogs(services) {
 
   /* The messages of one blob: BEGIN, every CHUNK, END; each is acked with `next`. */
   function steps(id, index) {
-    var item = store.items[id];
-    var data = fromHex(item.hex);
+    var item = describe(id);
+    var data = item.bytes(index);
     var list = [{message: {CAT_BEGIN: [].concat(le(id, 2), [index], le(data.length, 4),
-                                              le(item.checksum, 4))}, next: 0}];
+                                              le(item.checksum[index], 4))}, next: 0}];
     var chunks = Math.ceil(data.length / CHUNK_BYTES);
     for (var seq = 0; seq < chunks; ++seq) {
       list.push({message: {CAT_CHUNK: le(seq, 2).concat(data.slice(seq * CHUNK_BYTES,
@@ -140,18 +190,35 @@ function createPhoneCatalogs(services) {
     transmit();
   }
 
-  /* CAT_REQUEST: [id lo, id hi, blob mask]. */
+  function unavailable(id, index) {
+    services.send({CAT_END: [].concat(le(id, 2), [index, STATUS_UNAVAILABLE], le(0, 2))}, function() {});
+  }
+
+  function queued(id, index) {
+    return (active && active.id === id && active.blob === index) ||
+      transfers.some(function(item) { return item.id === id && item.blob === index; });
+  }
+
+  /* CAT_REQUEST: [id lo, id hi, blob mask]. Bit 0 asks for blob 0, bit 1 for blob 1; both may be
+   * set. A blob the phone does not have is answered with END status 7. */
   function onRequest(bytes) {
     if (!bytes || bytes.length < 3) return;
     var id = bytes[0] | (bytes[1] << 8), mask = bytes[2];
-    if (!store.items[id]) {
-      services.send({CAT_END: [].concat(le(id, 2), [0, STATUS_UNAVAILABLE], le(0, 2))}, function() {});
+    var item = describe(id);
+    var isSatellite = !!satellite && satellite.id === id;
+    if (isSatellite && (mask & 2) && services.onElementsRequest) services.onElementsRequest();
+    if (!item) {
+      unavailable(id, (mask & 1) ? 0 : 1);
       return;
     }
-    if (active && active.id === id) return;
-    if (transfers.some(function(item) { return item.id === id; })) return;
-    transfers.push({id: id, blob: 0, steps: steps(id, 0)});
-    if (!(mask & 1)) transfers.pop();
+    [0, 1].forEach(function(index) {
+      if (!(mask & (1 << index)) || queued(id, index)) return;
+      if (!item.length[index]) {
+        unavailable(id, index);
+        return;
+      }
+      transfers.push({id: id, blob: index, steps: steps(id, index)});
+    });
     run();
   }
 
@@ -171,7 +238,8 @@ function createPhoneCatalogs(services) {
 
   return {add: add, remove: remove, clear: clear, sendDirectory: sendDirectory, onRequest: onRequest,
           onAck: onAck, directoryBytes: directoryBytes, error: function() { return lastError; },
-          count: function() { return store.order.length; }};
+          count: function() { return directoryIds().length; }, setSatellite: setSatellite,
+          removeSatellite: removeSatellite};
 }
 
 module.exports = {createPhoneCatalogs: createPhoneCatalogs};

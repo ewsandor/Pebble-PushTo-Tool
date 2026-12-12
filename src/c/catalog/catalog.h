@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../astro/ephemeris.h"
+#include "../astro/sgp4.h"
 #include "catalog_cache.h"
 
 #include <pebble.h>
@@ -8,7 +9,7 @@
 typedef enum {
   CATALOG_FIXED = 0,
   CATALOG_SOLAR_SYSTEM = 1,
-  // Reserved for satellites (#106): accepted only where astro_satellites_supported() is true.
+  // Satellites (#106): accepted only where astro_satellites_supported() is true.
   CATALOG_SATELLITE = 2,
 } CatalogProvider;
 
@@ -39,7 +40,8 @@ typedef struct {
   uint8_t flags;
   uint8_t source;
   CatalogProvider provider;
-  // Length of the optional second blob of a phone catalog (satellite elements); 0 = none.
+  // Length of the optional second blob of a phone catalog (satellite elements) when the catalog
+  // was opened; 0 = none. Reads through catalog_extra_read see later changes.
   uint32_t extra_length;
   char title[40];
   char short_title[24];
@@ -59,9 +61,15 @@ typedef struct {
   bool magnitude_known;
   AstroBodyKind body_kind;
   uint8_t body_index;
+  // Satellites: index of the object's ElementRecord in blob 1 (catalog_satellite_elements).
+  uint16_t element_index;
   uint8_t type;
   bool type_hidden;
 } CatalogObject;
+
+// Object type of every record of a satellite catalog (DESIGN §8.3). Outside the 16-bit
+// hidden_types mask, so never hidden.
+#define CATALOG_OBJECT_TYPE_SATELLITE 16
 
 /* Whether this platform holds catalogs from the phone (DESIGN §8.8). The CATALOG_PHONE platform
  * list in wscript decides; app code asks here, not with the macro, so the compiler drops the
@@ -84,16 +92,29 @@ bool catalog_is_phone(uint8_t index);
 // Short title of a phone catalog from the directory (valid until the next catalog call);
 // "" for a built-in catalog.
 const char *catalog_short_title(uint8_t index);
-// Whether a phone catalog can be opened from the cache, and which blobs a fetch must bring
-// (bit per blob). Built-in catalogs are always fresh.
+// Whether a phone catalog can be opened from the cache, judged on blob 0 alone, and whether a
+// fetch must bring it (`wanted` 1, else 0). Built-in catalogs are always fresh.
 CacheState catalog_availability(uint8_t index, uint8_t *wanted);
-// Reads from the second blob of an open phone catalog.
+// Whether the phone catalog at `index` has a second blob (satellite elements) that the cache
+// lacks or that differs from the directory.
+bool catalog_elements_due(uint8_t index);
+// Reads from the second blob of an open phone catalog, as it is cached now.
 bool catalog_extra_read(const Catalog *catalog, uint32_t offset, void *buffer, size_t length);
 // Permanent ID and flags from the directory entry alone; much cheaper than catalog_open.
 bool catalog_entry(uint8_t index, uint16_t *id, uint8_t *flags);
 // True if the catalog header says not to print the label of this object type.
 bool catalog_type_hidden(const Catalog *catalog, uint8_t type);
 bool catalog_object(const Catalog *catalog, uint16_t index, CatalogObject *object);
+/* Elements of one satellite from blob 1: checks the blob header (magic, version, record size,
+ * count), the index and the VALID flag, and converts the fixed-point record (DESIGN §8.3).
+ * False where satellites are not supported, for a catalog that is not a satellite catalog, and
+ * for any record that is absent or invalid. */
+bool catalog_satellite_elements(const Catalog *catalog, uint16_t element_index,
+                                AstroSatElements *out);
+/* The conversion alone: one 40-byte ElementRecord to elements. False if VALID is not set or a
+ * value is out of range. */
+bool catalog_satellite_decode(const uint8_t record[40], AstroSatElements *out);
+// Positions of satellites are not computed (#107); only debug builds do, to exercise the data.
 bool catalog_apparent(const Catalog *catalog, const CatalogObject *object,
                       const AstroEphemeris *ephemeris, double jd_tt,
                       AstroBodyPosition *position);

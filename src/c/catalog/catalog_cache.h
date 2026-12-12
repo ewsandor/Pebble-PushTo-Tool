@@ -69,8 +69,12 @@ const char *catalog_dir_title(uint8_t index);
 // Replaces the directory with the CAT_DIRECTORY payload [count, entries...]. Writes only the
 // entries that changed. Negative: rejected, nothing changed; 0: no change; positive: changed.
 int catalog_dir_apply(const uint8_t *data, size_t length);
-// Cache state of entry `index`; `wanted` gets the blobs that must be fetched (bit per blob).
+// Cache state of entry `index`, judged on blob 0 alone (a changed blob 1 never makes a catalog
+// stale); `wanted` gets 1 when blob 0 must be fetched, else 0.
 CacheState catalog_dir_state(uint8_t index, uint8_t *wanted);
+// Whether entry `index` has a blob 1 (satellite elements) that is not cached or differs from the
+// directory, in a slot whose blob 0 is complete.
+bool catalog_dir_extra_due(uint8_t index);
 
 // The complete copy of a catalog, whatever its checksum; counts as a use for replacement.
 bool catalog_cache_info(uint16_t id, CatalogCacheInfo *info);

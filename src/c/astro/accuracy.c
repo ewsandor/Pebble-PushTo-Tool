@@ -4,6 +4,7 @@
 
 #define EARTH_RADIUS_M 6371000.0
 #define AU_M 149597870700.0
+#define AU_KM 149597870.7
 #define MAX_LOCATION_M 100000.0
 #define ZENITH_LIMIT_DEG 89.0
 #define MIN_REFRESH_MS 1000.0
@@ -24,7 +25,13 @@
  * test_accuracy.py (Sun 0.009872, planets 0.009757, minor 0.010179, Pluto 0.009480, fixed
  * 0.010370, Moon 0.004859 deg) plus the full-build constant for the path. The omitted terms are
  * deterministic, so the sampled maxima sit close to the analytic maxima and 10% covers the gap;
- * the sum is a strict bound on the error against the truth. */
+ * the sum is a strict bound on the error against the truth.
+ * Satellites (both builds): the neglected aberration of the satellite's motion relative to the
+ * observer, at most 0.0015 deg (sgp4.h), plus the neglected polar motion (about 10 m of observer
+ * position, 0.0014 deg at 400 km). TEME is the true equator of date and the equation of the
+ * equinoxes cancels in H = GAST + lon - RA, so the low-memory build adds nothing; the SGP4 code
+ * itself is within 3e-6 km of the reference. Element age is a separate term (below). */
+#define ALGO_SATELLITE 0.003
 #if defined(ASTRO_LOW_MEMORY)
 #define ALGO_FIXED 0.01225
 #define ALGO_SUN 0.0117
@@ -50,6 +57,7 @@ double astro_error_algorithm_deg(AstroPath path) {
     case ASTRO_PATH_MOON: return ALGO_MOON;
     case ASTRO_PATH_PLUTO: return ALGO_PLUTO;
     case ASTRO_PATH_MINOR: return ALGO_MINOR;
+    case ASTRO_PATH_SATELLITE: return ALGO_SATELLITE;
   }
   return ALGO_MINOR;
 }
@@ -74,6 +82,7 @@ static double prv_nonnegative(double value) {
  *    err/age^2 was 4.84e-7 (Ceres, x1.25 margin); it is 4.3e-7 at 5 d and 4.8e-7 at 45 d
  *    (0.00098 deg), so the quadratic shape holds. The same method over 60/120/180 d reproduces
  *    the earlier 60-day fit (5.4e-7);
+ *  - satellite element age: astro_satellite_element_error_deg(age, range) (below);
  *  - location: tilt of the local vertical, acc/R_earth rad, plus parallax acc/distance rad;
  *  - refraction (elevation only): 10% of the Saemundsson value plus 0.003 deg;
  *  - time: ASTRO_CLOCK_ERROR_S times the axis rate.
@@ -87,6 +96,8 @@ void astro_error_estimate(const AstroErrorInput *in, AstroError *out) {
   if (in->path == ASTRO_PATH_MINOR) {
     double age = prv_nonnegative(in->element_age_days);
     sky += ASTRO_ELEMENT_DRIFT_DEG_PER_DAY2 * age * age;
+  } else if (in->path == ASTRO_PATH_SATELLITE) {
+    sky += astro_satellite_element_error_deg(in->element_age_days, in->distance_au * AU_KM);
   }
   double location_rad = location_m / EARTH_RADIUS_M;
   if (in->distance_au > 0) {
@@ -100,6 +111,26 @@ void astro_error_estimate(const AstroErrorInput *in, AstroError *out) {
     out->el_deg += 0.1 * prv_refraction_deg(in->elevation_deg) + 0.003;
   }
   out->az_deg = sky / cos_el + ASTRO_CLOCK_ERROR_S * prv_nonnegative(in->rate_az_deg_s);
+}
+
+/* SGP4 element-age error (issue #106). Method: CelesTrak serves only current elements, so the
+ * 2026-12-11 element sets of the ISS (25544) and HST (20580) were propagated backward 0.25 to
+ * 14 days (python sgp4, which sgp4.c matches to 3e-6 km) and compared with JPL Horizons, whose
+ * TLE-based trajectories join the published element sets near their own epochs (about 1 km).
+ * 4020 geocentric vectors (200-min windows, 1-min steps) and 2770 airless az/el samples of passes
+ * at Greenwich and Kitt Peak. Error is mostly along-track and grows about as age^2 (max ISS
+ * 1.2 km at 4 d, 21 km at 10 d; HST 4.0 km at 5 d, 36 km at 14 d). The envelope
+ * e = 1 + 1 * age + 0.3 * age^2 km keeps every point at or below 0.67 of it (1.5x margin) and its
+ * angle, atan(e / range), every topocentric point. E0 = 1 km stands for the SGP4 error at epoch,
+ * which a TLE-based reference cannot measure. Backward propagation stands in for forward; no
+ * margin covers manoeuvres. Data and script: test/astro/data/satellites,
+ * tools/measure_satellite_age_error.py. */
+double astro_satellite_element_error_deg(double age_days, double range_km) {
+  double age = fabs(age_days);
+  double range = range_km >= ASTRO_SAT_MIN_RANGE_KM ? range_km : ASTRO_SAT_MIN_RANGE_KM;
+  double e_km = ASTRO_SAT_ERROR_E0_KM + ASTRO_SAT_ERROR_A_KM_PER_DAY * age +
+                ASTRO_SAT_ERROR_B_KM_PER_DAY2 * age * age;
+  return atan2(e_km, range) / ASTRO_DEG;
 }
 
 /* Rounds an error bound up to a fixed 1-2.5-5 series so the shown value is still an upper bound

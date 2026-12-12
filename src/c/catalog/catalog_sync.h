@@ -10,8 +10,14 @@
 typedef void (*CatalogSyncDone)(uint16_t catalog_id, CatalogStatus status);
 void catalog_sync_init(CatalogSyncDone done, void (*directory_changed)(void));
 void catalog_sync_deinit(void);
-// Asks the phone for the blobs of the phone catalog at catalog index `index` that the cache lacks.
+// Asks the phone for blob 0 of the phone catalog at catalog index `index` if the cache lacks it
+// or it is stale; false if there is nothing to fetch. Never asks for blob 1.
 bool catalog_sync_start(uint8_t index);
+// Asks for blob 1 (satellite elements, request mask 0x02) of that catalog if catalog_elements_due;
+// false if not due. Ends through `done` like catalog_sync_start; both stop a transfer in flight.
+bool catalog_sync_elements(uint8_t index);
+// Whether a transfer is in flight.
+bool catalog_sync_active(void);
 // Stops the transfer without calling `done`; what was written stays incomplete and unused.
 void catalog_sync_cancel(void);
 // Handles the CAT_* keys of an incoming message; true if it had any.

@@ -45,6 +45,7 @@ const char *l10n(StringId id) {
     [STR_TYPE_MOON] = "Moon",
     [STR_TYPE_VARIABLE_STAR] = "Variable star",
     [STR_TYPE_MULTIPLE_STAR] = "Multiple star",
+    [STR_TYPE_SATELLITE] = "Satellite",
   };
   return (unsigned)id < STR_COUNT ? english[id] : "";
 }
