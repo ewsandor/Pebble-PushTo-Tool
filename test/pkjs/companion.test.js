@@ -35,7 +35,7 @@ function READINGS(pairs) {
 }
 
 /* A companion with its own storage; returns what the tests need to drive it. */
-function startCompanion(storage, credits, withPlugins, platform = 'emery') {
+function startCompanion(storage, credits, withPlugins, platform = 'emery', extras = {}) {
   const listeners = {};
   const sent = [];
   const fakes = {subscriptions: [], gps: []};
@@ -67,6 +67,7 @@ function startCompanion(storage, credits, withPlugins, platform = 'emery') {
       sendAppMessage(message, success) { sent.push(message); success(); }
     }
   };
+  Object.assign(context, extras);
   if (withPlugins) {
     context.navigator.geolocation = {
       getCurrentPosition(success, failure, options) { fakes.gps.push({success, failure, options}); }
@@ -220,6 +221,100 @@ function fakePage(shownCatalogs, advanced) {
     getItemByMessageKey(key) { return items[key]; }
   };
   return {items, config, Item, build() { afterBuild.forEach(fn => fn()); }};
+}
+
+/* Satellites (#106): settings, page, triggers, platforms. */
+async function satelliteTests() {
+  const ISS = fs.readFileSync(path.join(__dirname, 'fixtures', 'celestrak_iss_2026-12-12.json'), 'utf8');
+  const requests = [];
+  class FakeXhr {
+    open(method, url) { this.url = url; this.method = method; }
+    send() { requests.push(this); setTimeout(() => { this.status = 200; this.responseText = ISS; this.onload(); }, 0); }
+  }
+  const start = (storage, platform = 'emery') =>
+    startCompanion(storage, TEST_CREDITS, false, platform, {XMLHttpRequest: FakeXhr});
+  const wait = (ms = 60) => new Promise(r => setTimeout(r, ms));
+  const directories = c => c.sent.filter(m => m.CAT_DIRECTORY);
+
+  // Off by default: no request and no catalog in the directory.
+  let c = start({});
+  await wait();
+  assert.equal(requests.length, 0);
+  assert.equal(directories(c).length, 0);
+  // The page: toggle and IDs on emery and gabbro only.
+  const page = await c.open();
+  const keys = JSON.stringify(page.config);
+  assert.match(keys, /"messageKey":"SATELLITES"/);
+  assert.match(keys, /SATELLITE_IDS/);
+  assert.match(keys, /Downloads orbits from CelesTrak when on/);
+  assert.match(keys, /celestrak\.org\), GP data from the US Space Force 18th Space Defense Squadron/);
+  assert.equal(page.settings.SATELLITES, false);
+  assert.equal(page.settings.SATELLITE_IDS, '25544, 48274, 20580, 7530, 24278, 27607, 39444, 44909, 43017, 43013, 54234, 57166');
+  // Enabling and saving: the first fetch starts at once, the directory follows.
+  c.page({SATELLITES: true, SATELLITE_IDS: '25544, 25544, abc, 20580'});
+  assert.equal(directories(c).length, 1);
+  await wait(1400);  // the real 1 s spacing between requests
+  assert.deepEqual(requests.map(r => r.url), [
+    'https://celestrak.org/NORAD/elements/gp.php?CATNR=25544&FORMAT=JSON',
+    'https://celestrak.org/NORAD/elements/gp.php?CATNR=20580&FORMAT=JSON']);
+  assert.deepEqual(JSON.parse(c.storage[SETTINGS_KEY]).satelliteIds, [25544, 20580]);
+  assert.equal(JSON.parse(c.storage[SETTINGS_KEY]).satellites, 1);
+  const entry = c.sent.filter(m => m.CAT_DIRECTORY).at(-1).CAT_DIRECTORY;
+  assert.equal(entry[0], 1);
+  assert.equal(entry[1] | (entry[2] << 8), 0xFFF0);
+  assert.equal(entry[3], 2);
+  assert.equal(entry[4], 7);
+  // Same settings again: no change, no new request, no directory.
+  const dirs = directories(c).length;
+  c.page({SATELLITES: true, SATELLITE_IDS: '25544,20580'});
+  await wait();
+  assert.equal(directories(c).length, dirs);
+  // Opening the settings page and restarting do not fetch fresh elements; the page lists them.
+  const opened = await c.open();
+  assert.match(JSON.stringify(opened.config), /ISS \(25544\): \d+ h old/);
+  assert.equal(opened.settings.SATELLITE_IDS, '25544, 20580');
+  // The page script reveals the IDs and the status only while the toggle is on.
+  const scriptPage = fakePage([true, true, true], false);
+  scriptPage.items.SATELLITES = new scriptPage.Item(false);
+  scriptPage.items['satellite-ids'] = new scriptPage.Item('');
+  scriptPage.items['satellite-status'] = new scriptPage.Item('');
+  opened.customFn.call(scriptPage.config);
+  scriptPage.build();
+  assert.equal(scriptPage.items['satellite-ids'].visible, false);
+  scriptPage.items.SATELLITES.set(true);
+  assert.equal(scriptPage.items['satellite-ids'].visible, true);
+  assert.equal(scriptPage.items['satellite-status'].visible, true);
+  const count = requests.length;
+  const again = start(c.storage);
+  await wait();
+  assert.equal(requests.length, count);
+  assert.equal(directories(again).length, 1, 'one directory at start, with the satellite catalog');
+  assert.equal(directories(again)[0].CAT_DIRECTORY[0], 1);
+  // A blob-1 request is answered from the cache.
+  again.listeners.appmessage({payload: {CAT_REQUEST: [0xF0, 0xFF, 2]}});
+  assert.deepEqual(again.sent.at(-1).CAT_BEGIN.slice(0, 3), [0xF0, 0xFF, 1]);
+  // Turning it off removes the catalog and stops fetching.
+  again.page({SATELLITES: false});
+  assert.equal(directories(again).at(-1).CAT_DIRECTORY[0], 0);
+
+  // The platform list matches wscript's SATELLITE_PLATFORMS: only those use the network, show the
+  // settings or offer the catalog.
+  const wscript = fs.readFileSync(path.join(__dirname, '../../wscript'), 'utf8');
+  const listed = wscript.match(/SATELLITE_PLATFORMS = \(([^)]*)\)/)[1].match(/\w+/g);
+  for (const platform of ['flint', 'basalt', 'chalk', 'diorite', 'emery', 'gabbro']) {
+    requests.length = 0;
+    const storage = {[SETTINGS_KEY]: JSON.stringify({satellites: 1, catalogs: {}})};
+    const other = start(storage, platform);
+    await wait();
+    other.listeners.appmessage({payload: {CAT_REQUEST: [0xF0, 0xFF, 2]}});
+    other.listeners.showConfiguration({});
+    await wait();
+    const supported = listed.includes(platform);
+    assert.equal(requests.length > 0, supported, platform);
+    assert.equal(other.sent.some(m => m.CAT_DIRECTORY), supported, platform);
+    assert.equal(JSON.stringify(other.fakes.clay.config).includes('SATELLITES'), supported, platform);
+    assert.equal(storage['pebble-pushto-tool.satellites.v1'] !== undefined, supported, platform);
+  }
 }
 
 async function main() {
@@ -668,6 +763,7 @@ async function main() {
   }
 
   await weatherSelectionTests();
+  await satelliteTests();
   console.log('PebbleKit JS companion tests passed');
 }
 

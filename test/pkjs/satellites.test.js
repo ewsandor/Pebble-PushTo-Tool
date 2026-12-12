@@ -33,6 +33,7 @@ function harness(options = {}) {
   const timers = [];
   const logs = [];
   const clock = {now: START};
+  const store = {getItem: key => storage[key] || null, setItem: (key, value) => { storage[key] = value; }};
   const h = {storage, sent, requests, timers, logs, clock, permissionCalls: [], pending: []};
   h.answer = options.answer || (norad => [200, {25544: ISS, 20580: HST, 48859: GPS}[norad] || NOT_FOUND]);
   h.permissionState = options.permission === undefined ? 'granted' : options.permission;
@@ -65,14 +66,14 @@ function harness(options = {}) {
     return Promise.resolve(h.permissionState);
   };
   h.phone = createPhoneCatalogs({
-    storage,
+    storage: store,
     send: (message, done) => { sent.push(message); done(true); },
     log: text => logs.push(text),
     later,
     onElementsRequest: () => h.sats.trigger()
   });
   h.sats = sat.createSatellites({
-    storage,
+    storage: store,
     request: (url, timeoutMs, done) => {
       const request = {url, timeoutMs, at: clock.now, norad: Number(/CATNR=(\d+)/.exec(url)[1]), done};
       requests.push(request);

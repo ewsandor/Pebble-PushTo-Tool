@@ -25,6 +25,7 @@ test: $(OUT)/test_core $(OUT)/test_ephemeris $(OUT)/test_horizons $(OUT)/test_ho
       $(OUT)/test_log_release $(OUT)/test_log_debug \
       $(OUT)/test_selection $(OUT)/test_catalog_cache $(OUT)/test_catalog_cache_small $(OUT)/test_catalog_cache_off \
       $(OUT)/test_sgp4_full $(OUT)/test_sgp4_low $(OUT)/test_sgp4_off \
+      $(OUT)/test_satellite_decode $(OUT)/test_satellite_decode_off \
       $(EPHEMERIS) $(FULL_EPHEMERIS) $(FULL_VSOP_EPHEMERIS)
 	$(OUT)/test_core
 	$(OUT)/test_ephemeris $(EPHEMERIS) $(FULL_EPHEMERIS)
@@ -46,6 +47,8 @@ test: $(OUT)/test_core $(OUT)/test_ephemeris $(OUT)/test_horizons $(OUT)/test_ho
 	$(OUT)/test_sgp4_full data
 	$(OUT)/test_sgp4_low data
 	$(OUT)/test_sgp4_off
+	$(OUT)/test_satellite_decode
+	$(OUT)/test_satellite_decode_off
 	python3 test_sgp4_sweep.py $(OUT)/test_sgp4_full
 	python3 test_sgp4_sweep.py $(OUT)/test_sgp4_low
 
@@ -137,3 +140,10 @@ $(OUT)/test_sgp4_low: test_sgp4.c $(SGP4_SOURCES) | $(OUT)
 # Flag off: sgp4.c compiles to nothing and astro_satellites_supported() is false.
 $(OUT)/test_sgp4_off: test_sgp4_off.c $(SGP4_SOURCES) | $(OUT)
 	$(CC) $(CFLAGS) $(filter %.c,$^) $(LDLIBS) -o $@
+
+# The ElementRecord conversion in catalog.c, with and without the satellite code.
+$(OUT)/test_satellite_decode: test_satellite_decode.c $(CATALOG_SOURCES) $(SOURCE)/sgp4.c $(CATALOG_HEADERS) | $(OUT)
+	$(CC) $(CFLAGS) -Istub -DCATALOG_PHONE -DASTRO_SATELLITES $(filter %.c,$^) $(LDLIBS) -o $@
+
+$(OUT)/test_satellite_decode_off: test_satellite_decode.c $(CATALOG_SOURCES) $(SOURCE)/sgp4.c $(CATALOG_HEADERS) | $(OUT)
+	$(CC) $(CFLAGS) -Istub -DCATALOG_PHONE $(filter %.c,$^) $(LDLIBS) -o $@
