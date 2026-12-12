@@ -52,51 +52,38 @@ test: $(OUT)/test_core $(OUT)/test_ephemeris $(OUT)/test_horizons $(OUT)/test_ho
 $(OUT):
 	mkdir -p $@
 
-$(OUT)/test_core: test_core.c $(SOURCE)/astro.c $(SOURCE)/events.c $(SOURCE)/astro.h $(SOURCE)/events.h | $(OUT)
-	$(CC) $(CFLAGS) $(filter %.c,$^) $(LDLIBS) -o $@
+# Every astro test links astro.c and astro_math.c.
+ASTRO_CORE := $(SOURCE)/astro.c $(SOURCE)/astro_math.c $(SOURCE)/astro.h $(SOURCE)/astro_math.h
 
-$(OUT)/test_ephemeris: test_ephemeris.c $(SOURCE)/astro.c $(SOURCE)/events.c $(SOURCE)/ephemeris.c $(SOURCE)/astro.h $(SOURCE)/events.h $(SOURCE)/ephemeris.h | $(OUT)
-	$(CC) $(CFLAGS) $(filter %.c,$^) $(LDLIBS) -o $@
+# $(call astro_test,target,test source,other astro modules,flags): $(OUT)/target from the test
+# source, ASTRO_CORE and src/c/astro/<module>.c for each module.
+define astro_test
+$$(OUT)/$(1): $(2) $(ASTRO_CORE) $(foreach m,$(3),$$(SOURCE)/$(m).c $$(SOURCE)/$(m).h) ephemeris_file.h | $$(OUT)
+	$$(CC) $$(CFLAGS) $(4) $$(filter %.c,$$^) $$(LDLIBS) -o $$@
+endef
 
-$(OUT)/test_horizons: test_horizons.c $(SOURCE)/astro.c $(SOURCE)/ephemeris.c $(SOURCE)/accuracy.c $(SOURCE)/astro.h $(SOURCE)/ephemeris.h $(SOURCE)/accuracy.h | $(OUT)
-	$(CC) $(CFLAGS) $(filter %.c,$^) $(LDLIBS) -o $@
+# $(call full_low,base,full suffix,test source,other astro modules,flags): the full build
+# $(OUT)/base<full suffix> and the 64 KB build $(OUT)/base_low (-DASTRO_LOW_MEMORY).
+define full_low
+$(call astro_test,$(1)$(2),$(3),$(4),$(5))
+$(call astro_test,$(1)_low,$(3),$(4),$(5) -DASTRO_LOW_MEMORY)
+endef
 
-$(OUT)/test_horizons_low: test_horizons.c $(SOURCE)/astro.c $(SOURCE)/ephemeris.c $(SOURCE)/accuracy.c $(SOURCE)/astro.h $(SOURCE)/ephemeris.h $(SOURCE)/accuracy.h | $(OUT)
-	$(CC) $(CFLAGS) -DASTRO_LOW_MEMORY $(filter %.c,$^) $(LDLIBS) -o $@
+$(eval $(call astro_test,test_core,test_core.c,events,))
+$(eval $(call astro_test,test_ephemeris,test_ephemeris.c,events ephemeris,))
+$(eval $(call full_low,test_horizons,,test_horizons.c,ephemeris accuracy,))
+$(eval $(call full_low,test_accuracy_budget,_full,test_accuracy_budget.c,accuracy,))
+$(eval $(call full_low,test_accuracy,_full,test_accuracy.c,events ephemeris,))
+$(eval $(call full_low,test_math,_full,test_math.c,,))
+$(eval $(call astro_test,test_moon_truncation,test_moon_truncation.c,events ephemeris,))
+$(eval $(call astro_test,pointing_reference,pointing_reference.c,ephemeris,))
 
-$(OUT)/test_accuracy_budget_full: test_accuracy_budget.c $(SOURCE)/astro.c $(SOURCE)/accuracy.c $(SOURCE)/astro.h $(SOURCE)/accuracy.h | $(OUT)
-	$(CC) $(CFLAGS) $(filter %.c,$^) $(LDLIBS) -o $@
+# Includes ephemeris.c to reach the static VSOP87 decoder, so ephemeris.c is not compiled again.
+$(OUT)/test_vsop_truncation: test_vsop_truncation.c $(ASTRO_CORE) $(SOURCE)/events.c $(SOURCE)/ephemeris.c $(SOURCE)/events.h $(SOURCE)/ephemeris.h | $(OUT)
+	$(CC) $(CFLAGS) $(filter-out %/ephemeris.c,$(filter %.c,$^)) $(LDLIBS) -o $@
 
-$(OUT)/test_accuracy_budget_low: test_accuracy_budget.c $(SOURCE)/astro.c $(SOURCE)/accuracy.c $(SOURCE)/astro.h $(SOURCE)/accuracy.h | $(OUT)
-	$(CC) $(CFLAGS) -DASTRO_LOW_MEMORY $(filter %.c,$^) $(LDLIBS) -o $@
-
-$(OUT)/test_accuracy_full: test_accuracy.c $(SOURCE)/astro.c $(SOURCE)/events.c $(SOURCE)/ephemeris.c $(SOURCE)/astro.h $(SOURCE)/events.h $(SOURCE)/ephemeris.h | $(OUT)
-	$(CC) $(CFLAGS) $(filter %.c,$^) $(LDLIBS) -o $@
-
-$(OUT)/test_accuracy_low: test_accuracy.c $(SOURCE)/astro.c $(SOURCE)/events.c $(SOURCE)/ephemeris.c $(SOURCE)/astro.h $(SOURCE)/events.h $(SOURCE)/ephemeris.h | $(OUT)
-	$(CC) $(CFLAGS) -DASTRO_LOW_MEMORY $(filter %.c,$^) $(LDLIBS) -o $@
-
-$(OUT)/test_math_full: test_math.c $(SOURCE)/astro.c $(SOURCE)/astro.h | $(OUT)
-	$(CC) $(CFLAGS) $(filter %.c,$^) $(LDLIBS) -o $@
-
-$(OUT)/test_math_low: test_math.c $(SOURCE)/astro.c $(SOURCE)/astro.h | $(OUT)
-	$(CC) $(CFLAGS) -DASTRO_LOW_MEMORY $(filter %.c,$^) $(LDLIBS) -o $@
-
-$(OUT)/test_moon_truncation: test_moon_truncation.c $(SOURCE)/astro.c $(SOURCE)/events.c $(SOURCE)/ephemeris.c $(SOURCE)/astro.h $(SOURCE)/events.h $(SOURCE)/ephemeris.h | $(OUT)
-	$(CC) $(CFLAGS) $(filter %.c,$^) $(LDLIBS) -o $@
-
-# Includes ephemeris.c to reach the static VSOP87 decoder.
-$(OUT)/test_vsop_truncation: test_vsop_truncation.c $(SOURCE)/astro.c $(SOURCE)/events.c $(SOURCE)/ephemeris.c $(SOURCE)/astro.h $(SOURCE)/events.h $(SOURCE)/ephemeris.h | $(OUT)
-	$(CC) $(CFLAGS) test_vsop_truncation.c $(SOURCE)/astro.c $(SOURCE)/events.c $(LDLIBS) -o $@
-
-$(OUT)/pointing_reference: pointing_reference.c $(SOURCE)/astro.c $(SOURCE)/ephemeris.c $(SOURCE)/astro.h $(SOURCE)/ephemeris.h | $(OUT)
-	$(CC) $(CFLAGS) $(filter %.c,$^) $(LDLIBS) -o $@
-
-$(OUT)/test_log_release: test_log.c $(ROOT)/src/c/logging.h | $(OUT)
-	$(CC) $(CFLAGS) $(filter %.c,$^) -o $@
-
-$(OUT)/test_log_debug: test_log.c $(ROOT)/src/c/logging.h | $(OUT)
-	$(CC) $(CFLAGS) -DASTRO_DEBUG=1 $(filter %.c,$^) -o $@
+$(OUT)/test_log_release $(OUT)/test_log_debug: $(OUT)/test_log_%: test_log.c $(ROOT)/src/c/logging.h | $(OUT)
+	$(CC) $(CFLAGS) $(if $(filter debug,$*),-DASTRO_DEBUG=1) $(filter %.c,$^) -o $@
 
 $(EPHEMERIS): $(ROOT)/tools/build_ephemeris.py $(EPHEMERIS_INPUTS)
 	python3 $< --output $@
@@ -111,7 +98,7 @@ $(OUT)/test_selection: test_selection.c $(ROOT)/src/c/services/selection.c $(ROO
 	$(CC) $(CFLAGS) -Istub $(filter %.c,$^) -o $@
 
 CATALOG_SOURCES := $(ROOT)/src/c/catalog/catalog.c $(ROOT)/src/c/catalog/catalog_cache.c \
-                   $(SOURCE)/astro.c $(SOURCE)/ephemeris.c
+                   $(SOURCE)/astro.c $(SOURCE)/astro_math.c $(SOURCE)/ephemeris.c
 CATALOG_HEADERS := $(wildcard $(ROOT)/src/c/catalog/*.h) $(ROOT)/src/c/logging.h stub/pebble.h
 
 # Phone catalogs on with four slots and no satellites, on with one slot, a small cache and
@@ -126,14 +113,6 @@ $(OUT)/test_catalog_cache_small: test_catalog_cache.c $(CATALOG_SOURCES) $(CATAL
 	$(CC) $(CFLAGS) -Istub -DCATALOG_PHONE -DCATALOG_CACHE_SLOTS=1 -DCATALOG_CACHE_CHUNKS=20 -DASTRO_SATELLITES \
 	  -DASTRO_LOW_MEMORY $(filter %.c,$^) $(LDLIBS) -o $@
 
-SGP4_SOURCES := $(SOURCE)/astro.c $(SOURCE)/sgp4.c $(SOURCE)/astro.h $(SOURCE)/sgp4.h
-
-$(OUT)/test_sgp4_full: test_sgp4.c $(SGP4_SOURCES) | $(OUT)
-	$(CC) $(CFLAGS) -DASTRO_SATELLITES $(filter %.c,$^) $(LDLIBS) -o $@
-
-$(OUT)/test_sgp4_low: test_sgp4.c $(SGP4_SOURCES) | $(OUT)
-	$(CC) $(CFLAGS) -DASTRO_SATELLITES -DASTRO_LOW_MEMORY $(filter %.c,$^) $(LDLIBS) -o $@
-
+$(eval $(call full_low,test_sgp4,_full,test_sgp4.c,sgp4,-DASTRO_SATELLITES))
 # Flag off: sgp4.c compiles to nothing and astro_satellites_supported() is false.
-$(OUT)/test_sgp4_off: test_sgp4_off.c $(SGP4_SOURCES) | $(OUT)
-	$(CC) $(CFLAGS) $(filter %.c,$^) $(LDLIBS) -o $@
+$(eval $(call astro_test,test_sgp4_off,test_sgp4_off.c,sgp4,))

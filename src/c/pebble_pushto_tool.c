@@ -16,7 +16,6 @@
 #include "ui/main_window.h"
 
 #include <locale.h>
-#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -210,7 +209,7 @@ static void format_time(char *buffer, size_t size, time_t value) {
 static void format_angle(char *buffer, size_t size, double angle, bool azimuth) {
   bool precise = precise_display();
   int scale = precise ? 100 : 10;
-  long rounded = lround(angle * scale);
+  long rounded = astro_lround(angle * scale);
   if (azimuth) {
     rounded %= 360 * scale;
     if (rounded < 0) rounded += 360 * scale;
@@ -233,15 +232,15 @@ static void set_marker(char *buffer, size_t size, bool label, double total_deg) 
 
 static void format_banner_coordinates(char *buffer, size_t size,
                                       const AstroHorizontal *horizontal) {
-  long azimuth = lround(horizontal->azimuth_deg) % 360;
+  long azimuth = astro_lround(horizontal->azimuth_deg) % 360;
   if (azimuth < 0) azimuth += 360;
-  long elevation = lround(horizontal->elevation_deg);
+  long elevation = astro_lround(horizontal->elevation_deg);
   snprintf(buffer, size, "%s %ld" DEG "  %s %ld" DEG,
            l10n(STR_AZ), azimuth, l10n(STR_EL), elevation);
 }
 
 static void format_magnitude(char *buffer, size_t size, double magnitude) {
-  long rounded = lround(magnitude * 10);
+  long rounded = astro_lround(magnitude * 10);
   bool negative = rounded < 0;
   if (negative) rounded = -rounded;
   snprintf(buffer, size, "%s%ld.%ld", negative ? "-" : "", rounded / 10, rounded % 10);
@@ -332,10 +331,10 @@ static NOINLINE void calculate_horizontal(time_t now) {
       AstroHorizontal later;
       if (astro_horizontal(astro_julian_day(now) + 1.0 / 86400.0, &observer,
           &s_current.position.equatorial, s_settings.refraction, temperature_c(now), &later)) {
-        double daz = fabs(later.azimuth_deg - s_horizontal.azimuth_deg);
+        double daz = astro_fabs(later.azimuth_deg - s_horizontal.azimuth_deg);
         if (daz > 180) daz = 360 - daz;
         s_rate_az_deg_s = daz;
-        s_rate_el_deg_s = fabs(later.elevation_deg - s_horizontal.elevation_deg);
+        s_rate_el_deg_s = astro_fabs(later.elevation_deg - s_horizontal.elevation_deg);
       }
     }
   }
@@ -523,7 +522,7 @@ static void update_display(void) {
   }
   if (weather_available(now)) {
     long degrees = s_temperature_unit ?
-      lround(s_temperature_dc * 9.0 / 50.0 + 32.0) : lround(s_temperature_dc / 10.0);
+      astro_lround(s_temperature_dc * 9.0 / 50.0 + 32.0) : astro_lround(s_temperature_dc / 10.0);
     snprintf(s_screen.temperature, sizeof(s_screen.temperature), "%ld" DEG "%c", degrees,
              s_temperature_unit ? 'F' : 'C');
   }
@@ -590,7 +589,7 @@ static void update_display(void) {
   }
   if (!s_screen.no_coordinates && s_settings.show_event && s_event_valid) {
     if (s_event.kind == ASTRO_EVENT_RISE || s_event.kind == ASTRO_EVENT_SET) {
-      time_t event_time = (time_t)floor((s_event.jd_utc - 2440587.5) * 86400.0 + 30.0);
+      time_t event_time = (time_t)astro_floor((s_event.jd_utc - 2440587.5) * 86400.0 + 30.0);
       char formatted[20];
       format_time(formatted, sizeof(formatted), event_time);
       snprintf(s_screen.event, sizeof(s_screen.event), "%s %s",

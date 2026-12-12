@@ -5,8 +5,6 @@
 
 #include <pebble.h>
 
-#include <math.h>
-
 #include "astro/astro.h"
 #include "astro/sgp4.h"
 #include "services/location.h"
@@ -89,7 +87,7 @@ __attribute__((noinline)) void test_sgp4_tick(void) {
   APP_LOG(APP_LOG_LEVEL_INFO,
           "SGP4 test: %d calls in %d ms (%d us/call), t=%d min, r=%d km, alt %s az %s",
           CALLS, total_ms, total_ms * 1000 / CALLS, (int)minutes,
-          (int)sqrt(r[0] * r[0] + r[1] * r[1] + r[2] * r[2]), alt, az);
+          (int)astro_sqrt(r[0] * r[0] + r[1] * r[1] + r[2] * r[2]), alt, az);
 }
 
 #endif  // TEST_SGP4

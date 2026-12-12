@@ -1,17 +1,12 @@
 #include "../../src/c/astro/accuracy.h"
 #include "../../src/c/astro/ephemeris.h"
+#include "ephemeris_file.h"
 
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-static bool read_file(void *context, uint32_t offset, void *destination, size_t length) {
-  FILE *file = context;
-  return fseek(file, (long)offset, SEEK_SET) == 0 &&
-         fread(destination, 1, length, file) == length;
-}
 
 typedef struct {
   AstroBodyKind kind;

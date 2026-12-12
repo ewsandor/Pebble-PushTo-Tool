@@ -7,6 +7,7 @@
 #include "../../src/c/astro/events.h"
 
 #include <assert.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -170,7 +171,7 @@ static Spherical prv_step_series(PrvSeries *series, double tau) {
       tau_power *= tau;
     }
   }
-  return (Spherical){wrap(coordinates[0]), coordinates[1], coordinates[2]};
+  return (Spherical){astro_wrap(coordinates[0]), coordinates[1], coordinates[2]};
 }
 
 static void prv_free_series(PrvSeries *series) {

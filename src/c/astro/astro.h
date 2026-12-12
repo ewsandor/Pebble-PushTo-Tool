@@ -3,8 +3,13 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define ASTRO_PI 3.14159265358979323846
-#define ASTRO_DEG (ASTRO_PI / 180.0)
+#include "astro_math.h"
+
+// Shared constants. Angles in radians.
+#define ASTRO_J2000 2451545.0  // JD of the J2000.0 epoch (2000-01-01 12:00 TT)
+#define ASTRO_J2000_OBLIQUITY (23.4392911111 * ASTRO_DEG)  // Mean obliquity at J2000 (IAU 1976)
+#define ASTRO_AU_KM 149597870.7  // IAU 2012 astronomical unit
+#define ASTRO_EARTH_RADIUS_KM 6378.14  // Equatorial radius, IAU 1976 (Meeus chapter 11)
 
 // True when this build includes the satellite propagator (sgp4.h). The wscript
 // ASTRO_SATELLITES platform list decides; app code asks here, not with the macro.
@@ -34,16 +39,12 @@ typedef struct {
   bool azimuth_defined;
 } AstroHorizontal;
 
+// Julian centuries of 36525 days from J2000.0 (Meeus equation 22.1).
+static inline double astro_julian_centuries(double jd) {
+  return (jd - ASTRO_J2000) / 36525.0;
+}
+
 double astro_julian_day(int64_t unix_seconds);
-double astro_wrap(double angle);
-double astro_asin(double value);
-double astro_acos(double value);
-// Use these instead of libm sin/cos/tan, which link ~4.5 KB of argument
-// reduction code the app does not need (see astro.c).
-void astro_sincos(double angle, double *sine, double *cosine);
-double astro_sin(double angle);
-double astro_cos(double angle);
-double astro_tan(double angle);
 double astro_julian_tt(double jd_utc);
 double astro_gmst(double jd_utc);
 double astro_local_sidereal(double jd_utc, double longitude_deg);
@@ -87,8 +88,6 @@ bool astro_fixed_apparent(double jd_tt, double ra_deg, double dec_deg,
 bool astro_horizontal(double jd_utc, const AstroObserver *observer,
                       const AstroEquatorial *position, bool refraction,
                       double temperature_c, AstroHorizontal *horizontal);
-
-// exp/log/log10: libm wrappers, or libm-free versions on the 64 KB platforms.
-double astro_exp(double x);
-double astro_log(double x);
-double astro_log10(double x);
+// Refraction in degrees at 10 C and 1010 hPa for the true (airless) elevation h_deg:
+// Saemundsson's formula, Meeus equation 16.4.
+double astro_refraction_deg(double h_deg);
