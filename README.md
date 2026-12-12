@@ -392,6 +392,20 @@ python3 test/emulator/run.py --tier comprehensive --mode release --platform chal
   --group navigation --group filters
 ```
 
+`ui-favorites` (navigation, sanity, every platform) covers the Favorites catalog: the empty
+state, adding and removing with a long Up, the phone's list and write counts (no cache write
+from the phone's answers, one when the list differs), persistence across a restart, a
+settings-page edit of the list, an unreachable phone (the change is kept and sent after a
+restart) and hiding the catalog. It drives the phone side through a settings-page response
+(`{"favorites": [{"catalogId": n, "objectId": "M31"}], "mute": bool}`) and reads the
+`TEST_FAVORITES <n> <writes since launch> <shown count>` log line. Set
+`PUSHTO_TEST_SHOTS=<dir>` to keep scale-2 screenshots of the empty state, the "Added to
+Favorites" banner and a Favorites object:
+
+```sh
+PUSHTO_TEST_SHOTS=shots python3 test/emulator/run.py --tier sanity --platform emery --case ui-favorites
+```
+
 Emulator warm-up and failure diagnostics. Root cause of the intermittent
 `Emulator log connection exited unexpectedly` failures: a freshly booted,
 CPU-starved Diorite (seen on 2-vCPU CI runners, reproducible locally with

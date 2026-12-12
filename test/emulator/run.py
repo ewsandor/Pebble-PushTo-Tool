@@ -47,6 +47,7 @@ INTERACTIONS = {
     "ui-flashlight": ("navigation", "sanity"),
     "ui-catalog-visibility": ("navigation", "sanity"),
     "ui-phone-catalog": ("navigation", "sanity"),
+    "ui-favorites": ("navigation", "sanity"),
     "ui-location-refresh": ("navigation", "sanity"),
     "ui-main-layout": ("display", "sanity"),
     "ui-weather": ("weather", "sanity"),
@@ -374,8 +375,8 @@ class Emulator:
         if result.returncode:
             raise RuntimeError(f"{action} failed; see {self.output / 'commands.log'}")
 
-    def screenshot(self, image):
-        args = self.args("screenshot", "--scale", 6, "--no-open", image)
+    def screenshot(self, image, scale=6):
+        args = self.args("screenshot", "--scale", scale, "--no-open", image)
         for attempt in range(2):
             self.commands.write(" ".join(args) + "\n")
             self.commands.flush()
@@ -707,16 +708,19 @@ print("TEST_INTERACTIONS_COMPLETE")
         ids = catalog_ids()
         if len(ids) < 6:
             raise AssertionError("Expected at least six catalogs")
-        sol, stars, messier, finest, caldwell, constellations = range(6)
+        sol, stars, messier, finest, caldwell, constellations, favorites = range(7)
+        if len(ids) != 7:
+            raise AssertionError("Expected seven catalogs (Favorites last)")
         saved_object = 5
         self.navigate(messier, saved_object, objects)
         # Hiding the catalog on screen does not move away from it.
-        self.capture({"CFG_HIDDEN_CATALOGS": hidden_list(ids[messier], ids[caldwell], ids[constellations])})
+        self.capture({"CFG_HIDDEN_CATALOGS": hidden_list(ids[messier], ids[caldwell], ids[constellations], ids[favorites])})
         if self.selection != (messier, saved_object):
             raise AssertionError(f"Hiding the active catalog changed the selection: {self.selection}")
         forward = [capture[1][0] for capture in self.quick_interactions(
             [action for _ in range(5) for action in (("click", "select", 0.1), ("capture",))])]
-        # Messier is skipped on the way in, then Messier, Caldwell and Constellations on every pass.
+        # Messier is skipped on the way in, then Messier, Caldwell, Constellations and Favorites
+        # (hidden too: it is the last catalog) on every pass.
         if forward != [finest, sol, stars, finest, sol]:
             raise AssertionError(f"Select visited {forward}, expected Finest NGC, Solar System, "
                                  "Stars, Finest NGC, Solar System")
@@ -732,7 +736,7 @@ print("TEST_INTERACTIONS_COMPLETE")
             raise AssertionError(f"Long Select on the banner visited {backward}, expected "
                                  "Stars, Solar System, Finest NGC, Stars")
         # Showing Messier again brings back its saved object.
-        self.capture({"CFG_HIDDEN_CATALOGS": hidden_list(ids[caldwell], ids[constellations])})
+        self.capture({"CFG_HIDDEN_CATALOGS": hidden_list(ids[caldwell], ids[constellations], ids[favorites])})
         _, (catalog, obj, _), _, _, _ = self.quick_interactions([
             ("click", "select", 0.1), ("capture",)])[0]
         if (catalog, obj) != (messier, saved_object):
@@ -740,7 +744,7 @@ print("TEST_INTERACTIONS_COMPLETE")
                                  f"object {saved_object}")
         # Relaunch with the active catalog hidden: the next shown catalog opens, and the
         # list survived the restart.
-        self.capture({"CFG_HIDDEN_CATALOGS": hidden_list(ids[messier], ids[finest], ids[caldwell])})
+        self.capture({"CFG_HIDDEN_CATALOGS": hidden_list(ids[messier], ids[finest], ids[caldwell], ids[favorites])})
         self.set_app_running(False)
         self.set_app_running(True)
         time.sleep(1)
@@ -753,7 +757,7 @@ print("TEST_INTERACTIONS_COMPLETE")
         # Messier was hidden while saved as active; showing it again returns its object.
         _, (catalog, obj, _), _, _, _ = self.quick_interactions([
             ("click", "select", 0.1), ("click", "select", 0.1), ("click", "select", 0.1),
-            ("capture",)])[0]
+            ("click", "select", 0.1), ("capture",)])[0]  # Constellations, Favorites, Solar, Stars, Messier
         if (catalog, obj) != (messier, saved_object):
             raise AssertionError(f"Messier opened at {(catalog, obj)} after relaunch, "
                                  f"expected {saved_object}")
@@ -767,10 +771,13 @@ print("TEST_INTERACTIONS_COMPLETE")
         Bluetooth switch cannot be used: the pebble tool cannot talk to the watch while it is
         off, so nothing could be driven or read until it was on again.)
         """
+        self.phone_response({"phoneCatalogs": [{"id": item[0], "csv": item[1]} for item in items],
+                             "mute": mute}, f"phone catalogs {[item[0] for item in items]}")
+
+    def phone_response(self, payload, note):
+        """Sends `payload` to the phone side as a settings page response (a test hook)."""
         import urllib.parse
-        response = urllib.parse.quote(json.dumps(
-            {"phoneCatalogs": [{"id": item[0], "csv": item[1]} for item in items],
-             "mute": mute}))
+        response = urllib.parse.quote(json.dumps(payload))
         script = f"""def inject():
     from libpebble2.communication.transports.websocket import MessageTargetPhone
     import time
@@ -784,15 +791,24 @@ print("TEST_INTERACTIONS_COMPLETE")
 inject()
 """
         args = self.args("repl")
-        self.commands.write(" ".join(args) + f" # phone catalogs {[item[0] for item in items]}\n")
+        self.commands.write(" ".join(args) + f" # {note}\n")
         self.commands.flush()
         result = subprocess.run(args, input=script, cwd=ROOT, env=self.env, text=True,
                                 capture_output=True, timeout=60)
         self.commands.write(result.stdout + result.stderr)
         self.commands.flush()
         if result.returncode or "TEST_PHONE_CATALOGS_SENT" not in result.stdout:
-            raise RuntimeError(f"Phone catalog injection failed; see {self.output / 'commands.log'}")
+            raise RuntimeError(f"Phone hook failed ({note}); see {self.output / 'commands.log'}")
         time.sleep(3)
+
+    def set_phone_favorites(self, refs, mute=False):
+        """Replaces the phone's Favorites list with `refs` ((catalog id, object id) pairs).
+
+        Test hook in src/pkjs/index.js (favoritesFromResponse). With `mute` the phone ignores
+        FAV_SET and FAV_REQUEST until the next hook call without it.
+        """
+        self.phone_response({"favorites": [{"catalogId": c, "objectId": o} for c, o in refs],
+                             "mute": mute}, f"phone favorites {refs} mute={mute}")
 
     def persist_writes(self, n=None):
         """Cache writes the app has made, as of capture `n` (the latest by default)."""
@@ -935,6 +951,251 @@ inject()
         if self.selection[0] >= count:
             raise AssertionError(f"Removing the phone catalogs left catalog {self.selection[0]} open")
 
+    def favorites_state(self):
+        """(persist writes since launch, shown count) from the latest TEST_FAVORITES line."""
+        found = re.findall(r"TEST_FAVORITES \d+ (\d+) (\d+)", self.logs())
+        if not found:
+            raise AssertionError("No TEST_FAVORITES line in the app log")
+        return int(found[-1][0]), int(found[-1][1])
+
+    def wait_favorites(self, shown, label=None, writes=None, timeout=30):
+        """Captures until Favorites holds `shown` entries (and shows `label`, and has made at
+        least `writes` cache writes): the phone answers asynchronously."""
+        deadline = time.monotonic() + timeout
+        while True:
+            screen, _, _ = self.capture()
+            state = self.favorites_state()
+            if (state[1] == shown and (label is None or screen[3] == label) and
+                    (writes is None or state[0] >= writes)):
+                return state
+            if time.monotonic() >= deadline:
+                raise AssertionError(
+                    f"Favorites: {state[1]} entries, {state[0]} writes, label {screen[3]!r}; "
+                    f"expected {shown} entries, label {label!r}, writes >= {writes}")
+            time.sleep(1)
+
+    def select_until(self, catalog, limit):
+        """Select (faster than the catalog hold time) until `catalog` is on screen."""
+        for _ in range(limit):
+            if self.selection[0] == catalog:
+                return
+            self.select_quickly(1)
+        if self.selection[0] != catalog:
+            raise AssertionError(f"Select did not reach catalog {catalog}: {self.selection}")
+
+    def long_up(self):
+        """Long-press Up (700 ms) and capture: returns the banner message."""
+        before = self.selection
+        banner = self.quick_interactions([("click", "up", 0.9), ("capture",)])[0][4]
+        if self.selection != before and banner is not None:
+            raise AssertionError(f"Long-press Up moved the selection: {before} -> {self.selection}")
+        return banner
+
+    def long_press_screenshot(self, button, image, scale=2):
+        """Holds `button` for a long press and screenshots while the notice is up.
+
+        The notice is up for one second, less than a separate `pebble screenshot` takes to
+        start, so this grabs the screen inside the REPL session that holds the button.
+        """
+        script = f"""def hold():
+    import time
+    import png
+    from argparse import Namespace
+    from pebble_tool.commands.emucontrol import send_data_to_qemu
+    from pebble_tool.commands.screenshot import ScreenshotCommand
+    from libpebble2.communication.transports.qemu.protocol import QemuButton
+    buttons = {{"up": QemuButton.Button.Up, "down": QemuButton.Button.Down,
+               "select": QemuButton.Button.Select, "back": QemuButton.Button.Back}}
+    command = ScreenshotCommand()
+    command.pebble = pebble
+    try:
+        send_data_to_qemu(pebble.transport, QemuButton(state=buttons[{button!r}]))
+        time.sleep(1.0)
+        picture = command._grab_processed_image(Namespace(no_correction=False, scale={scale}),
+                                                show_progress=False)
+    finally:
+        send_data_to_qemu(pebble.transport, QemuButton(state=0))
+    png.from_array(picture, mode="RGBA;8").save({str(image)!r})
+    print("TEST_HELD_SCREENSHOT_SAVED", flush=True)
+
+hold()
+"""
+        args = self.args("repl")
+        self.commands.write(" ".join(args) + f" # held {button} screenshot\n")
+        self.commands.flush()
+        result = subprocess.run(args, input=script, cwd=ROOT, env=self.env, text=True,
+                                capture_output=True, timeout=60)
+        self.commands.write(result.stdout + result.stderr)
+        self.commands.flush()
+        if result.returncode or "TEST_HELD_SCREENSHOT_SAVED" not in result.stdout:
+            raise RuntimeError(f"Held-button screenshot failed; see {self.output / 'commands.log'}")
+        time.sleep(0.5)
+        self.capture()
+
+    def check_favorites(self, objects):
+        """Favorites catalog (#7): empty state, long-press Up, phone sync, persistence, offline."""
+        ids = catalog_ids()
+        registry = json.loads((ROOT / "catalogs/catalogs.json").read_text())["catalogs"]
+        if registry[-1] != "favorites.csv":
+            raise AssertionError("Favorites is not the last catalog")
+        count, fav = len(objects), len(objects) - 1
+        rows = {"sol": objects[0][2], "messier": objects[2][30], "other": objects[2][41],
+                "offline": objects[0][4]}
+        position = {"sol": (0, 2), "messier": (2, 30), "other": (2, 41), "offline": (0, 4)}
+        refs = {"sol": [ids[0], rows["sol"]["id"]], "messier": [ids[2], rows["messier"]["id"]],
+                "other": [ids[2], rows["other"]["id"]], "offline": [ids[0], rows["offline"]["id"]]}
+        label = {key: row["name"] or row["id"] for key, row in rows.items()}
+        settings = {**BASE_SETTINGS, "CFG_LABEL_MODE": 1}  # the label is the object's name
+        shots = os.environ.get("PUSHTO_TEST_SHOTS")  # keep screenshots here, for people to look at
+
+        def shot(name):
+            if shots:
+                Path(shots).mkdir(parents=True, exist_ok=True)
+                self.screenshot(Path(shots) / f"{self.platform}-{name}.png", scale=2)
+
+        def restart():
+            self.set_app_running(False)
+            self.set_app_running(True)
+            time.sleep(1)
+            # The restarted phone side sends its own settings again (and is no longer muted).
+            self.capture(settings)
+
+        def exit_app():
+            self.quick_interactions([("click", "back", 0.1), ("wait", 1.0), ("assert-stopped",)])
+            self.set_app_running(True)
+            time.sleep(1)
+            self.capture(settings)
+
+        def entries(n):
+            """Labels of the next `n` entries, moving down from the one shown."""
+            labels = []
+            for _ in range(n):
+                labels.append(self.capture()[0][3])
+                self.quick_interactions([("click", "down", 0.1)])
+            return labels
+
+        def open_favorites():
+            self.select_until(fav, count)
+
+        def reopen_favorites():
+            self.select_quickly(1)
+            if self.selection[0] != 0:
+                raise AssertionError("Select after Favorites did not wrap to the first catalog")
+            open_favorites()
+
+        def add(key, expect="Added to Favorites"):
+            self.navigate(*position[key], objects)
+            if shots and key == "sol":
+                # The notice is checked on the other adds; this one is screenshotted.
+                Path(shots).mkdir(parents=True, exist_ok=True)
+                self.long_press_screenshot("up", Path(shots) / f"{self.platform}-banner.png")
+                banner = expect
+            else:
+                banner = self.long_up()
+            if banner != expect:
+                raise AssertionError(f"Expected the {expect!r} banner, got {banner!r}")
+            time.sleep(1.5)  # the notice closes; long-press is ignored while one is up
+
+        try:
+            self.set_phone_favorites([])
+            self.capture(settings)
+            restart()
+            # 1. Empty Favorites shows its title and the hint, and a long-press does nothing.
+            open_favorites()
+            self.wait_favorites(0)
+            shot("empty")
+            if self.details[7] != "Long-press Up to add":
+                raise AssertionError(f"Empty Favorites hint missing: {self.details[7]!r}")
+            if self.long_up():
+                raise AssertionError("Long-press Up on empty Favorites showed a banner")
+            self.select_quickly(1)
+            if self.selection[0] != 0:
+                raise AssertionError("Select after Favorites did not wrap to the first catalog")
+            # 2/3. Add a Solar System and a Messier object; the phone answers each: no writes.
+            restart()
+            if self.favorites_state()[0] != 0:
+                raise AssertionError("Restart wrote to the favorites cache")
+            add("sol")
+            add("messier")
+            self.capture()
+            if self.favorites_state() != (0, 2):
+                raise AssertionError(f"After two adds (writes, shown) = {self.favorites_state()}, "
+                                     "expected (0, 2): the phone's answers must not write")
+            # Opening Favorites asks the phone: its list differs from the cache, one write.
+            open_favorites()
+            self.wait_favorites(2, label["sol"], writes=1)
+            shot("object")
+            self.quick_interactions([("click", "down", 0.1), ("capture",)])
+            self.wait_favorites(2, label["messier"], writes=1)
+            # Leaving and opening again: the same list, no more writes.
+            # (Favorites reopens on the object it showed last.)
+            reopen_favorites()
+            time.sleep(3)
+            self.wait_favorites(2, label["messier"])
+            if self.favorites_state() != (1, 2):
+                raise AssertionError(f"Reopening Favorites: (writes, shown) = "
+                                     f"{self.favorites_state()}, expected (1, 2)")
+            # 4. Remove from inside Favorites: it stays on screen until the user moves.
+            if self.long_up() != "Removed from Favorites":
+                raise AssertionError("Expected the Removed from Favorites banner")
+            time.sleep(1.5)
+            self.wait_favorites(1, label["messier"])
+            if self.selection != (fav, 1):
+                raise AssertionError(f"The removed favorite left the screen: {self.selection}")
+            self.quick_interactions([("click", "down", 0.1), ("capture",)])
+            self.wait_favorites(1, label["sol"])
+            # The phone's answer reaches the cache when Favorites is opened again.
+            reopen_favorites()
+            self.wait_favorites(1, label["sol"], writes=2)
+            # 5. The cache survives a restart: with the phone muted, only the cache can answer.
+            self.select_quickly(1)
+            restart()
+            self.set_phone_favorites([refs["sol"]], mute=True)
+            self.capture()
+            open_favorites()
+            time.sleep(3)
+            self.wait_favorites(1, label["sol"])
+            if self.favorites_state()[0] != 0:
+                raise AssertionError("Opening Favorites with no phone wrote the cache")
+            # 6. Clay-side edit: another object; it shows when Favorites is opened again.
+            self.set_phone_favorites([refs["other"]])
+            reopen_favorites()
+            # The shown favorite that left the list stays until the user moves.
+            self.wait_favorites(1, label["sol"], writes=1)
+            self.quick_interactions([("click", "down", 0.1), ("capture",)])
+            self.wait_favorites(1, label["other"])
+            # 7. Offline: the phone ignores the change; it is kept and sent after the restart.
+            self.set_phone_favorites([refs["other"]], mute=True)
+            self.select_quickly(1)
+            self.select_until(0, count)
+            add("offline")
+            exit_app()  # Back: the unconfirmed change is written once at exit
+            self.capture()
+            open_favorites()
+            self.wait_favorites(2, writes=1)
+            order = entries(2)
+            if order != [label["other"], label["offline"]] and \
+                    order != [label["offline"], label["other"]]:
+                raise AssertionError(f"Favorites holds {order}, expected the phone's list "
+                                     f"{label['other']} and the offline add {label['offline']}")
+            # 8. A hidden Favorites is skipped by Select; its entries stay.
+            ids_hidden = hidden_list(ids[fav])
+            self.capture({**settings, "CFG_HIDDEN_CATALOGS": ids_hidden})
+            if self.selection[0] != fav:
+                raise AssertionError("Hiding the active catalog moved the selection")
+            visited = [c[1][0] for c in self.quick_interactions(
+                [a for _ in range(count - 1) for a in (("click", "select", 0.1), ("capture",))])]
+            if visited != list(range(count - 1)):
+                raise AssertionError(f"Select visited {visited} with Favorites hidden")
+            self.capture(settings)
+            open_favorites()
+            self.wait_favorites(2)
+            if sorted(entries(2)) != sorted([label["other"], label["offline"]]):
+                raise AssertionError("Showing Favorites again lost entries")
+        finally:
+            self.set_phone_favorites([])
+            self.capture(BASE_SETTINGS)
+
     def check_interaction(self, name, reference, objects):
         # Reset settings and location so each named case can be run on its own.
         _, (_, _, now), _ = self.capture(BASE_SETTINGS)
@@ -962,6 +1223,8 @@ inject()
             self.check_catalog_visibility(objects)
         elif name == "ui-phone-catalog":
             self.check_phone_catalog(objects)
+        elif name == "ui-favorites":
+            self.check_favorites(objects)
         elif name == "ui-repeat":
             self.navigate(1, 0, objects)
             self.capture({"CFG_BANNER": 1})
