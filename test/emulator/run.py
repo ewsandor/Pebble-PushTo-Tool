@@ -1080,6 +1080,14 @@ inject()
             written = self.persist_writes()
             if not written:
                 raise AssertionError("The elements were not written to the cache")
+            # No rise/set line for a satellite until next passes exist (#107): the star search
+            # would print "Circumpolar" or a false time.
+            self.capture({"CFG_SHOW_EVENT": 1})
+            time.sleep(8)
+            self.capture()
+            if self.details[5]:
+                raise AssertionError(f"A satellite shows a rise/set line: {self.details[5]!r}")
+            self.capture({"CFG_SHOW_EVENT": 0})
             self.run("screenshot", "--scale", 1, "--no-open", self.output / "satellite.png")
             # (d) After an app restart the elements are there with no new request or write.
             requests, shown = self.satellite_requests(), len(SAT_LINE.findall(self.logs()))

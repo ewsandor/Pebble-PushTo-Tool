@@ -1774,6 +1774,9 @@ id 0xFFF0.
   static `AstroSgp4State` (TT converted back to UTC with the constant offset of
   `astro_julian_tt`), so the catalog opens and the main screen shows a position. Release builds
   do not link SGP4 and show none; the display is #107.
+* No rise/set line is shown for a satellite: `schedule_event` skips them, because the rise/set
+  search treats an object as a fixed star at its current geocentric place, which for a satellite
+  printed "Circumpolar" or a false time. Next passes are #107 (or the line stays hidden).
 
 **Persist overhead (basalt emulator).** Measured when the 4 KB platforms were still planned:
 filling persist with 128 B keys next to the app's own keys stopped after 42 to 43 keys; 1-byte

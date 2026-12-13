@@ -490,6 +490,9 @@ static void schedule_event(void) {
   if (s_event_deferred) return;
   time_t now = time(NULL);
   if (!s_settings.show_event || !s_object_valid || !clock_valid(now)) return;
+  // The rise/set search treats a satellite as a fixed star at its current geocentric place,
+  // which is meaningless (it would print "Circumpolar" or a false time). Next passes are #107.
+  if (s_catalog.provider == CATALOG_SATELLITE) return;
   AstroObserver observer;
   if (!location_observer(&observer)) return;
   s_event_job = (EventJob){
