@@ -29,6 +29,12 @@
         "name": "Location",
         "reason": "To determine the observer's location and fetch local weather to correct for atmospheric refraction",
         "required": true
+      },
+      {
+        "name": "Internet",
+        "parameters": { "domains": ["celestrak.org"] },
+        "reason": "To download satellite orbits when satellites are turned on",
+        "required": false
       }
     ],
     "messageKeys": [
