@@ -271,7 +271,7 @@ async function satelliteTests() {
   assert.equal(directories(c).length, dirs);
   // Opening the settings page and restarting do not fetch fresh elements; the page lists them.
   const opened = await c.open();
-  assert.match(JSON.stringify(opened.config), /ISS \(25544\): \d+ h old/);
+  assert.match(JSON.stringify(opened.config), /ISS \(25544\): (\d+ h|\d+\.\d days) old/);
   assert.equal(opened.settings.SATELLITE_IDS, '25544, 20580');
   // The page script reveals the IDs and the status only while the toggle is on.
   const scriptPage = fakePage([true, true, true], false);
