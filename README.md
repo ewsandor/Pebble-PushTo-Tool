@@ -22,7 +22,7 @@ See [limitations](#limitations-and-open-issues) before using it.
 - A Favorites catalog, last in the catalog cycle: hold Up to add the selected
   object from any catalog (planets included) or remove it. The phone keeps the
   list (up to 100 favorites; 50 on the 64 KB watches), so it survives a
-  reinstall, and you can remove favorites on the settings page. It works with
+  reinstall, and on the settings page you can sort, remove and add favorites. It works with
   no phone and syncs later, and an optional setting applies the filters to it.
 - Phone GPS at startup and hourly, with manual coordinates as an alternative
   and a persisted last fix. Astronomy calculations run on the watch without
@@ -63,7 +63,10 @@ catalog (and it can be turned off under **Catalogs**). Empty, it shows
 "Long-press Up to add". Objects in it skip the elevation and magnitude filters;
 **Apply filters to Favorites and lists** under **Advanced** turns them back on.
 Favorites refer to objects of the built-in catalogs only. The settings page has a
-**Favorites** section, after **Catalogs**, to remove favorites. See
+**Favorites** section, after **Catalogs**: **Sort by** (order added, catalog or
+name; the watch gets the list in that order), the favorites to uncheck and remove,
+and **Add from catalog** to pick a built-in catalog and then an object (one per
+save; hidden when the list is full). See
 [design §8.9](docs/DESIGN.md#89-favorites-issue-7).
 
 Open the app's settings from its gear icon in the Pebble mobile app. The first

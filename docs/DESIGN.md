@@ -1738,8 +1738,8 @@ on its own.
   of the same object) is ignored.
 * `FAV_REQUEST` (watch to phone): sent when Favorites is opened (at launch with Favorites as the
   saved catalog, or by Select), and once 12 confirmed changes wait for a list. The phone answers
-  with `FAV_LIST`: `[count][refs]`, the first 50 or 100 entries of its list. It never sends a
-  list unsolicited.
+  with `FAV_LIST`: `[count][refs]`, the first 50 or 100 entries of its list in the chosen sort order (§8.9, Clay). It sends one
+  unsolicited only when a settings-page save changes the view (§8.9, Clay).
 * AppMessages arrive in order, so a `FAV_LIST` already includes the `FAV_SET`s sent before the
   `FAV_REQUEST`.
 
@@ -1794,11 +1794,34 @@ in `wscript`).
   separately.
 * `FAV_REQUEST`: `FAV_LIST` with the first `limit` entries, as references from the current index;
   an empty list is the single byte `[0]`.
-* Clay (§10.1): a Favorites section lists the entries with checkboxes; unchecking and saving
-  removes them. The page returns the boxes in list order, so PKJS applies them only if their count
-  equals the list's, otherwise it logs and ignores them (the list changed while the page was
-  open). A removal reaches the watch the next time Favorites is opened, with no message of its
-  own. If the list is longer than the watch's limit the page says so.
+* Clay (§10.1): a Favorites section, in this order: **Sort by**, the entries with checkboxes
+  (unchecking and saving removes them) or an empty note, the add controls, and a note when the list
+  is longer than the watch's limit.
+  * **Sort by** (`FAVORITES_SORT`, phone-only setting `favoritesSort`, not sent to the watch as a
+    setting): Order added (0, default), Catalog (1: built-in catalog order of `catalog_index.json`,
+    then the object's index) or Name (2: case-insensitive by the label the page shows, ties in
+    catalog order). The stored list always stays in the order added; the sorted *view* is derived
+    from it. The page's list and the `FAV_LIST` the watch receives are both the view, so a watch
+    that shows the first 50 shows the first 50 of the view, and objects added from the watch or the
+    page land in their sorted place.
+  * The page returns the boxes in view order, as it was opened (the old sort order, whatever the same save
+    changes it to), so PKJS maps them to entries through that
+    view and applies them only if their count equals the list's, otherwise it logs and ignores them
+    (the list changed while the page was open).
+  * **Add from catalog** (`FAVORITES_ADD_CATALOG`): "None" plus each built-in catalog (Favorites
+    is not in the index). One select per catalog (`FAVORITES_ADD_<id>`, element ID
+    `favorites-add-<id>`) lists its objects as "ID name" (name only for the Solar System), value
+    the object's index, first option "Choose an object". The page script hides all of them and
+    shows only the chosen catalog's. Adding is one object per save, appended to the list (a
+    duplicate is a no-op; at the limit it is ignored and logged). Nothing about the add controls is
+    kept: PKJS resets those values in Clay's saved settings whenever it opens the page (Clay would
+    otherwise restore every value it received), as it does for the checkboxes. When the list has
+    the watch's limit (100 or 50) the add controls are replaced by "Favorites is full (N). Uncheck
+    some to add more." The object lists add about 22 KB of JSON to the page configuration.
+  * On save PKJS applies the removals, then the add, then the new settings, and sends a `FAV_LIST`
+    unasked if the view the watch would receive (its first `limit` entries) changed: this is the
+    one case where the phone sends a list without a `FAV_REQUEST`. The watch handles it like any
+    other list.
 * Test hook (acceptance tests only): a settings-page response
   `{"favorites": [{"catalogId": n, "objectId": "M31"}], "mute": bool}` replaces the list,
   resolving each object ID to an index (an unknown one is ignored, at most 100 are kept); with

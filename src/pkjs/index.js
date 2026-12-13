@@ -25,7 +25,7 @@ var WATCH_KEYS = {
 };
 /* The page shows 'manual' inverted, as "Use phone GPS"; storage keeps 'manual'. */
 var PHONE_KEYS = {manual: 'USE_GPS', latitude: 'LATITUDE', longitude: 'LONGITUDE', elevation: 'ELEVATION',
-                  advanced: 'ADVANCED'};
+                  advanced: 'ADVANCED', favoritesSort: 'FAVORITES_SORT'};
 var INVERTED_ON_PAGE = ['manual'];
 var MAX_HIDDEN_CATALOGS = 16;
 /* Watches that hold catalogs from the phone: PHONE_CATALOG_PLATFORMS in wscript. The others get
@@ -41,7 +41,7 @@ var BOOLEAN_SETTINGS = [
   'flashlightEnabled', 'manual', 'animations', 'advanced', 'filterLists'
 ];
 var ALLOWED = {
-  labelMode: [0, 1, 2], flashlightMinutes: [1, 2, 5, 10]
+  labelMode: [0, 1, 2], favoritesSort: [0, 1, 2], flashlightMinutes: [1, 2, 5, 10]
 };
 var RANGES = {
   minElevation: [-10, 60], maxMagnitude: [-2, 15],
@@ -68,7 +68,7 @@ function defaults() {
     precision: 0, banner: 1, inverted: 0,
     minElevationEnabled: 1, minElevation: 0, maxMagnitudeEnabled: 0, maxMagnitude: 8,
     refraction: 1, redTint: 1, flashlightEnabled: platform === 'emery' ? 1 : 0,
-    flashlightMinutes: 5, animations: 1, advanced: 0, filterLists: 0, catalogs: {}, manual: 0, latitude: 51.4778, longitude: -0.0015, elevation: 46
+    flashlightMinutes: 5, animations: 1, advanced: 0, filterLists: 0, favoritesSort: 0, catalogs: {}, manual: 0, latitude: 51.4778, longitude: -0.0015, elevation: 46
   };
 }
 
@@ -539,6 +539,22 @@ function settingsPageScript() {
       note.show();
     });
 
+    // Add a favorite: only the object list of the chosen catalog is shown.
+    var picker = clayConfig.getItemByMessageKey('FAVORITES_ADD_CATALOG');
+    if (picker) {
+      var addIds = clayConfig.meta.userData.favoritesAddIds || [];
+      var showChosen = function() {
+        addIds.forEach(function(id) {
+          var item = clayConfig.getItemById(id);
+          if (!item) return;
+          if (id === 'favorites-add-' + picker.get()) item.show();
+          else item.hide();
+        });
+      };
+      picker.on('change', showChosen);
+      showChosen();
+    }
+
     var fix = clayConfig.meta.userData.lastFix;
     var button = clayConfig.getItemById('last-fix');
     // Shown only after copying a fix without altitude, until GPS is turned back on.
@@ -587,15 +603,25 @@ function showSettings() {
     Object.keys(settings).forEach(function(name) {
       if (pageKey(name)) stored[pageKey(name)] = toPage(name);
     });
+    var addCatalogs = favorites.addChoices();
     clay.config = buildConfig({
       notice: permissionNotice(state),
       catalogCredits: catalogCredits,
       platform: platform,
-      favorites: favorites.pageItems(shortTitles()),
-      favoritesLimit: favoritesModule.limitFor(platform)
+      favorites: favorites.pageItems(),
+      favoritesLimit: favoritesModule.limitFor(platform),
+      favoritesAdd: addCatalogs
     });
     stored.CATALOGS = catalogCredits.map(function(credit) { return catalogShown(credit.id); });
-    clay.meta.userData = {lastFix: lastFix};
+    // The page keeps no memory of what was ticked or chosen: Clay saves every value it gets back
+    // and would restore it, so the list is all ticked and the add pickers are back on "None".
+    stored.FAVORITES = favorites.pageItems().map(function() { return true; });
+    stored.FAVORITES_ADD_CATALOG = '';
+    addCatalogs.forEach(function(catalog) { stored['FAVORITES_ADD_' + catalog.id] = ''; });
+    clay.meta.userData = {
+      lastFix: lastFix,
+      favoritesAddIds: addCatalogs.map(function(catalog) { return 'favorites-add-' + catalog.id; })
+    };
     clay.setSettings(stored);
     Pebble.openURL(clay.generateUrl());
   });
@@ -648,6 +674,16 @@ function catalogChoicesFromPage(entry) {
   return changed ? choices : null;
 }
 
+/* The object chosen under "Add from catalog", if any: the catalog's ID, then the object's index
+ * in that catalog's select. */
+function addFavoriteFromPage(values, limit) {
+  var catalog = values.FAVORITES_ADD_CATALOG && values.FAVORITES_ADD_CATALOG.value;
+  if (typeof catalog !== 'string' || !/^[0-9]+$/.test(catalog)) return;
+  var object = values['FAVORITES_ADD_' + catalog];
+  if (!object || typeof object.value !== 'string' || !/^[0-9]+$/.test(object.value)) return;
+  favorites.add(Number(catalog), Number(object.value), limit);
+}
+
 function saveSettingsPage(response) {
   var values;
   try {
@@ -667,10 +703,16 @@ function saveSettingsPage(response) {
   });
   var catalogChange = catalogChoicesFromPage(values.CATALOGS);
   if (catalogChange) changes.catalogs = catalogChange;
+  // The checkbox list follows the sort order the page was opened with, so it is applied before
+  // the new order takes effect (applyChanges). The watch gets a list only if its view changed.
+  var limit = favoritesModule.limitFor(platform);
+  var before = favorites.snapshot(limit);
   if (values.FAVORITES && !favorites.applyPage(values.FAVORITES.value)) {
     console.log('Ignoring favorites: the list changed while the page was open');
   }
+  addFavoriteFromPage(values, limit);
   applyChanges(changes);
+  if (favorites.snapshot(limit) !== before) favorites.onRequest(limit);
 }
 
 Pebble.addEventListener('ready', function() {
@@ -684,6 +726,8 @@ Pebble.addEventListener('ready', function() {
   favorites = favoritesModule.createFavorites({
     storage: localStorage,
     index: catalogIndex,
+    sortMode: function() { return settings.favoritesSort; },
+    shortTitles: shortTitles,
     send: function(message, done) { send(message, false, done); },
     log: function(text) { console.log(text); }
   });

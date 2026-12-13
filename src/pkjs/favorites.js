@@ -36,14 +36,25 @@ function limitFor(platform) {
   return FULL_LIST_PLATFORMS.indexOf(platform) === -1 ? SHORT_LIMIT : FULL_LIMIT;
 }
 
+var SORT_ADDED = 0;
+var SORT_CATALOG = 1;
+var SORT_NAME = 2;
+
 /* services: {storage: localStorage-like, index: catalog_index.json, send(message, done(ok)),
- * log(text)}. */
+ * log(text), sortMode(): 0 order added, 1 catalog, 2 name (optional), shortTitles(): {catalogId:
+ * short title} for the page labels (optional)}. The stored list is in the order added; the
+ * view (what the page shows and the watch receives) is that list in the chosen sort order. */
 function createFavorites(services) {
   var catalogs = {};
   var list;
   var muted = false;
 
-  services.index.catalogs.forEach(function(catalog) { catalogs[catalog.id] = catalog; });
+  var catalogOrder = {};
+
+  services.index.catalogs.forEach(function(catalog, position) {
+    catalogs[catalog.id] = catalog;
+    catalogOrder[catalog.id] = position;
+  });
   list = load();
 
   function load() {
@@ -150,28 +161,91 @@ function createFavorites(services) {
     if (changed) save();
   }
 
-  /* FAV_REQUEST: the first `limit` entries as [count][count x ref(3)]; [0] when empty. */
+  function label(item) {
+    var object = objectAt(item.catalogId, item.index) || [item.objectId, ''];
+    var titles = services.shortTitles ? services.shortTitles() : {};
+    var title = titles[item.catalogId] || catalogs[item.catalogId].title;
+    return item.objectId + (object[1] && object[1] !== item.objectId ? ' ' + object[1] : '') +
+      ' (' + title + ')';
+  }
+
+  function byCatalog(a, b) {
+    return (catalogOrder[a.catalogId] - catalogOrder[b.catalogId]) || (a.index - b.index);
+  }
+
+  /* The list in the chosen sort order. Stable: ties keep the order added. */
+  function view() {
+    var mode = services.sortMode ? services.sortMode() : SORT_ADDED;
+    if (mode !== SORT_CATALOG && mode !== SORT_NAME) return list.slice();
+    var keyed = list.map(function(item, position) {
+      return {item: item, position: position, name: mode === SORT_NAME ? label(item).toLowerCase() : ''};
+    });
+    keyed.sort(function(a, b) {
+      if (mode === SORT_NAME && a.name !== b.name) return a.name < b.name ? -1 : 1;
+      return byCatalog(a.item, b.item) || (a.position - b.position);
+    });
+    return keyed.map(function(entry) { return entry.item; });
+  }
+
+  /* What the watch would be sent now, as a string, to tell whether it changed. */
+  function snapshot(limit) {
+    return view().slice(0, limit).map(function(item) {
+      return item.catalogId + ':' + item.index;
+    }).join(',');
+  }
+
+  /* FAV_REQUEST: the first `limit` entries of the view as [count][count x ref(3)]; [0] when empty. */
   function onRequest(limit) {
     if (muted) return;
-    var shown = list.slice(0, limit);
+    var shown = view().slice(0, limit);
     var bytes = [shown.length];
     shown.forEach(function(item) { bytes = bytes.concat(encodeRef(item.catalogId, item.index)); });
     services.send({FAV_LIST: bytes}, function() {});
   }
 
-  /* The Clay page's boxes, one per entry in list order; unchecked entries are removed.
+  /* The Clay page's boxes, one per entry in view order; unchecked entries are removed.
    * Returns false (and changes nothing) if the page's list is not this list. */
   function applyPage(shown) {
     if (!Array.isArray(shown) || shown.length !== list.length ||
         !shown.every(function(on) { return typeof on === 'boolean'; })) {
       return false;
     }
-    var kept = list.filter(function(item, i) { return shown[i]; });
-    if (kept.length !== list.length) {
-      list = kept;
+    var removed = view().filter(function(item, i) { return !shown[i]; });
+    if (removed.length) {
+      list = list.filter(function(item) { return removed.indexOf(item) === -1; });
       save();
     }
     return true;
+  }
+
+  /* Adds an object from the settings page at the end of the list. Returns 'added', 'duplicate',
+   * 'full' or 'invalid'; the last two are logged. */
+  function add(catalogId, index, limit) {
+    var object = objectAt(catalogId, index);
+    if (!object) {
+      services.log('Favorite to add is not a built-in object');
+      return 'invalid';
+    }
+    if (find(catalogId, object[0]) !== -1) return 'duplicate';
+    if (list.length >= limit) {
+      services.log('Favorite not added: the list is full');
+      return 'full';
+    }
+    list.push({catalogId: catalogId, index: index, objectId: object[0]});
+    save();
+    return 'added';
+  }
+
+  /* The built-in catalogs and their objects as page options: [{id, title, objects: [label]}].
+   * An option reads like the watch label, "ID name"; the Solar System has names only. */
+  function addChoices() {
+    return services.index.catalogs.map(function(catalog) {
+      return {id: catalog.id, title: catalog.title, objects: catalog.objects.slice(0, MAX_INDEX + 1)
+        .map(function(object) {
+          if (catalog.slug === 'sol_system') return object[1] || object[0];
+          return object[0] + (object[1] && object[1] !== object[0] ? ' ' + object[1] : '');
+        })};
+    });
   }
 
   /* Replaces the list from the test hook: [{catalogId, objectId}], resolved to indexes. */
@@ -189,21 +263,19 @@ function createFavorites(services) {
     save();
   }
 
-  /* [{label, objectId, catalogId}] in list order, for the settings page. */
-  function pageItems(shortTitles) {
-    return list.map(function(item) {
-      var object = objectAt(item.catalogId, item.index) || [item.objectId, ''];
-      var title = shortTitles[item.catalogId] || catalogs[item.catalogId].title;
-      return (item.objectId + (object[1] && object[1] !== item.objectId ? ' ' + object[1] : '') + ' (' + title + ')');
-    });
+  /* The labels of the view, in view order, for the settings page. */
+  function pageItems() {
+    return view().map(label);
   }
 
   return {remap: remap, onSet: onSet, onRequest: onRequest, applyPage: applyPage,
-          replace: replace, pageItems: pageItems,
+          replace: replace, pageItems: pageItems, add: add, addChoices: addChoices,
+          snapshot: snapshot,
           mute: function(on) { muted = !!on; }, muted: function() { return muted; },
           count: function() { return list.length; },
-          entries: function() { return list.slice(); }};
+          entries: function() { return list.slice(); },
+          view: view};
 }
 
 module.exports = {createFavorites: createFavorites, limitFor: limitFor, encodeRef: encodeRef,
-                  decodeRef: decodeRef, FULL_LIST_PLATFORMS: FULL_LIST_PLATFORMS};
+                  decodeRef: decodeRef, SORT_ADDED: SORT_ADDED, FULL_LIST_PLATFORMS: FULL_LIST_PLATFORMS};

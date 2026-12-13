@@ -29,14 +29,16 @@ const entry = (catalogId, index) => ({catalogId, index, objectId: INDEX.catalogs
 
 /* The module alone, with its own storage and a message log. */
 function unit(stored, index = INDEX) {
+  const mode = {value: 0};
   const storage = stored === undefined ? {} : {[KEY]: JSON.stringify(stored)};
   const sent = [];
   const logs = [];
   const favorites = createFavorites({
     storage: {getItem: key => storage[key] || null, setItem: (key, value) => { storage[key] = value; }},
-    index, send: (message, done) => { sent.push(message); done(true); }, log: text => logs.push(text)
+    index, sortMode: () => mode.value, shortTitles: () => ({100: 'Test'}),
+    send: (message, done) => { sent.push(message); done(true); }, log: text => logs.push(text)
   });
-  return {favorites, storage, sent, logs, saved: () => JSON.parse(storage[KEY])};
+  return {favorites, storage, sent, logs, mode, saved: () => JSON.parse(storage[KEY])};
 }
 
 const setBytes = (...changes) => [].concat(...changes.map(([id, index, state]) =>
@@ -176,10 +178,10 @@ function hookAndMute() {
 
 function pageText() {
   const t = unit([entry(100, 1), entry(300, 0)]);
-  assert.deepEqual(t.favorites.pageItems({100: 'Test'}),
+  assert.deepEqual(t.favorites.pageItems(),
                    ['A1 Name & <one> (Test)', 'B0 (Another)']);
   const found = JSON.stringify(buildConfig({catalogCredits: CREDITS, platform: 'emery',
-    favorites: t.favorites.pageItems({100: 'Test'}), favoritesLimit: 100}));
+    favorites: t.favorites.pageItems(), favoritesLimit: 100}));
   assert.match(found, /Name &amp; &lt;one&gt; \(Test\)/);
   assert.doesNotMatch(found, /first 100/);
   assert.doesNotMatch(found, /Hold Up on the watch/);
@@ -194,12 +196,13 @@ function layout() {
   const titles = sections(empty).map(s => s.title);
   assert.deepEqual(titles.slice(0, 3), ['Catalogs', 'Favorites', 'Filters']);
   const emptySection = sections(empty)[1].items;
-  assert.equal(emptySection.length, 2);
-  assert.equal(emptySection[1].type, 'text');
-  assert.match(emptySection[1].defaultValue, /Hold Up on the watch to add the selected object\./);
+  // Heading, Sort by, then the note (no add controls without catalogs to add from).
+  assert.equal(emptySection.length, 3);
+  assert.equal(emptySection[2].type, 'text');
+  assert.match(emptySection[2].defaultValue, /Hold Up on the watch to add the selected object\./);
   assert.ok(!emptySection.some(item => item.messageKey === 'FAVORITES'));
   // Without any page data the page is the same as with an empty list.
-  assert.deepEqual(sections(buildConfig({platform: 'emery'}))[1].items.length, 2);
+  assert.deepEqual(sections(buildConfig({platform: 'emery'}))[1].items.length, 3);
   const labels = Array.from({length: 60}, (_, i) => 'A' + i + ' (Test)');
   const longer = sections(buildConfig({catalogCredits: CREDITS, platform: 'flint', favorites: labels,
                                        favoritesLimit: 50}))[1].items;
@@ -213,22 +216,24 @@ function layout() {
 }
 
 /* index.js and the Clay page, with a fake Pebble. */
-function companion(storage, platform = 'emery') {
+function companion(storage, platform = 'emery', index = null) {
   const listeners = {};
   const sent = [];
   const fakes = {};
   class FakeClay {
-    constructor(config) { this.config = config; this.meta = {userData: {}}; fakes.clay = this; }
+    constructor(config, customFn) {
+      this.config = config; this.customFn = customFn; this.meta = {userData: {}}; fakes.clay = this;
+    }
     setSettings(settings) { this.settings = settings; }
     generateUrl() { return 'data:clay'; }
     getSettings(response) { return JSON.parse(response); }
   }
   const context = {
-    console: {log() {}},
+    console: {log(text) { (fakes.logs = fakes.logs || []).push(text); }},
     require(id) {
       if (id === '@rebble/clay') return FakeClay;
       if (id.startsWith('./')) return require(path.join(__dirname, '../../src/pkjs', id));
-      return id.endsWith('catalog_index.json') ? INDEX : CREDITS;
+      return id.endsWith('catalog_index.json') ? (index || INDEX) : CREDITS;
     },
     setTimeout, clearTimeout,
     localStorage: {getItem: key => storage[key] || null, setItem: (key, value) => { storage[key] = value; }},
@@ -356,6 +361,239 @@ async function clayPage() {
   assert.match(JSON.stringify((await flint.open()).config), /This watch shows the first 50\./);
 }
 
+/* An index where the three orders differ. */
+const SORT_INDEX = {catalogs: [
+  {id: 100, slug: 'test', title: 'Test catalog', objects: [['M1', 'Zeta'], ['M2', 'alpha'], ['M3', '']]},
+  {id: 300, slug: 'another', title: 'Another', objects: [['B1', 'Beta'], ['B2', '']]},
+  {id: 400, slug: 'sol_system', title: 'Solar System', objects: [['Sun', ''], ['Moon', '']]}
+]};
+const sortEntry = (catalogId, index) => ({catalogId, index, objectId: SORT_INDEX.catalogs
+  .find(c => c.id === catalogId).objects[index][0]});
+/* Order added: B2, M3, B1, M2, M1. */
+const SORT_LIST = [sortEntry(300, 1), sortEntry(100, 2), sortEntry(300, 0), sortEntry(100, 1),
+                   sortEntry(100, 0)];
+
+function sorting() {
+  const t = unit(SORT_LIST, SORT_INDEX);
+  const order = () => t.favorites.view().map(item => item.objectId);
+  assert.deepEqual(order(), ['B2', 'M3', 'B1', 'M2', 'M1']);
+  // Catalog: built-in catalog order, then the object's index in it.
+  t.mode.value = 1;
+  assert.deepEqual(order(), ['M1', 'M2', 'M3', 'B1', 'B2']);
+  // Name: case-insensitive by the label shown ("ID name (title)").
+  t.mode.value = 2;
+  assert.deepEqual(t.favorites.pageItems(), ['B1 Beta (Another)', 'B2 (Another)', 'M1 Zeta (Test)',
+                                              'M2 alpha (Test)', 'M3 (Test)']);
+  // A tie on the label keeps catalog order (the same ID and name in two catalogs).
+  const tie = {catalogs: [{id: 200, slug: 'a', title: 'T', objects: [['X', 'y']]},
+                          {id: 300, slug: 'b', title: 'T', objects: [['X', 'y']]}]};
+  const u = unit([{catalogId: 300, index: 0, objectId: 'X'}, {catalogId: 200, index: 0, objectId: 'X'}], tie);
+  u.mode.value = 2;
+  assert.deepEqual(u.favorites.view().map(item => item.catalogId), [200, 300]);
+  // The stored list never changes order; going back restores it.
+  assert.deepEqual(t.saved(), SORT_LIST);
+  t.mode.value = 0;
+  assert.deepEqual(order(), ['B2', 'M3', 'B1', 'M2', 'M1']);
+  // FAV_LIST follows the view, and a platform's first N is the first N of it.
+  t.mode.value = 1;
+  t.favorites.onRequest(3);
+  assert.deepEqual(Array.from(t.sent[0].FAV_LIST),
+                   [3, ...encodeRef(100, 0), ...encodeRef(100, 1), ...encodeRef(100, 2)]);
+  // A new add lands in its sorted place, not at the end.
+  t.favorites.onSet(setBytes([100, 0, 0]), 100);
+  t.favorites.onSet(setBytes([400, 0, 1]), 100);
+  assert.deepEqual(order(), ['M2', 'M3', 'B1', 'B2', 'Sun']);
+}
+
+/* The first 50 of a sorted view on a 50-limit platform, through the companion. */
+async function sortedPage() {
+  const list = Array.from({length: 60}, (_, i) => entry(100, 59 - i));  // added in reverse
+  const c = companion({[KEY]: JSON.stringify(list)}, 'flint');
+  c.ask({FAV_REQUEST: 1});
+  const refs = message => Array.from({length: message.FAV_LIST[0]}, (_, i) =>
+    decodeRef(message.FAV_LIST, 1 + i * 3).index);
+  assert.deepEqual(refs(c.only('FAV_LIST')[0]).slice(0, 2), [59, 58]);
+  c.page({FAVORITES_SORT: '1'});
+  // The order changed for the watch (first 50 are now 0..49): a list is sent unasked.
+  assert.equal(c.only('FAV_LIST').length, 2);
+  assert.deepEqual(refs(c.only('FAV_LIST')[1]), Array.from({length: 50}, (_, i) => i));
+  // Saved with the other phone settings, nothing sent as a watch setting.
+  assert.equal(JSON.parse(c.storage['pebble-pushto-tool.settings.v1']).favoritesSort, 1);
+  assert.equal(c.only('FAVORITES_SORT').length, 0);
+  // Saving the same sort again sends nothing.
+  c.page({FAVORITES_SORT: '1'});
+  assert.equal(c.only('FAV_LIST').length, 2);
+  // The page shows the sorted view, and unchecking removes that entry, not the one at that position.
+  const shown = await c.open();
+  const group = shown.config.filter(item => item.type === 'section')[1].items
+    .find(item => item.messageKey === 'FAVORITES');
+  assert.equal(group.options[0], 'A0 (Test)');
+  assert.equal(shown.settings.FAVORITES_SORT, '1');
+  assert.ok(shown.settings.FAVORITES.every(on => on === true));
+  c.page({FAVORITES_SORT: '1', FAVORITES: group.options.map((_, i) => i !== 1)});
+  const left = JSON.parse(c.storage[KEY]);
+  assert.equal(left.length, 59);
+  assert.ok(!left.some(item => item.index === 1));
+  // Order added again restores the original order (the watch gets the list).
+  c.page({FAVORITES_SORT: '0'});
+  assert.deepEqual(refs(c.only('FAV_LIST').at(-1)).slice(0, 2), [59, 58]);
+  // Changing the sort and unchecking in the same save: boxes belong to the old (opened) order.
+  const d = companion({[KEY]: JSON.stringify([entry(300, 0), entry(100, 5), entry(100, 2)])});
+  d.page({FAVORITES_SORT: '1'});
+  assert.deepEqual(JSON.parse(d.storage[KEY]).map(item => item.objectId), ['B0', 'A5', 'A2']);
+  d.page({FAVORITES_SORT: '1', FAVORITES: [true, false, true]});  // sorted: A2, A5, B0
+  assert.deepEqual(JSON.parse(d.storage[KEY]).map(item => item.objectId), ['B0', 'A2']);
+  // An invalid sort value is ignored.
+  const before = d.sent.length;
+  d.page({FAVORITES_SORT: '9'});
+  assert.equal(d.sent.length, before);
+}
+
+function addChoices() {
+  const t = unit([], SORT_INDEX);
+  const choices = t.favorites.addChoices();
+  assert.deepEqual(choices.map(c => c.title), ['Test catalog', 'Another', 'Solar System']);
+  assert.deepEqual(choices[0].objects, ['M1 Zeta', 'M2 alpha', 'M3']);
+  assert.deepEqual(choices[2].objects, ['Sun', 'Moon']);
+  // Favorites itself is not a source: the real index lacks it.
+  const real = require('../../resources/generated/catalog_index.json');
+  assert.ok(!real.catalogs.some(c => c.slug === 'favorites'));
+}
+
+function addUnit() {
+  const t = unit([entry(100, 2)]);
+  assert.equal(t.favorites.add(300, 4, 100), 'added');
+  assert.deepEqual(t.saved(), [entry(100, 2), entry(300, 4)]);
+  assert.equal(t.favorites.add(300, 4, 100), 'duplicate');
+  assert.equal(t.saved().length, 2);
+  assert.equal(t.favorites.add(77, 0, 100), 'invalid');
+  assert.equal(t.favorites.add(300, 5, 100), 'invalid');
+  assert.equal(t.favorites.add(300, 3, 2), 'full');
+  assert.equal(t.favorites.count(), 2);
+  assert.equal(t.logs.length, 3);
+}
+
+function pageAddLayout() {
+  const add = [{id: 100, title: 'Test & catalog', objects: ['A0', 'A1 Name & <one>']},
+               {id: 300, title: 'Another', objects: ['B0']}];
+  const items = (favorites, limit) => buildConfig({catalogCredits: CREDITS, platform: 'emery',
+    favorites, favoritesLimit: limit, favoritesAdd: add}).filter(item => item.type === 'section')[1].items;
+  const kinds = list => list.map(item => item.messageKey || item.id || item.type);
+  // Sort by first, then the list, then the add controls.
+  const open = items(['A0 (Test)'], 100);
+  assert.deepEqual(kinds(open), ['heading', 'FAVORITES_SORT', 'FAVORITES', 'FAVORITES_ADD_CATALOG',
+                                 'FAVORITES_ADD_100', 'FAVORITES_ADD_300']);
+  assert.deepEqual(open[1].options, [{label: 'Order added', value: '0'}, {label: 'Catalog', value: '1'},
+                                     {label: 'Name', value: '2'}]);
+  assert.equal(open[3].label, 'Add from catalog');
+  assert.deepEqual(open[3].options, [{label: 'None', value: ''}, {label: 'Test & catalog', value: '100'},
+                                     {label: 'Another', value: '300'}]);
+  assert.equal(open[3].defaultValue, '');
+  assert.equal(open[4].id, 'favorites-add-100');
+  assert.equal(open[4].label, 'Test &amp; catalog');
+  assert.deepEqual(open[4].options, [{label: 'Choose an object', value: ''},
+                                     {label: 'A0', value: '0'}, {label: 'A1 Name & <one>', value: '1'}]);
+  // Empty: the note, then the add controls.
+  assert.deepEqual(kinds(items([], 100)).slice(0, 4), ['heading', 'FAVORITES_SORT', 'favorites-empty',
+                                                      'FAVORITES_ADD_CATALOG']);
+  // Full: a note instead of the add controls; over the limit also says what the watch shows.
+  const full = items(Array.from({length: 50}, () => 'A0 (Test)'), 50);
+  assert.deepEqual(kinds(full), ['heading', 'FAVORITES_SORT', 'FAVORITES', 'favorites-full']);
+  assert.match(full[3].defaultValue, /Favorites is full \(50\)\. Uncheck some to add more\./);
+  const over = items(Array.from({length: 60}, () => 'A0 (Test)'), 50);
+  assert.deepEqual(kinds(over).slice(-2), ['favorites-full', 'favorites-limit-note']);
+  assert.ok(!JSON.stringify(open).includes('is full'));
+}
+
+/* The page script's handling of the add controls. */
+function pageScript(ids, chosen = '') {
+  class Item {
+    constructor(value) { this.value = value; this.visible = true; this.handlers = {}; }
+    get() { return this.value; }
+    set(value) { this.value = value; (this.handlers.change || []).forEach(fn => fn()); }
+    on(name, fn) { (this.handlers[name] = this.handlers[name] || []).push(fn); }
+    show() { this.visible = true; }
+    hide() { this.visible = false; }
+    disable() {}
+  }
+  const items = {FAVORITES_ADD_CATALOG: new Item(chosen), CATALOGS: new Item([true]),
+                 'catalogs-note': new Item(''), 'last-fix': new Item(null), 'last-fix-note': new Item(''),
+                 USE_GPS: new Item(true)};
+  ids.forEach(id => { items[id] = new Item(''); });
+  let build;
+  const config = {EVENTS: {AFTER_BUILD: 'AFTER_BUILD'}, meta: {userData: {favoritesAddIds: ids, lastFix: null}},
+                  on(name, fn) { build = fn; },
+                  getItemById: id => items[id], getItemByMessageKey: key => items[key]};
+  return {items, config, build: () => build()};
+}
+
+async function addWiring() {
+  const c = companion({[KEY]: JSON.stringify([entry(100, 2)])}, 'emery');
+  const shown = await c.open();
+  const ids = shown.meta.userData.favoritesAddIds;
+  assert.deepEqual(ids, ['favorites-add-100', 'favorites-add-300']);
+  // The page never starts with a remembered add choice, or with stale boxes.
+  assert.equal(shown.settings.FAVORITES_ADD_CATALOG, '');
+  assert.equal(shown.settings.FAVORITES_ADD_100, '');
+  assert.equal(shown.settings.FAVORITES_ADD_300, '');
+  // Page script: every object list is hidden until its catalog is chosen.
+  const page = pageScript(ids);
+  shown.customFn.call(page.config);
+  page.build();
+  ids.forEach(id => assert.equal(page.items[id].visible, false, id));
+  page.items.FAVORITES_ADD_CATALOG.set('100');
+  assert.deepEqual(ids.map(id => page.items[id].visible), [true, false]);
+  page.items.FAVORITES_ADD_CATALOG.set('300');
+  assert.deepEqual(ids.map(id => page.items[id].visible), [false, true]);
+  page.items.FAVORITES_ADD_CATALOG.set('');
+  ids.forEach(id => assert.equal(page.items[id].visible, false, id));
+
+  // Add at the end of the list; the watch gets the new list.
+  c.page({FAVORITES: [true], FAVORITES_ADD_CATALOG: '300', FAVORITES_ADD_100: '', FAVORITES_ADD_300: '4'});
+  assert.deepEqual(JSON.parse(c.storage[KEY]), [entry(100, 2), entry(300, 4)]);
+  assert.deepEqual(Array.from(c.only('FAV_LIST').at(-1).FAV_LIST),
+                   [2, ...encodeRef(100, 2), ...encodeRef(300, 4)]);
+  // Only the chosen catalog's object counts, and a duplicate or placeholder does nothing.
+  const sent = c.sent.length;
+  c.page({FAVORITES: [true, true], FAVORITES_ADD_CATALOG: '300', FAVORITES_ADD_100: '7', FAVORITES_ADD_300: '4'});
+  c.page({FAVORITES: [true, true], FAVORITES_ADD_CATALOG: '300', FAVORITES_ADD_300: ''});
+  c.page({FAVORITES: [true, true], FAVORITES_ADD_CATALOG: '', FAVORITES_ADD_300: '1'});
+  c.page({FAVORITES: [true, true], FAVORITES_ADD_CATALOG: '300', FAVORITES_ADD_300: 'x'});
+  assert.equal(c.sent.length, sent);
+  assert.equal(JSON.parse(c.storage[KEY]).length, 2);
+  // The other catalog's object is used when that catalog is chosen.
+  c.page({FAVORITES: [true, true], FAVORITES_ADD_CATALOG: '100', FAVORITES_ADD_100: '7', FAVORITES_ADD_300: '1'});
+  assert.deepEqual(JSON.parse(c.storage[KEY]).map(item => item.objectId), ['A2', 'B4', 'A7']);
+  // Add together with a removal in one save: one list, with both applied.
+  c.sent.length = 0;
+  c.page({FAVORITES: [false, true, true], FAVORITES_ADD_CATALOG: '300', FAVORITES_ADD_300: '2'});
+  assert.deepEqual(JSON.parse(c.storage[KEY]).map(item => item.objectId), ['B4', 'A7', 'B2']);
+  assert.equal(c.only('FAV_LIST').length, 1);
+  assert.equal(c.only('FAV_LIST')[0].FAV_LIST[0], 3);
+  // A removal alone also sends the new list.
+  c.page({FAVORITES: [true, false, true]});
+  assert.equal(c.only('FAV_LIST').length, 2);
+  // An unknown catalog or index is ignored.
+  c.page({FAVORITES: [true, true], FAVORITES_ADD_CATALOG: '99', FAVORITES_ADD_99: '0'});
+  c.page({FAVORITES: [true, true], FAVORITES_ADD_CATALOG: '100', FAVORITES_ADD_100: '999'});
+  assert.equal(JSON.parse(c.storage[KEY]).length, 2);
+
+  // At the limit: no add controls, a note, and an add that arrives anyway is ignored and logged.
+  const full = companion({[KEY]: JSON.stringify(Array.from({length: 50}, (_, i) => entry(100, i)))}, 'flint');
+  const fullPage = JSON.stringify((await full.open()).config);
+  assert.match(fullPage, /Favorites is full \(50\)\. Uncheck some to add more\./);
+  assert.doesNotMatch(fullPage, /FAVORITES_ADD_CATALOG/);
+  full.page({FAVORITES: Array.from({length: 50}, () => true), FAVORITES_ADD_CATALOG: '300', FAVORITES_ADD_300: '1'});
+  assert.equal(JSON.parse(full.storage[KEY]).length, 50);
+  assert.ok(full.fakes.logs.some(text => /list is full/.test(text)));
+  assert.equal(full.only('FAV_LIST').length, 0);
+  // 100 favorites fit on a full-list platform at 99.
+  const big = companion({[KEY]: JSON.stringify(Array.from({length: 99}, (_, i) => entry(100, i)))}, 'emery');
+  big.page({FAVORITES: Array.from({length: 99}, () => true), FAVORITES_ADD_CATALOG: '300', FAVORITES_ADD_300: '1'});
+  assert.equal(JSON.parse(big.storage[KEY]).length, 100);
+  assert.match(JSON.stringify((await big.open()).config), /Favorites is full \(100\)/);
+}
+
 async function filterLists() {
   const c = companion({});
   assert.equal(c.only('CFG_FILTER_LISTS')[0].CFG_FILTER_LISTS, 0);
@@ -382,8 +620,14 @@ async function run() {
   hookAndMute();
   pageText();
   layout();
+  sorting();
+  addChoices();
+  addUnit();
+  pageAddLayout();
   await wiring();
   await clayPage();
+  await sortedPage();
+  await addWiring();
   await filterLists();
   console.log('Favorites phone tests passed');
 }

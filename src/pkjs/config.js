@@ -23,7 +23,8 @@ function toggle(key, label, description) {
   return {type: 'toggle', messageKey: key, label: label, description: description};
 }
 
-/* page: {notice, catalogCredits, platform, favorites, favoritesLimit} supplied when the page opens. Items that depend on a
+/* page: {notice, catalogCredits, platform, favorites, favoritesLimit, favoritesAdd} supplied when
+ * the page opens; favoritesAdd is [{id, title, objects: [label]}], the built-in catalogs to add from. Items that depend on a
  * toggle carry an id and are shown only while it allows them (REVEALED_BY in index.js). */
 function buildConfig(page) {
   var credits = (page.catalogCredits || []).map(function(credit) {
@@ -75,18 +76,48 @@ function buildConfig(page) {
   if (page.notice) config.push({type: 'text', defaultValue: page.notice});
   var catalogs = page.catalogCredits || [];
   var favorites = page.favorites || [];
-  var favoritesItems = [{type: 'heading', defaultValue: 'Favorites'}];
+  var favoritesItems = [
+    {type: 'heading', defaultValue: 'Favorites'},
+    {type: 'select', messageKey: 'FAVORITES_SORT', label: 'Sort by',
+     options: options([[0, 'Order added'], [1, 'Catalog'], [2, 'Name']])}
+  ];
   if (favorites.length) {
     favoritesItems.push({
       type: 'checkboxgroup', messageKey: 'FAVORITES', label: 'Uncheck to remove',
       options: favorites.map(escapeHtml), defaultValue: favorites.map(function() { return true; })
     });
-    if (page.favoritesLimit && favorites.length > page.favoritesLimit) {
-      favoritesItems.push(note('favorites-limit-note',
-                               'This watch shows the first ' + page.favoritesLimit + '.'));
-    }
   } else {
     favoritesItems.push(note('favorites-empty', 'Hold Up on the watch to add the selected object.'));
+  }
+  // Clay escapes option labels itself (a select's label is raw HTML, so that one is escaped here).
+  var addCatalogs = page.favoritesAdd || [];
+  if (addCatalogs.length && page.favoritesLimit && favorites.length >= page.favoritesLimit) {
+    favoritesItems.push(note('favorites-full', 'Favorites is full (' + page.favoritesLimit +
+                             '). Uncheck some to add more.'));
+  } else if (addCatalogs.length) {
+    // Only the catalog picker shows at first; the page script reveals the chosen catalog's list.
+    favoritesItems.push({
+      type: 'select', messageKey: 'FAVORITES_ADD_CATALOG', label: 'Add from catalog',
+      defaultValue: '',
+      options: [{label: 'None', value: ''}].concat(addCatalogs.map(function(catalog) {
+        return {label: catalog.title, value: String(catalog.id)};
+      }))
+    });
+    addCatalogs.forEach(function(catalog) {
+      favoritesItems.push({
+        type: 'select', id: 'favorites-add-' + catalog.id,
+        messageKey: 'FAVORITES_ADD_' + catalog.id, label: escapeHtml(catalog.title),
+        defaultValue: '',
+        options: [{label: 'Choose an object', value: ''}].concat(
+          catalog.objects.map(function(label, index) {
+            return {label: label, value: String(index)};
+          }))
+      });
+    });
+  }
+  if (page.favoritesLimit && favorites.length > page.favoritesLimit) {
+    favoritesItems.push(note('favorites-limit-note',
+                             'This watch shows the first ' + page.favoritesLimit + '.'));
   }
   return config.concat([
     {type: 'section', items: [
