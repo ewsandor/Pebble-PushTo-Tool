@@ -125,9 +125,16 @@ PASS_CLOCK = re.compile(rf"AOS (?:{WEEKDAY} )?(\d{{2}}:\d\d|\d{{1,2}}:\d\d [AP]M
 PASS_NONE = re.compile(r"No pass within next \d+ (?:h|days)$")
 PASS_TEXT = re.compile(f"(?:{PASS_COUNTDOWN.pattern}|{PASS_CLOCK.pattern}|{PASS_NONE.pattern}|Never rises$)")
 # The debug build logs each finished search: kind (0 none, 1 never rises, 2 above, 3 next pass),
-# evaluations, slices, milliseconds, AOS and LOS (UTC seconds) and the window searched (seconds).
+# evaluations, slices, milliseconds, AOS and LOS (UTC seconds) and the window searched (seconds);
+# the next line holds the peak (UTC seconds) and the maximum elevation in hundredths of a degree
+# (peak 0 and max -1: the peak of a pass under way is behind).
 PASS_LOG = re.compile(r"Pass: kind (\d), (\d+) evals, (\d+) slices, (-?\d+) ms, "
                       r"aos (-?\d+) los (-?\d+) win (\d+)")
+PEAK_LOG = re.compile(r"Pass peak: (-?\d+), max (-?\d+)")
+# The right-hand footer text of a pass (the magnitude field of TEST_DETAIL): the maximum elevation.
+PASS_MAX = re.compile("(\\d{1,2})\u00b0$")
+# The pass alerts in the debug log: 300, 60 and 0 s before the AOS, and the peak.
+PASS_ALERT_LOG = r"Pass alert(?:: | )(?:\d+ s|peak)(?: skipped: [A-Za-z ]+)?"
 KITT_PEAK = {"LOC_LAT_E6": 31958300, "LOC_LON_E6": -111596700, "LOC_ALT_M": 2096,
              "LOC_ALT_VALID": 1, "LOC_ACC_M": 0, "LOC_SOURCE": 1}
 GREENWICH = {"LOC_LAT_E6": 51477800, "LOC_LON_E6": -1500, "LOC_ALT_M": 46,
@@ -1439,6 +1446,10 @@ hold()
             screen = self.satellite_view(reason="Elements too old", timeout=60)
             self.check_no_position(screen, "Elements too old")
             self.run("screenshot", "--scale", 1, "--no-open", self.output / "satellite-too-old.png")
+            # Favorites holds built-in objects only: long-press Up on a satellite says so.
+            banner = self.long_up()
+            if banner != "Satellite catalog not supported in Favorites":
+                raise AssertionError(f"Expected the satellite Favorites banner, got {banner!r}")
             if debug and not re.search(r"SAT 25544 age=24\d\.\dh req=[01] el=- az=-", self.logs()):
                 raise AssertionError("No SAT line without a position for the too old elements")
             # (e) The phone is out of reach and has newer elements: the request ends by timeout,
@@ -1569,6 +1580,33 @@ hold()
         """The debug log's finished searches after `mark`: (kind, aos, los, window) tuples."""
         return [(int(m[1]), int(m[5]), int(m[6]), int(m[7])) for m in PASS_LOG.finditer(self.logs()[mark:])]
 
+    def pass_peak(self, mark):
+        """The newest finished search after `mark` (debug): (peak UTC seconds, maximum elevation in
+        hundredths of a degree), or (0, -1) when the peak of the pass under way is behind."""
+        last = list(PEAK_LOG.finditer(self.logs()[mark:]))[-1]
+        return int(last[1]), int(last[2])
+
+    def check_pass_max(self, mark=None):
+        """The footer's right side of the capture just taken (the "NN°" the window labels "Max
+        elevation" or "Max EL"): empty without a countdown or clock time, else the whole-degree
+        maximum of the pass (debug: as logged; the footer is absent
+        only when the peak of a pass under way is behind, which the log says as max -1)."""
+        text, shown = self.details[5], self.details[6]
+        if not (PASS_COUNTDOWN.match(text) or PASS_CLOCK.match(text)):
+            if shown:
+                raise AssertionError(f"{text!r} has the right-hand text {shown!r}")
+            return
+        match = PASS_MAX.match(shown)
+        logged = self.pass_peak(mark)[1] if mark is not None else None
+        if logged == -1 or (not match and text.startswith("LOS")):
+            if shown:
+                raise AssertionError(f"{text!r} shows {shown!r} with the peak behind")
+            return
+        if not match or int(match[1]) > 90:
+            raise AssertionError(f"{text!r} has no maximum elevation on the right: {shown!r}")
+        if logged is not None and abs(int(match[1]) - logged / 100) > 0.51:
+            raise AssertionError(f"The footer shows {shown!r}, the search logged {logged / 100}")
+
     def set_clock(self, timestamp):
         self.run("emu-set-time", "--utc", timestamp)
         time.sleep(1)
@@ -1608,10 +1646,8 @@ hold()
     def check_pass_alerts(self, aos):
         """Pass alerts (debug build, DESIGN section 7.12): the vibrations at 300, 60 and 0 s before
         the AOS of the shown satellite, each on a real crossing of the running clock only."""
-        alert = r"Pass alert(?:: | )(\d+) s(?: skipped: [A-Za-z ]+)?"
-
         def alerts(mark):
-            return [m[0] for m in re.finditer(alert, self.logs()[mark:])]
+            return [m[0] for m in re.finditer(PASS_ALERT_LOG, self.logs()[mark:])]
 
         # A clock set inside the window is no crossing: no catch-up for the 300 s alert.
         mark = len(self.logs())
@@ -1638,6 +1674,30 @@ hold()
         print(f"{self.platform}: pass alerts at 300, 60 and 0 s, none on a jump or with the "
               "setting off", flush=True)
 
+    def check_peak_alerts(self, peak):
+        """The peak alert (debug build, DESIGN section 7.12): a vibration when the running clock
+        crosses the peak of the shown pass, not on a jump over it, and once."""
+        def alerts(mark):
+            return [m[0] for m in re.finditer(PASS_ALERT_LOG, self.logs()[mark:])]
+
+        # The peak: a jump to just before it and on past it alerts nothing (no crossing seen).
+        mark = len(self.logs())
+        self.set_clock(peak - 100)
+        time.sleep(3)
+        self.set_clock(peak + 60)
+        time.sleep(3)
+        if alerts(mark):
+            raise AssertionError(f"A clock jump over the peak alerted: {alerts(mark)}")
+        # The crossing of the running clock vibrates, once. (The setting off, which skips it, is
+        # the AOS alerts' branch; a skipped crossing would also use up this pass's peak alert.)
+        mark = len(self.logs())
+        self.set_clock(peak - 6)
+        self.wait_log_after(mark, r"Pass alert: peak", 25)
+        time.sleep(3)
+        if alerts(mark) != ["Pass alert: peak"]:
+            raise AssertionError(f"Expected only the peak alert, got {alerts(mark)}")
+        print(f"{self.platform}: peak alert once, none on a jump", flush=True)
+
     def check_satellite_passes(self, debug):
         """The satellite footer (#107b): AOS and LOS countdowns, the clock forms, "No pass" and
         "Never rises", with the setting off and on, in the 24 and 12 hour styles.
@@ -1658,7 +1718,8 @@ hold()
             raise AssertionError(f"A satellite shows a footer with the setting off: {self.details[5]!r}")
         mark = len(self.logs())
         text = self.wait_footer(PASS_TEXT.pattern, location={"CFG_SHOW_EVENT": 1})
-        print(f"{self.platform}: satellite footer {text!r}", flush=True)
+        print(f"{self.platform}: satellite footer {text!r} {self.details[6]!r}", flush=True)
+        self.check_pass_max(mark if debug else None)
         shot("pass")
         if debug:
             searches = self.pass_searches(mark)
@@ -1692,6 +1753,7 @@ hold()
         mark = len(self.logs())
         self.quick_interactions([("click", "down", 0.1)])  # the ISS again
         self.wait_footer(PASS_TEXT.pattern, timeout=90)
+        self.check_pass_max()
         if not debug:
             self.capture({"CFG_SHOW_EVENT": 0})
             return
@@ -1713,6 +1775,12 @@ hold()
             if kind != 3:
                 raise AssertionError(f"Expected an upcoming pass, search kind {kind}")
             self.check_countdown(text, aos, now, "AOS")
+            self.check_pass_max(mark)
+            peak, _ = self.pass_peak(mark)
+            if not aos < peak < los:
+                raise AssertionError(f"The peak {peak} is not between the AOS {aos} and LOS {los}")
+            print(f"{self.platform}: pass AOS {aos}, peak {peak} (+{peak - aos} s), LOS {los}, "
+                  f"max {self.details[6]!r}", flush=True)
             shot("aos-countdown")
             self.check_pass_alerts(aos)
             # At the AOS the footer switches to the LOS countdown with no new search.
@@ -1721,9 +1789,13 @@ hold()
             text = self.wait_footer(r"LOS in ", timeout=30)
             _, (_, _, now), _ = self.capture()
             self.check_countdown(self.details[5], los, now, "LOS")
+            self.check_pass_max()  # shown until the LOS (the peak is behind, as the search saw it)
+            if not PASS_MAX.match(self.details[6]):
+                raise AssertionError(f"The LOS countdown lost the maximum: {self.details[6]!r}")
             if self.pass_searches(mark):
                 raise AssertionError(f"The AOS started a new search: {self.pass_searches(mark)}")
             shot("los")
+            self.check_peak_alerts(peak)
             # Between one and two hours ahead: an h:mm countdown. An ISS orbit takes about 92
             # minutes, so 90 minutes before the AOS can fall inside the previous pass (the search
             # then says "above"). The previous pass ends at least 80 minutes before this AOS, so
@@ -1739,7 +1811,9 @@ hold()
             self.check_countdown(text, a, now, "AOS", tolerance=60)
             if not PASS_COUNTDOWN.match(text) or "h" not in text:
                 raise AssertionError(f"Expected an h:mm countdown, got {text!r}")
+            self.check_pass_max(mark)
             shot("aos-hours")
+            self.run("emu-time-format", "--format", "24h")  # a run cut short may have left 12 h
             # More than two hours ahead: the clock time, with a weekday when it is not today. Another
             # pass may come sooner than `aos`, so move further back until the next AOS is 2 h away.
             for lead in (3 * 3600 + 600, 6 * 3600, 9 * 3600, 14 * 3600, 20 * 3600):
@@ -1752,6 +1826,7 @@ hold()
                 raise AssertionError("No pass more than two hours ahead in five tries")
             if not PASS_CLOCK.match(text):
                 raise AssertionError(f"Expected a clock time {a - now} s ahead, got {text!r}")
+            self.check_pass_max(mark)
             shot("aos-clock")
             # The 12 hour style changes the same text to AM or PM, at the next redraw.
             self.run("emu-time-format", "--format", "12h")

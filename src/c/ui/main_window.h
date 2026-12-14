@@ -48,6 +48,9 @@ typedef struct {
       // Shorter forms of `event`, longest first, for when it does not fit; empty for none (the
       // satellite pass footer: drop " in", or "No pass in 2 d" and "No pass").
       char event_alt[2][16];
+      // True when `magnitude` holds a satellite pass's maximum elevation ("67°"): the right-hand
+      // text is then "max 67°", not "Mag ..." (satellites have no magnitude).
+      bool magnitude_is_max;
 #endif
       char magnitude[16];
     };

@@ -18,11 +18,12 @@ only.
 It also writes test/astro/data/satellites/skyfield_passes_<date>.csv, the AOS/LOS reference for the
 pass search (src/c/astro/passes.c, test/astro/test_passes.c): Skyfield's EarthSatellite.find_events at
 altitude 0 degrees (geometric, no refraction) over PASS_HOURS hours from each element epoch, at the two
-sites above and at Sydney (33.87 S, 151.21 E, 20 m). Rows are 'norad,site,event,t_s,peak_deg' with
-event aos, los or never. A 'never' row is written where no pass is found and the orbit cannot reach the
+sites above and at Sydney (33.87 S, 151.21 E, 20 m). Rows are 'norad,site,event,t_s,peak_deg,peak_t_s'
+with event aos, los or never. A 'never' row is written where no pass is found and the orbit cannot reach the
 site's latitude (inclination plus the horizon angle at the apogee: Hubble at Greenwich). The peak is
-the highest elevation of the pass the event belongs to, blank for a pass whose culmination lies
-outside the window. t_s is UTC seconds after base_jd_utc, to the millisecond.
+the highest elevation of the pass the event belongs to and peak_t_s its time (Skyfield's culmination
+event), both blank for a pass whose culmination lies outside the window. t_s and peak_t_s are UTC seconds
+after base_jd_utc, to the millisecond.
 
 Usage (a virtualenv with the pinned packages of tools/requirements-satellites.txt):
   python3 -m venv /tmp/sat-venv && /tmp/sat-venv/bin/pip install -r tools/requirements-satellites.txt
@@ -153,7 +154,7 @@ def main():
                 # No event at all: either the satellite cannot reach this latitude or it is a
                 # quiet 48 hours; only the first is written as 'never'.
                 if abs(lat) > reach_deg:
-                    pass_rows.append(f"{norad},{key},never,0,")
+                    pass_rows.append(f"{norad},{key},never,0,,")
                 continue
             # Group the events into passes (rise, culminate, set; the first and last may be partial).
             groups, current = [], []
@@ -166,7 +167,8 @@ def main():
                 groups.append(current)
             for group in groups:
                 peaks = [(sat - topos).at(t).altaz()[0].degrees for t, e in group if e == 1]
-                peak = f"{peaks[0]:.3f}" if peaks else ""
+                peak_times = [t.utc_datetime().timestamp() - base_unix for t, e in group if e == 1]
+                peak = f"{peaks[0]:.3f},{peak_times[0]:.3f}" if peaks else ","
                 for t, e in group:
                     if e in (0, 2):
                         unix = t.utc_datetime().timestamp()
@@ -175,7 +177,7 @@ def main():
     args.output.write_text("\n".join(lines + ["norad,site,t_s,alt_deg,az_deg,range_km"] + rows) + "\n")
     print(f"{args.output.relative_to(ROOT)}: {len(rows)} rows")
     args.passes_output.write_text(
-        "\n".join(pass_lines + ["norad,site,event,t_s,peak_deg"] + pass_rows) + "\n")
+        "\n".join(pass_lines + ["norad,site,event,t_s,peak_deg,peak_t_s"] + pass_rows) + "\n")
     print(f"{args.passes_output.relative_to(ROOT)}: {len(pass_rows)} rows")
 
 

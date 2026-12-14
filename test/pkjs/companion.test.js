@@ -292,7 +292,7 @@ async function satelliteTests() {
   assert.equal(scriptPage.items['satellite-status'].visible, true);
   // Pass alerts: on by default, offered with the satellite settings, hidden with them, and sent to the watch.
   assert.equal(c.sent.find(m => 'CFG_PASS_ALERTS' in m).CFG_PASS_ALERTS, 1);
-  assert.match(JSON.stringify(opened.config), /"messageKey":"CFG_PASS_ALERTS"[^}]*Vibrate before satellite passes \(5 min, 1 min, AOS\)/);
+  assert.match(JSON.stringify(opened.config), /"messageKey":"CFG_PASS_ALERTS"[^}]*Vibrate before satellite passes \(5 min, 1 min, AOS, peak\)/);
   scriptPage.items['satellite-pass-alerts'] = new scriptPage.Item(true);
   scriptPage.items.SATELLITES.set(false);
   assert.equal(scriptPage.items['satellite-pass-alerts'].visible, false);

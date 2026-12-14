@@ -593,9 +593,17 @@ static NOINLINE void pass_footer(time_t now) {
   format_pass(alt[0], sizeof(s_screen.event_alt[0]), &text, above, remaining, &now_tm, &event_tm,
               is_24h, 1);
   if (!strcmp(event, alt[0])) alt[0][0] = '\0';  // no shorter form (a clock time)
+  // The pass's maximum elevation goes on the right until the LOS, unless the peak is behind.
+  if (!s_pass.peak_passed) {
+    format_pass_max(s_screen.magnitude, sizeof(s_screen.magnitude),
+                    s_pass.max_elevation / ASTRO_DEG);
+    s_screen.magnitude_is_max = true;
+  }
 }
 
-/* Milliseconds until the footer's countdown changes by itself, or 0 if it shows none. */
+/* Milliseconds until the footer's countdown changes by itself, or 0 if it shows none. It also
+ * wakes every second in the last hour before the peak, which the alert checks (a pass may last
+ * longer than the hour of LOS countdown that is counted by the second). */
 static uint32_t pass_change_ms(void) {
   time_t seconds;
   uint16_t milliseconds;
@@ -606,7 +614,15 @@ static uint32_t pass_change_ms(void) {
     return 0;
   }
   long remaining = (long)astro_floor(pass_unix(target_jd) - (double)seconds);
-  return format_pass_change_ms(above, remaining, milliseconds) + COUNTDOWN_SLACK_MS;
+  uint32_t delay = format_pass_change_ms(above, remaining, milliseconds) + COUNTDOWN_SLACK_MS;
+  if (!s_pass.peak_passed) {
+    long to_peak = (long)astro_floor(pass_unix(s_pass.peak_jd_utc) - (double)seconds);
+    if (to_peak >= 0 && to_peak < 3600) {
+      uint32_t peak_delay = format_pass_change_ms(true, to_peak, milliseconds) + COUNTDOWN_SLACK_MS;
+      if (peak_delay < delay) delay = peak_delay;
+    }
+  }
+  return delay;
 }
 
 /* Starts a search from `now` for the current satellite, without touching the result on show: a
@@ -687,6 +703,10 @@ static NOINLINE void pass_callback(void *context) {
                                           finished_ms, s_pass_job.started_ms),
             (long)pass_unix(s_pass.aos_jd_utc), (long)pass_unix(s_pass.los_jd_utc),
             (long)(s_pass.window_days * 86400.0));
+  // A second line: one log message is cut at about 90 characters.
+  ASTRO_LOG(APP_LOG_LEVEL_DEBUG, "Pass peak: %ld, max %ld",
+            s_pass.peak_passed ? 0L : (long)pass_unix(s_pass.peak_jd_utc),
+            s_pass.peak_passed ? -1L : (long)astro_lround(s_pass.max_elevation / ASTRO_DEG * 100.0));
   schedule_refresh();
   update_display();
 }
@@ -715,20 +735,39 @@ static void pass_maintain(time_t now) {
   if (due) pass_start(now);
 }
 
-/* Vibrates when the AOS countdown of the shown satellite's pass crosses 5 minutes, 1 minute and 0
- * (DESIGN section 7.12). Called at every refresh and minute tick, which come every second in the
- * last hour before the AOS (pass_change_ms). It tracks the pass only while it is the one on the
- * main screen; otherwise the next check starts again, so that coming back to it, a new search or a
- * clock change does not fire a late alert (util/pass_alert.h). */
+/* Vibrates when the AOS countdown of the shown satellite's pass crosses 5 minutes, 1 minute and 0,
+ * and at the peak of the pass (DESIGN section 7.12). Called at every refresh and minute tick, which
+ * come every second in the last hour before the AOS and the peak (pass_change_ms). It tracks the
+ * pass only while it is the one on the main screen; otherwise the next check starts again, so that
+ * coming back to it, a new search or a clock change does not fire a late alert (util/pass_alert.h).
+ * A pass under way at its search (ABOVE) has no AOS; a peak behind has no alert. */
 static NOINLINE void pass_alert_poll(time_t now) {
-  if (!s_settings.show_event || !s_pass_valid || s_pass.kind != ASTRO_PASS_NEXT ||
-      !s_object_valid || !is_satellite(s_catalog.provider) || !clock_valid(now) ||
-      !ui_main_window_is_top()) {
+  bool next = s_pass_valid && s_pass.kind == ASTRO_PASS_NEXT;
+  bool above = s_pass_valid && s_pass.kind == ASTRO_PASS_ABOVE;
+  bool peak = (next || above) && !s_pass.peak_passed;
+  if (!s_settings.show_event || !(next || peak) || !s_object_valid ||
+      !is_satellite(s_catalog.provider) || !clock_valid(now) || !ui_main_window_is_top()) {
     pass_alert_reset(&s_pass_alert);
     return;
   }
-  int threshold = pass_alert_check(&s_pass_alert, now, pass_unix(s_pass.aos_jd_utc));
-  if (threshold < 0) return;
+  double aos_unix = pass_unix(s_pass.aos_jd_utc), peak_unix = pass_unix(s_pass.peak_jd_utc);
+  int threshold = pass_alert_check(&s_pass_alert, now, next ? &aos_unix : NULL,
+                                   peak ? &peak_unix : NULL);
+  if (threshold == PASS_ALERT_NONE) return;
+  if (threshold == PASS_ALERT_PEAK) {
+    if (!s_settings.pass_alerts) {
+      ASTRO_LOG(APP_LOG_LEVEL_INFO, "Pass alert peak skipped: setting off");
+    } else if (quiet_time_is_active()) {
+      ASTRO_LOG(APP_LOG_LEVEL_INFO, "Pass alert peak skipped: Quiet Time");
+    } else {
+      ASTRO_LOG(APP_LOG_LEVEL_INFO, "Pass alert: peak");
+      // A subtle double pulse: on, off, on.
+      static const uint32_t s_peak_pulse[] = {80, 120, 80};
+      vibes_enqueue_custom_pattern(
+          (VibePattern){.durations = s_peak_pulse, .num_segments = ARRAY_LENGTH(s_peak_pulse)});
+    }
+    return;
+  }
   if (!s_settings.pass_alerts) {
     ASTRO_LOG(APP_LOG_LEVEL_INFO, "Pass alert %d s skipped: setting off", threshold);
   } else if (quiet_time_is_active()) {
@@ -1679,7 +1718,11 @@ static void favorites_changed(void) {
 static void up_long(ClickRecognizerRef recognizer, void *context) {
   (void)recognizer; (void)context;
   vibes_short_pulse();
-  if (!s_object_valid || !favorites_can_reference(s_object.source_id, s_object.source_index)) {
+  if (!s_object_valid) return;
+  if (!favorites_can_reference(s_object.source_id, s_object.source_index)) {
+    // Favorites holds built-in objects only (DESIGN section 8.9): say so rather than buzz alone.
+    start_banner(l10n(is_satellite(s_catalog.provider) ? STR_FAV_SATELLITE : STR_FAV_UNSUPPORTED),
+                 false);
     return;
   }
   FavoritesChange change = favorites_toggle(

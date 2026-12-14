@@ -21,6 +21,14 @@
 #define MAX_EVENTS 80
 #define TOLERANCE_S 2.0
 #define MIN_PEAK_DEG 0.5
+// The top is flat: the time of the maximum is only as good as the elevation's curvature allows
+// (the worst of the reference is 0.11 s; Skyfield's own culmination search is good to about 1 s).
+#define PEAK_TOLERANCE_S 2.0
+// Skyfield rotates TEME to the Earth with nutation and polar motion, the watch with GMST only
+// (passes.h): up to 0.002 degrees of that, and the Earth model's own differences (WGS84 in
+// Skyfield, a Meeus ellipsoid here) of the same order. The worst of the reference is 0.0008 degrees;
+// 0.01 is the display's limit.
+#define MAX_TOLERANCE_DEG 0.01
 
 typedef struct {
   int norad;
@@ -45,12 +53,17 @@ typedef struct {
   bool aos;
   bool never;
   double t_s;
-  double peak;  // NAN when the reference has no culmination in the window
+  double peak;    // degrees; NAN when the reference has no culmination in the window
+  double peak_t;  // its time (seconds), NAN likewise
 } RefEvent;
 
 typedef struct {
   bool aos;
   double t_s;
+  double peak_t_s, max_deg;  // of a LOS: the pass's peak found with it
+  bool peak_passed;
+  double start_s;  // the search's start
+  AstroPassKind kind;
 } Found;
 
 static RefEvent reference[400];
@@ -58,6 +71,8 @@ static int reference_count;
 static Satellite satellites[MAX_SATELLITES];
 static int satellite_count;
 static double base_jd = NAN;
+static double worst_peak_s, worst_max_deg;
+static int peaks_compared, peaks_passed_seen;
 static int failures;
 static uint32_t total_evaluations, searches;
 
@@ -121,10 +136,13 @@ static bool load(const char *path) {
     int norad;
     char key[32], event[16];
     double t_s;
-    char peak_text[32] = "";
-    if (sscanf(line, "%d,%31[^,],%15[^,],%lf,%31[^\n]", &norad, key, event, &t_s, peak_text) < 4) {
+    int used = 0;
+    if (sscanf(line, "%d,%31[^,],%15[^,],%lf,%n", &norad, key, event, &t_s, &used) < 4 || !used) {
       continue;  // the column header
     }
+    // The tail is 'peak_deg,peak_t_s', both blank when the culmination is outside the window.
+    const char *tail = line + used;
+    const char *comma = strchr(tail, ',');
     int site = site_index(key);
     if (site < 0 || reference_count >= (int)(sizeof reference / sizeof reference[0])) {
       printf("FAIL: unknown site or too many rows: %s", line);
@@ -133,7 +151,8 @@ static bool load(const char *path) {
     }
     reference[reference_count++] = (RefEvent){
       .norad = norad, .site = site, .aos = !strcmp(event, "aos"), .never = !strcmp(event, "never"),
-      .t_s = t_s, .peak = peak_text[0] ? atof(peak_text) : NAN};
+      .t_s = t_s, .peak = comma && comma > tail ? atof(tail) : NAN,
+      .peak_t = comma && comma[1] > ' ' ? atof(comma + 1) : NAN};
   }
   fclose(file);
   return true;
@@ -186,15 +205,46 @@ static int collect(const Satellite *s, const AstroObserver *observer, double sta
       break;
     }
     if (result->kind == ASTRO_PASS_NEXT && result->aos_jd_utc <= end_jd) {
-      found[count++] = (Found){true, (result->aos_jd_utc - base_jd) * 86400.0};
+      found[count++] = (Found){.aos = true, .t_s = (result->aos_jd_utc - base_jd) * 86400.0};
     }
     if (result->los_jd_utc <= end_jd) {
-      found[count++] = (Found){false, (result->los_jd_utc - base_jd) * 86400.0};
+      found[count++] = (Found){
+        .t_s = (result->los_jd_utc - base_jd) * 86400.0,
+        .peak_t_s = (result->peak_jd_utc - base_jd) * 86400.0,
+        .max_deg = result->max_elevation / ASTRO_DEG,
+        .peak_passed = result->peak_passed,
+        .start_s = (now - base_jd) * 86400.0,
+        .kind = result->kind};
     }
     now = result->los_jd_utc + 1.0 / 86400.0;
     if (now >= end_jd || count >= MAX_EVENTS - 2) break;
   }
   return count;
+}
+
+/* The peak of a found pass against the reference's culmination (a LOS row carries them). A pass
+ * under way at the search start whose peak the search calls passed must have its culmination
+ * within the first seconds; any other must match the reference's time and maximum. */
+static void check_peak(const Found *f, const RefEvent *r, const char *what) {
+  if (f->aos || r->peak != r->peak) return;
+  if (f->peak_passed) {
+    peaks_passed_seen++;
+    if (!(f->kind == ASTRO_PASS_ABOVE && r->peak_t - f->start_s < PEAK_TOLERANCE_S)) {
+      printf("FAIL: %s: peak called passed at start %.1f, reference peak %.1f\n", what,
+             f->start_s, r->peak_t);
+      failures++;
+    }
+    return;
+  }
+  double dt = fabs(f->peak_t_s - r->peak_t), dm = fabs(f->max_deg - r->peak);
+  peaks_compared++;
+  worst_peak_s = fmax(worst_peak_s, dt);
+  worst_max_deg = fmax(worst_max_deg, dm);
+  if (dt > PEAK_TOLERANCE_S || dm > MAX_TOLERANCE_DEG) {
+    printf("FAIL: %s: peak %.2f s / %.3f deg, reference %.2f s / %.3f deg\n", what, f->peak_t_s,
+           f->max_deg, r->peak_t, r->peak);
+    failures++;
+  }
 }
 
 static const RefEvent *find_ref(int norad, int site, bool aos, double t_s) {
@@ -248,6 +298,7 @@ int main(int argc, char **argv) {
             failures++;
           } else {
             worst_s = fmax(worst_s, fabs(r->t_s - found[i].t_s));
+            check_peak(&found[i], r, what);
           }
         }
         for (int i = 0; i < reference_count; ++i) {  // every pass of at least 0.5 degrees
@@ -271,6 +322,7 @@ int main(int argc, char **argv) {
       }
     }
   }
+  check(peaks_compared >= 40 && peaks_passed_seen <= 4, "enough peaks compared");
   check(never_rows == 1, "exactly one NEVER_RISES row (Hubble at Greenwich)");
 
   // The age-limit cut: the ISS at Kitt Peak with a limit of 1 day after the epoch finds only the
@@ -330,6 +382,30 @@ int main(int argc, char **argv) {
       check(result->kind == ASTRO_PASS_ABOVE, "above the horizon at the start");
       check(fabs((result->los_jd_utc - base_jd) * 86400.0 - los->t_s) <= TOLERANCE_S,
             "LOS of the pass under way");
+      // The peak is ahead from the middle of the rising half: found, as the reference has it.
+      double rising = base_jd + 0.5 * (aos->t_s + aos->peak_t) / 86400.0;
+      astro_pass_begin(&search, &sat->state, &sat->elements, 3.0, &sites[0].observer, rising);
+      check(run(&search, 10), "rising search ends");
+      result = astro_pass_result(&search);
+      check(result->kind == ASTRO_PASS_ABOVE && !result->peak_passed, "peak ahead while rising");
+      check(fabs((result->peak_jd_utc - base_jd) * 86400.0 - aos->peak_t) <= PEAK_TOLERANCE_S &&
+            fabs(result->max_elevation / ASTRO_DEG - aos->peak) <= MAX_TOLERANCE_DEG,
+            "peak of a pass under way, rising");
+      // After the peak: descending, the peak is behind and no maximum is reported.
+      for (double after = 3.0; after <= 60.0; after *= 4.0) {
+        astro_pass_begin(&search, &sat->state, &sat->elements, 3.0, &sites[0].observer,
+                         base_jd + (aos->peak_t + after) / 86400.0);
+        check(run(&search, 10), "descending search ends");
+        result = astro_pass_result(&search);
+        check(result->kind == ASTRO_PASS_ABOVE && result->peak_passed, "peak behind while descending");
+      }
+      // Just before the peak (1 s of margin is inside the flat top): still ahead.
+      astro_pass_begin(&search, &sat->state, &sat->elements, 3.0, &sites[0].observer,
+                       base_jd + (aos->peak_t - 30.0) / 86400.0);
+      run(&search, 10);
+      result = astro_pass_result(&search);
+      check(!result->peak_passed && fabs((result->peak_jd_utc - base_jd) * 86400.0 - aos->peak_t) <=
+            PEAK_TOLERANCE_S, "peak 30 s ahead");
     } else {
       check(0, "a reference pass to start in");
     }
@@ -347,6 +423,8 @@ int main(int argc, char **argv) {
          "worst time difference %.2f s, %u searches with %.0f evaluations on average\n",
          compared, MIN_PEAK_DEG, optional, worst_s, searches,
          searches ? (double)total_evaluations / searches : 0.0);
+  printf("passes: %d peaks compared, worst %.2f s and %.4f deg; %d passed-peak starts\n",
+         peaks_compared, worst_peak_s, worst_max_deg, peaks_passed_seen);
   if (failures) return EXIT_FAILURE;
   puts("test_passes passed");
   return EXIT_SUCCESS;

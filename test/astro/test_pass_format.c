@@ -132,6 +132,23 @@ int main(void) {
   format_clock(clock, sizeof(clock), NULL, true);
   expect("clock null", "--:--", clock);
 
+  // The maximum elevation: whole degrees, rounded, with the degree sign, clamped to 0..90.
+  struct { double deg; const char *want; } maxima[] = {
+    {67.0, "67\xc2\xb0"}, {66.5, "67\xc2\xb0"}, {66.49, "66\xc2\xb0"}, {0.4, "0\xc2\xb0"},
+    {0.5, "1\xc2\xb0"}, {89.6, "90\xc2\xb0"}, {90.3, "90\xc2\xb0"}, {-1.0, "0\xc2\xb0"},
+    {9.99, "10\xc2\xb0"},
+  };
+  for (unsigned i = 0; i < sizeof(maxima) / sizeof(maxima[0]); ++i) {
+    char buffer[16];
+    format_pass_max(buffer, sizeof(buffer), maxima[i].deg);
+    char what[32];
+    snprintf(what, sizeof(what), "max %.2f", maxima[i].deg);
+    expect(what, maxima[i].want, buffer);
+  }
+  char small[3];
+  format_pass_max(small, sizeof(small), 67.0);  // truncated, always terminated
+  expect("max truncated", "67", small);
+
   printf("pass format: %d failures\n", failures);
   return failures ? 1 : 0;
 }

@@ -114,3 +114,9 @@ uint32_t format_pass_change_ms(bool above, long remaining_s, unsigned ms) {
   long delay = seconds * 1000 - (long)ms;
   return delay < 1 ? 1 : (uint32_t)delay;
 }
+
+size_t format_pass_max(char *buffer, size_t size, double elevation_deg) {
+  long degrees = astro_lround(elevation_deg);
+  degrees = degrees < 0 ? 0 : degrees > 90 ? 90 : degrees;
+  return prv_stored(snprintf(buffer, size, "%ld\xc2\xb0", degrees), size);
+}

@@ -34,6 +34,8 @@ typedef enum {
   STR_FAV_REMOVED_SYNC,
   STR_FAV_FULL,
   STR_FAV_EMPTY,
+  STR_FAV_SATELLITE,
+  STR_FAV_UNSUPPORTED,
   // Satellites (DESIGN §9.7).
   STR_ELEMENTS_NEED_REFRESH,
   STR_LOADING_ELEMENTS,
@@ -43,6 +45,8 @@ typedef enum {
   // Next-pass footer words (format_pass in util/format.h).
   STR_AOS,
   STR_LOS,
+  STR_MAX,
+  STR_MAX_SHORT,
   STR_IN,
   STR_NO_PASS,
   STR_WITHIN_NEXT,

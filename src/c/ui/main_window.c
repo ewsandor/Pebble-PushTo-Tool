@@ -344,6 +344,20 @@ static void draw_round_event(GContext *context, GRect bounds, const Layout *item
 }
 #endif
 
+// The right-hand footer text: "Magnitude 1.2", or "Max elevation 67°" for a satellite pass's
+// maximum elevation (DESIGN section 9.4); the short form is "mag 1.2" or "Max EL 67°".
+static void right_text(char *buffer, size_t size, bool long_form) {
+#if defined(ASTRO_SATELLITES)
+  if (s_screen->magnitude_is_max) {
+    snprintf(buffer, size, "%s %s", l10n(long_form ? STR_MAX : STR_MAX_SHORT),
+             s_screen->magnitude);
+    return;
+  }
+#endif
+  snprintf(buffer, size, "%s %s", l10n(long_form ? STR_MAGNITUDE : STR_MAG_SHORT),
+           s_screen->magnitude);
+}
+
 static void draw_footer(GContext *context, GRect bounds, const Layout *item) {
   if (!item->footer_font) {
     return;
@@ -377,44 +391,58 @@ static void draw_footer(GContext *context, GRect bounds, const Layout *item) {
     int line_h = 18;
     int magnitude_w = width - 80;
     int event_w = width - 110;
-    int block_h = FOOTER_TEXT_INK_H;
-    if (s_screen->magnitude[0] && s_screen->event[0]) block_h += line_h;
-    int y = footer_y + (bounds.size.h - footer_y - block_h) / 2 - GOTHIC_18_INK_TOP;
     if (s_screen->magnitude[0]) {
-      snprintf(magnitude, sizeof(magnitude), "%s %s", l10n(STR_MAGNITUDE), s_screen->magnitude);
+      right_text(magnitude, sizeof(magnitude), true);
       if (text_width(magnitude, item->footer_font) > magnitude_w) {
-        snprintf(magnitude, sizeof(magnitude), "%s %s", l10n(STR_MAG_SHORT), s_screen->magnitude);
+        right_text(magnitude, sizeof(magnitude), false);
+#if defined(ASTRO_SATELLITES)
+        // A maximum elevation that does not fit is left out; the event then has the line.
+        if (s_screen->magnitude_is_max &&
+            text_width(magnitude, item->footer_font) > magnitude_w) {
+          magnitude[0] = '\0';
+        }
+#endif
       }
+    }
+    int block_h = FOOTER_TEXT_INK_H;
+    if (magnitude[0] && s_screen->event[0]) block_h += line_h;
+    int y = footer_y + (bounds.size.h - footer_y - block_h) / 2 - GOTHIC_18_INK_TOP;
+    if (magnitude[0]) {
       draw_text(context, magnitude, item->footer_font,
                 GRect((width - magnitude_w) / 2, y, magnitude_w, line_h + 4),
                 GTextAlignmentCenter);
       y += line_h;
     }
 #if defined(ASTRO_SATELLITES)
-    if (!s_screen->magnitude[0]) {
+    if (!magnitude[0]) {
       draw_round_event(context, bounds, item);
       return;
     }
+    const char *round_event = s_screen->magnitude_is_max ? fit_event(item, event_w) : s_screen->event;
+#else
+    const char *round_event = s_screen->event;
 #endif
-    draw_text(context, s_screen->event, item->footer_font,
+    draw_text(context, round_event, item->footer_font,
               GRect((width - event_w) / 2, y, event_w, line_h + 4), GTextAlignmentCenter);
     return;
   }
-  if (s_screen->magnitude[0]) {
-    snprintf(magnitude, sizeof(magnitude), "%s %s", l10n(STR_MAGNITUDE), s_screen->magnitude);
-    // The event and a gap, then the magnitude in its long form, its short form or not at all.
-    int room = width - 8 - text_width(s_screen->event, item->footer_font) -
-               (s_screen->event[0] ? 12 : 0);
-    if (text_width(magnitude, item->footer_font) > room) {
-      snprintf(magnitude, sizeof(magnitude), "%s %s", l10n(STR_MAG_SHORT), s_screen->magnitude);
-    }
-    if (text_width(magnitude, item->footer_font) > room) magnitude[0] = '\0';
-  }
+  // The event is never truncated for the right-hand text: a satellite's event takes the shorter
+  // forms it has before the maximum elevation goes, which is dropped (or shortened) first.
 #if defined(ASTRO_SATELLITES)
-  const char *event = s_screen->magnitude[0] ? s_screen->event : fit_event(item, width - 8);
+  const char *event = s_screen->magnitude[0] && !s_screen->magnitude_is_max ?
+                      s_screen->event : fit_event(item, width - 8);
 #else
   const char *event = s_screen->event;
 #endif
+  if (s_screen->magnitude[0]) {
+    right_text(magnitude, sizeof(magnitude), true);
+    // The event and a gap, then the right-hand text in its long form, its short form or not at all.
+    int room = width - 8 - text_width(event, item->footer_font) - (event[0] ? 12 : 0);
+    if (text_width(magnitude, item->footer_font) > room) {
+      right_text(magnitude, sizeof(magnitude), false);
+    }
+    if (text_width(magnitude, item->footer_font) > room) magnitude[0] = '\0';
+  }
   draw_text(context, event, item->footer_font, GRect(4, text_y, width - 8, 24),
             GTextAlignmentLeft);
   draw_text(context, magnitude, item->footer_font,

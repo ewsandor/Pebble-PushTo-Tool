@@ -7,8 +7,8 @@
 #include "sgp4.h"
 
 // Satellite next-pass search: the next AOS (acquisition of signal, the satellite rises above the
-// geometric 0 degree horizon) and LOS (loss of signal, it sets) of an SGP4 satellite, as a
-// resumable state machine that the app runs in short slices (DESIGN section 7.12).
+// geometric 0 degree horizon) and LOS (loss of signal, it sets) of an SGP4 satellite, and the
+// time and elevation of the pass's maximum, as a resumable state machine that the app runs in short slices (DESIGN section 7.12).
 //
 // Sources: Vallado, Crawford, Hujsak, Kelso, "Revisiting Spacetrack Report #3", AIAA 2006-6753
 // (SGP4, the TEME frame); Meeus, Astronomical Algorithms, chapter 12 (equation 12.4, GMST) and
@@ -33,6 +33,9 @@ typedef struct {
   AstroPassKind kind;
   double aos_jd_utc;     // UTC Julian date, to within 1 s
   double los_jd_utc;     // the LOS of the pass that is under way, or of the next pass
+  double peak_jd_utc;    // the maximum elevation, to within about 1 s (valid unless peak_passed)
+  double max_elevation;  // radians, geometric; for ABOVE the maximum of the rest of the pass
+  bool peak_passed;      // ABOVE only: the satellite is already descending, the peak is behind
   double window_days;    // the part of the 48 h that was searched (shorter when the elements age)
 } AstroPass;
 
@@ -48,10 +51,11 @@ typedef enum {
   ASTRO_PASS_PHASE_AOS_BISECT,
   ASTRO_PASS_PHASE_LOS_SCAN,
   ASTRO_PASS_PHASE_LOS_BISECT,
+  ASTRO_PASS_PHASE_TOP,  // golden-section search for the maximum between the AOS (or start) and LOS
   ASTRO_PASS_PHASE_DONE,
 } AstroPassPhase;
 
-// Resumable search state, about 300 bytes. It points at the propagator state instead of holding a
+// Resumable search state, about 330 bytes. It points at the propagator state instead of holding a
 // copy (248 bytes): the caller keeps it unchanged until the search is done or abandoned.
 typedef struct {
   const AstroSgp4State *sgp4;

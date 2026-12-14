@@ -1334,10 +1334,10 @@ r_TEME --astro_satellite_equatorial--> RA, Dec of date, distance (AU) --astro_ho
   tick, propagates 100 times, logging ms per call and the alt/az for the current observer. Without
   the define, both hook calls compile to nothing.
 
-### 7.12 Satellite passes: AOS and LOS (issue #107)
+### 7.12 Satellite passes: AOS, LOS and peak (issue #107)
 
 `src/c/astro/passes.[ch]` (emery and gabbro, `ASTRO_SATELLITES`) finds the next acquisition (AOS) and
-loss (LOS) of signal of the selected satellite, and `pebble_pushto_tool.c` shows them in the footer
+loss (LOS) of signal of the selected satellite and the time and elevation of the pass's maximum, and `pebble_pushto_tool.c` shows them in the footer
 (§9.4, §9.6). No Pebble headers; tested on the host (`test/astro/test_passes.c`).
 
 * **Elevation.** The SGP4 position (TEME, km) is rotated about the z axis by GMST (Meeus ch. 12,
@@ -1349,9 +1349,9 @@ loss (LOS) of signal of the selected satellite, and `pebble_pushto_tool.c` shows
   trigonometry is needed per sample.
 * **Resumable.** `astro_pass_begin(search, sgp4, elements, age_limit_days, observer, start_jd_utc)`
   and `astro_pass_step(search, max_evaluations)` (true when done). The state is one
-  `AstroPassSearch` (about 300 B) that points at the static `AstroSgp4State`; there is no heap
+  `AstroPassSearch` (about 330 B) that points at the static `AstroSgp4State`; there is no heap
   allocation. A step makes at least one evaluation, so the caller bounds the work per timer slice.
-  Phases: scan, peak refinement, AOS bisection, LOS scan, LOS bisection.
+  Phases: scan, peak refinement, AOS bisection, LOS scan, LOS bisection, top (the maximum).
 * **Steps.** Samples are 60 s apart while the elevation is above -15 degrees. Below that the step
   grows with the depth, 4 s per degree (continuous with 60 s at 15 degrees) capped at 600 s,
   because a satellite cannot climb faster than about 0.25 degrees per second at the horizon
@@ -1367,13 +1367,37 @@ loss (LOS) of signal of the selected satellite, and `pebble_pushto_tool.c` shows
   reference test requires every pass of 0.5 degrees or more to be found.
 * **Result.** `AstroPass`: `ABOVE` (LOS only: the satellite is above the horizon now), `NEXT` (AOS
   and LOS), `NONE` (no pass in the window) or `NEVER_RISES`, plus the window length searched.
-  `FAILED` marks propagation errors (decayed or invalid elements).
+  `FAILED` marks propagation errors (decayed or invalid elements). `ABOVE` and `NEXT` also carry
+  `peak_jd_utc` and `max_elevation` (radians, geometric) and `peak_passed` (see **Peak**).
+* **Peak.** Once the LOS is bisected, the `top` phase runs a golden-section search for the
+  maximum elevation on [AOS, LOS] (for `ABOVE`: [start, LOS]); the elevation over one pass has a
+  single maximum, so the method is valid. It narrows the interval to 0.1 s
+  (`TOP_RESOLUTION_S`) and reports the higher of the last two points: 20 to 21 evaluations
+  for the passes of the reference (2 start points, then 0.618 per step from 600 s down to 0.1 s;
+  about 26 for a pass of 6 h),
+  in the same slices as the rest (resumable, with the same state: the golden-section fields of
+  the peak refinement are reused, one more phase and no new fields beyond the result). The
+  interval is that narrow because a pass near the zenith has a sharp top (about 1 degree of
+  elevation per second), where a 2 s bracket would put the maximum elevation off by degrees,
+  while the flat top of a low pass costs nothing. A pass under way whose maximum is at the start
+  of the search (already descending: the best point is within `TOP_AT_START_S` = 2 s of it) sets
+  `peak_passed`: its true maximum is behind and a cheap search cannot recover it, so the footer
+  shows no maximum and there is no peak alert. A pass under way with the peak ahead is reported
+  as for `NEXT`. Against Skyfield's culmination (same elements, 264 culminations of the 2 x 3 x
+  48 h reference, `test_passes`): the worst difference is 0.11 s in time and 0.0008 degrees in
+  elevation (the tolerances are 2 s and 0.01 degrees, the display's resolution). Skyfield's
+  altitude here is geometric (no refraction: `altaz()` without a temperature and pressure), so
+  the frames are compared as they are for the AOS and LOS: Skyfield's nutation and polar motion
+  against the watch's GMST-only rotation (below 0.002 degrees, §7.11) and WGS84 against the Meeus
+  ellipsoid are inside the difference measured. The reference file gained a `peak_t_s` column
+  (the culmination event's time); it was regenerated with the pinned packages and the other
+  columns are unchanged.
 * **Window.** 48 h (`ASTRO_PASS_WINDOW_DAYS`) from the start, cut at the element age limit (§7.9,
   `epoch + limit`) so no time is predicted from elements that are too old; the cut length is
   reported (`window_days`) and printed in the footer text for `NONE` ("No pass within next 30 h").
   A pass that straddles the window end gets its LOS beyond the end. A full empty 48 h search
   takes about 1,280 evaluations (each is one SGP4 propagation plus the rotation, about 130 us on
-  the emery emulator); a pass is usually found in 25 to 160.
+  the emery emulator); a pass is usually found in 25 to 160 (the peak adds 20 to 21 of them).
 * **Never rises.** Before searching, `astro_pass_latitude_limit()` compares the observer's latitude
   with the highest latitude from which the orbit can be seen: inclination i' (folded to at most 90
   degrees, retrograde `180 - i`) plus `acos(support / r_apogee)` plus a 0.25 degree margin, where
@@ -1418,6 +1442,20 @@ loss (LOS) of signal of the selected satellite, and `pebble_pushto_tool.c` shows
   pass. So opening the app, selecting the satellite, a new search or a clock set (forward, backward
   or by a few seconds, which also breaks the 1 to 3 s gap) never gives a catch-up vibration, and a
   check that comes late (more than 3 s after the last) misses the alert rather than firing it late.
+  **Peak alert.** A fourth alert, at the peak of the pass (`peak_jd_utc`): a double pulse of 80,
+  120 and 80 ms (`vibes_enqueue_custom_pattern`, on, off, on), subtler than the AOS pulses. It
+  follows the same rules (the shown satellite only, a crossing between two checks 1 to 3 s apart,
+  once per pass, the setting, Quiet Time) and is independent of the AOS alerts: the tracking also
+  runs for a pass found under way (`ABOVE`, which has no AOS) whose peak is ahead, so a satellite
+  selected after its AOS and before its peak still alerts at the peak, and nothing runs for a pass
+  whose peak is behind. `pass_alert_check` takes the AOS and the peak as optional times
+  (`NULL`: none); the peak names the pass when both checks have one (within 30 s), so the repeated
+  search, which finds a pass under way as `ABOVE` with the same peak, keeps the alerts already
+  given; otherwise the AOS does. The result is `PASS_ALERT_PEAK` (the debug log says "Pass alert:
+  peak"). While the peak is less than an hour ahead the refresh runs every second
+  (`pass_change_ms`), also when the LOS countdown shown is `h:mm` (a pass over an hour long), so a
+  crossing is seen within a second; in the usual case the LOS countdown is `m:ss` and does it
+  already.
   Quiet Time (`quiet_time_is_active()`, SDK 4.44) and the setting off suppress the vibration; the
   crossing is still consumed and the debug build logs "Pass alert %d s skipped". No extra timer:
   inside the last hour the footer's refresh (`pass_change_ms`) already wakes at every second
@@ -2073,8 +2111,10 @@ each time. A reference to an unknown catalog, to an index past the end, or to Fa
 fails to read (the last would recurse). The source catalog may be hidden: hiding affects Select
 only, and a favorite from a hidden catalog still works.
 
-**Long-press Up** (§9.9) on the main screen, with an object shown (not in an empty Favorites, and
-not for an object that cannot be referenced): a short vibration, then
+**Long-press Up** (§9.9) on the main screen, with an object shown (not in an empty Favorites): a
+short vibration. An object that cannot be referenced (a satellite, or any catalog from the phone)
+only gets the banner "Satellite catalog not supported in Favorites" ("Not supported in Favorites"
+for another phone catalog). Otherwise
 `favorites_toggle()` flips the object's state in RAM, marks it `CHANGED` and sends it. The banner
 (§9.3 style, 1.5 s) says:
 
@@ -2448,6 +2488,16 @@ does not touch the right-aligned digits); round layouts center the caption and l
     in `ScreenState.event` plus two alternatives of 16 bytes (emery and gabbro only).
   * Refresh: a redraw every second while `m:ss` is shown, at the minute boundary for `h:mm`, and on
     the minute tick for the clock forms (§6.2).
+  * Right side: the maximum elevation of the pass, `Max elevation 67°` (whole degrees, rounded,
+    `format_pass_max`), for an `AOS` or `LOS` footer whose pass peak is not behind it, kept until
+    the LOS. Satellites have no magnitude, so it takes that slot (`ScreenState.magnitude` with
+    `magnitude_is_max`, so the window does not prepend "Magnitude") and its fit: the long form
+    `Max elevation 67°`, else `Max EL 67°` (EL as the screen's elevation label), else nothing, in the room left by the event. The event is fitted first
+    (its shorter forms, then clipped), so a countdown is never truncated for the maximum, which is
+    dropped or shortened first. Not shown for `No pass`, `Never rises` or a pass whose peak was
+    passed at the search. Round (gabbro): the same two lines as the magnitude of other objects, the
+    maximum above and the event below (fitted to the lower line), or the event alone on its single
+    line when `Max elevation 67°` and `Max EL 67°` do not fit the upper one.
 
 ### 9.7 Error and status presentation (DSP-4, LOC-3)
 
@@ -2590,7 +2640,7 @@ remain in `localStorage`; watch-relevant settings are also persisted by the C ap
 | **Catalogs** (first section) | Enabled catalogs: one checkbox per catalog, in pack order, labelled with its title. Unchecked catalogs are skipped by Select. At least one stays checked: the page script restores the last box and shows a note, PKJS ignores a submission that hides every catalog, and the watch ignores such a list. Phone key `CATALOGS` (an array of booleans, not a watch key) | checkbox group | per catalog: its `# default:` header (§8.2); RASC Finest NGC, Caldwell and IAU Constellations are off |
 | | Satellites (emery and gabbro only; phone-only key `SATELLITES`: "Downloads orbits from CelesTrak when on. The Pebble app asks for internet access the first time."; reveals the two items below) | toggle | **off** |
 | | Satellites (NORAD numbers) (phone-only key `SATELLITE_IDS`; comma-separated, up to 32; invalid entries are ignored and nothing valid restores the default list; hidden while off) | text | 25544, 48274, 20580, 7530, 24278, 27607, 39444, 44909, 43017, 43013, 54234, 57166 |
-| | Vibrate before satellite passes (5 min, 1 min, AOS) (`CFG_PASS_ALERTS`; emery and gabbro only; hidden while Satellites is off; the watch alerts only for the shown satellite and not in Quiet Time, §7.12) | toggle | **on** |
+| | Vibrate before satellite passes (5 min, 1 min, AOS, peak) (`CFG_PASS_ALERTS`; emery and gabbro only; hidden while Satellites is off; the watch alerts only for the shown satellite and not in Quiet Time, §7.12) | toggle | **on** |
 | | (status, hidden while off) one line per satellite, `name (NORAD): ` then the element age (`5 h old` up to 48 h, then `2.3 days old`), "not found", "deep space, not supported", "not fetched yet" or "internet access off in the Pebble app" | text | — |
 | **Filters** | Skip objects below elevation | toggle + slider −10…60° (slider hidden while off) | **on, 0° (horizon)** |
 | | Faintest magnitude | toggle + slider −2…15 (slider hidden while off; its hint says larger magnitudes are dimmer) | off (8.0) |
@@ -2675,7 +2725,7 @@ button.
 | phone → watch | `FAV_RESULT` | byte array | `[ref(3), status(1)]`, one per change, in order: 0 not a favorite, 1 favorite, 2 full (not added), 3 invalid reference |
 | | `FAV_LIST` | byte array | `[count u8][count × ref(3)]`: the first 50 (64 KB platforms) or 100 entries; count 0 is a 1-byte array, because a phone may drop an empty one. Sent only in answer to `FAV_REQUEST` |
 | | `CFG_FILTER_LISTS` | uint8 | 0/1, "Apply filters to Favorites and lists" (§8.6) |
-| | `CFG_PASS_ALERTS` | uint8 | 0/1, "Vibrate before satellite passes (5 min, 1 min, AOS)" (§7.12); default 1 |
+| | `CFG_PASS_ALERTS` | uint8 | 0/1, "Vibrate before satellite passes (5 min, 1 min, AOS, peak)" (§7.12); default 1 |
 
 The inbox and outbox are opened with 512 and 64 bytes, respectively.
 
@@ -2832,6 +2882,16 @@ about 1.5 KB at most, under the 2 KB budget), `pass_start` > `satellite_load` >
 `astro_sgp4_init` 668 B, and `canvas_update` 376 B on emery and 392 B on gabbro (the footer
 fit, `draw_round_event` > `fit_event` > `text_width`). The deepest chain overall is still the
 ephemeris path (`main` 1,164 B, 1,156 B before).
+
+Peak of the pass, the maximum elevation on the footer and the peak alert (release, LTO, SDK 4.44),
+text+data+bss in bytes, before and after: emery 79,725 + 636 + 4,452 to 80,847 + 640 + 4,516
+(+1,190), gabbro 79,704 + 636 + 4,492 to 80,850 + 640 + 4,556 (+1,214), flint 54,501 + 384 + 3,444
+to 54,513 + 388 + 3,452 (+24 B, the "max" string and a l10n entry; free heap 7,207 to 7,183 B, 4,015 B
+above the `tools/check_heap.py` threshold), basalt and diorite free heap 7,315 to 7,291 B. Stack
+(`-fstack-usage`, release, emery and gabbro): the deepest new chain is `pass_callback` >
+`prv_bisect` > `prv_sample` > `astro_sgp4_propagate` at 780 B (772 B before; the top phase runs
+`prv_golden` > `prv_sample`, the same depth), `pass_footer` 328 B and `pass_alert_poll` 96 B; the
+deepest chain overall is unchanged (`main` 1,164 B).
 
 Display precision from an estimated error (#103) adds `accuracy.c` (the error estimate, refresh
 rule and label decision), the per-axis error state and the label text. Measured against `main`

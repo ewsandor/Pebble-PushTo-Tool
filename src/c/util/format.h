@@ -63,3 +63,7 @@ size_t format_pass_none(char *buffer, size_t size, const FormatPassText *text,
  * h:mm, and the moment a clock-time AOS becomes a countdown (two hours ahead). `ms` is the time
  * into the current second (0 to 999). At least 1. */
 uint32_t format_pass_change_ms(bool above, long remaining_s, unsigned ms);
+
+/* The maximum elevation of a pass for the footer's right side (DESIGN section 9.4): whole degrees,
+ * rounded, with the degree sign: "67°". Clamped to 0 to 90. */
+size_t format_pass_max(char *buffer, size_t size, double elevation_deg);

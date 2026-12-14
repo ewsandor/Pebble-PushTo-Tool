@@ -15,6 +15,8 @@
 #define PEAK_CANDIDATE_SIN (-0.0348994967)
 #define PEAK_ITERATIONS 5          // golden-section steps after the first two points
 #define GOLDEN 0.6180339887498949
+#define TOP_RESOLUTION_S 0.1       // the golden section for the pass maximum ends at this bracket
+#define TOP_AT_START_S 2.0         // an ABOVE maximum this close to the start is behind us
 #define RESOLUTION_S 1.0           // crossings are bisected to a bracket of at most this
 #define MAX_PASS_S 21600.0         // a pass lasts well under this; beyond it the search gives up
 
@@ -102,6 +104,15 @@ static void prv_start_bisect(AstroPassSearch *search, double lo, double hi, bool
   search->phase = los ? ASTRO_PASS_PHASE_LOS_BISECT : ASTRO_PASS_PHASE_AOS_BISECT;
 }
 
+// Starts the golden section on [lo, hi].
+static void prv_start_golden(AstroPassSearch *search, double lo, double hi) {
+  search->t_lo = lo;
+  search->t_hi = hi;
+  search->t_c = hi - GOLDEN * (hi - lo);
+  search->t_d = lo + GOLDEN * (hi - lo);
+  search->iterations = 0;
+}
+
 // One evaluation, or a failed search (SGP4 refused the time).
 static bool prv_sample(AstroPassSearch *search, double t_s, double *sine) {
   if (prv_sin_elevation(search, t_s, sine)) return true;
@@ -149,11 +160,7 @@ static void prv_scan(AstroPassSearch *search) {
   bool candidate = search->have_pp && search->s_prev >= search->s_pp && search->s_prev >= sine &&
                    search->s_prev > PEAK_CANDIDATE_SIN;
   if (candidate) {
-    search->t_lo = search->t_pp;
-    search->t_hi = t;
-    search->t_c = t - GOLDEN * (t - search->t_pp);
-    search->t_d = search->t_pp + GOLDEN * (t - search->t_pp);
-    search->iterations = 0;
+    prv_start_golden(search, search->t_pp, t);
     search->phase = ASTRO_PASS_PHASE_PEAK;
   }
   search->t_pp = search->t_prev;
@@ -163,18 +170,16 @@ static void prv_scan(AstroPassSearch *search) {
   search->s_prev = sine;
 }
 
-/* Golden-section search for the maximum on [t_lo, t_hi], whose ends and every point tried so far
- * are below the horizon. A point above it ends the search: that pass stepped between samples. */
-static void prv_peak(AstroPassSearch *search) {
+/* One evaluation of a golden-section search for the maximum on [t_lo, t_hi] (the first two calls
+ * place the points, later ones narrow the interval first). The point tried goes to `time` and its
+ * sine to `sine`; false if SGP4 failed. Elevation is unimodal over a pass, and over the stretch below the horizon the peak
+ * search scans. */
+static bool prv_golden(AstroPassSearch *search, double *time, double *sine) {
   double *t_new = &search->t_c, *s_new = &search->s_c;
   if (search->iterations == 1) {
     t_new = &search->t_d;
     s_new = &search->s_d;
   } else if (search->iterations > 1) {
-    if (search->iterations > PEAK_ITERATIONS + 1) {
-      search->phase = ASTRO_PASS_PHASE_SCAN;  // the peak stays below the horizon
-      return;
-    }
     if (search->s_c > search->s_d) {
       search->t_hi = search->t_d;
       search->t_d = search->t_c;
@@ -189,14 +194,28 @@ static void prv_peak(AstroPassSearch *search) {
       s_new = &search->s_d;
     }
   }
-  if (!prv_sample(search, *t_new, s_new)) return;
+  if (!prv_sample(search, *t_new, s_new)) return false;
   search->iterations++;
-  if (*s_new > 0) {
+  *time = *t_new;
+  *sine = *s_new;
+  return true;
+}
+
+/* The peak search of a scan: the ends and every point tried so far are below the horizon. A point
+ * above it ends the search: that pass stepped between samples. */
+static void prv_peak(AstroPassSearch *search) {
+  if (search->iterations > PEAK_ITERATIONS + 1) {
+    search->phase = ASTRO_PASS_PHASE_SCAN;  // the peak stays below the horizon
+    return;
+  }
+  double t_new, sine;
+  if (!prv_golden(search, &t_new, &sine)) return;
+  if (sine > 0) {
     search->result.kind = ASTRO_PASS_NEXT;
     search->have_los_bracket = true;
-    search->t_los_lo = *t_new;
+    search->t_los_lo = t_new;
     search->t_los_hi = search->t_hi;
-    prv_start_bisect(search, search->t_lo, *t_new, false);
+    prv_start_bisect(search, search->t_lo, t_new, false);
   }
 }
 
@@ -229,6 +248,24 @@ static void prv_los_scan(AstroPassSearch *search) {
   }
 }
 
+/* The maximum of the pass, from the golden section on [AOS or start, LOS], to TOP_RESOLUTION_S.
+ * The result is the higher of the last two points. An ABOVE pass whose maximum is at the start is
+ * already descending: its peak is behind (no peak, no maximum). */
+static void prv_top(AstroPassSearch *search) {
+  if (search->iterations >= 2 && search->t_hi - search->t_lo <= TOP_RESOLUTION_S) {
+    bool c_higher = search->s_c > search->s_d;
+    double t = c_higher ? search->t_c : search->t_d;
+    double sine = c_higher ? search->s_c : search->s_d;
+    search->result.peak_jd_utc = search->start_jd_utc + t / 86400.0;
+    search->result.max_elevation = astro_asin(astro_fmin(1.0, sine));
+    search->result.peak_passed = search->result.kind == ASTRO_PASS_ABOVE && t <= TOP_AT_START_S;
+    search->phase = ASTRO_PASS_PHASE_DONE;
+    return;
+  }
+  double time, sine;
+  prv_golden(search, &time, &sine);
+}
+
 static void prv_advance(AstroPassSearch *search) {
   double time;
   switch ((AstroPassPhase)search->phase) {
@@ -249,9 +286,13 @@ static void prv_advance(AstroPassSearch *search) {
     case ASTRO_PASS_PHASE_LOS_BISECT:
       if (prv_bisect(search, true, &time)) {
         search->result.los_jd_utc = search->start_jd_utc + time / 86400.0;
-        search->phase = ASTRO_PASS_PHASE_DONE;
+        double from = search->result.kind == ASTRO_PASS_ABOVE ? 0.0 :
+                      (search->result.aos_jd_utc - search->start_jd_utc) * 86400.0;
+        prv_start_golden(search, from, time);
+        search->phase = ASTRO_PASS_PHASE_TOP;
       }
       break;
+    case ASTRO_PASS_PHASE_TOP: prv_top(search); break;
     case ASTRO_PASS_PHASE_DONE: break;
   }
 }
