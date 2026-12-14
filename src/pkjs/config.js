@@ -23,9 +23,11 @@ function toggle(key, label, description) {
   return {type: 'toggle', messageKey: key, label: label, description: description};
 }
 
-/* page: {notice, catalogCredits, platform, favorites, favoritesLimit, favoritesAdd} supplied when
- * the page opens; favoritesAdd is [{id, title, objects: [label]}], the built-in catalogs to add from. Items that depend on a
- * toggle carry an id and are shown only while it allows them (REVEALED_BY in index.js). */
+/* page: {notice, catalogCredits, platform, favorites, favoritesLimit, favoritesAdd, satellites}
+ * supplied when the page opens; favoritesAdd is [{id, title, objects: [label]}], the built-in
+ * catalogs to add from; satellites is {status: [text per satellite]} on the watches that have
+ * satellites and null elsewhere. Items that depend on a toggle carry an id and are shown only
+ * while it allows them (REVEALED_BY in index.js). */
 function buildConfig(page) {
   var credits = (page.catalogCredits || []).map(function(credit) {
     return '<strong>' + escapeHtml(credit.title) + '</strong><br>Source: ' +
@@ -75,6 +77,26 @@ function buildConfig(page) {
   var config = [{type: 'heading', defaultValue: appName}];
   if (page.notice) config.push({type: 'text', defaultValue: page.notice});
   var catalogs = page.catalogCredits || [];
+  var catalogItems = [
+    {type: 'heading', defaultValue: 'Catalogs'},
+    {type: 'checkboxgroup', messageKey: 'CATALOGS', label: 'Enabled catalogs',
+     options: catalogs.map(function(credit) { return credit.title; }),
+     defaultValue: catalogs.map(function(credit) { return credit.default_shown !== false; })},
+    note('catalogs-note', 'At least one catalog must stay on.')
+  ];
+  if (page.satellites) {
+    catalogItems.push(
+      toggle('SATELLITES', 'Satellites',
+             'Downloads orbits from CelesTrak when on. The Pebble app asks for internet access ' +
+             'the first time.'),
+      {type: 'input', id: 'satellite-ids', messageKey: 'SATELLITE_IDS',
+       label: 'Satellites (NORAD numbers)',
+       description: 'Separated by commas, up to 32. Empty or invalid entries restore the default list.'},
+      {type: 'text', id: 'satellite-status', defaultValue:
+       '<span class="description" style="padding:0">' +
+       (page.satellites.status || []).map(escapeHtml).join('<br>') + '</span>'}
+    );
+  }
   var favorites = page.favorites || [];
   var favoritesItems = [
     {type: 'heading', defaultValue: 'Favorites'},
@@ -123,13 +145,7 @@ function buildConfig(page) {
                              'This watch shows the first ' + page.favoritesLimit + '.'));
   }
   return config.concat([
-    {type: 'section', items: [
-      {type: 'heading', defaultValue: 'Catalogs'},
-      {type: 'checkboxgroup', messageKey: 'CATALOGS', label: 'Enabled catalogs',
-       options: catalogs.map(function(credit) { return credit.title; }),
-       defaultValue: catalogs.map(function(credit) { return credit.default_shown !== false; })},
-      note('catalogs-note', 'At least one catalog must stay on.')
-    ]},
+    {type: 'section', items: catalogItems},
     {type: 'section', items: favoritesItems},
     {type: 'section', items: [
       {type: 'heading', defaultValue: 'Filters'},
@@ -180,7 +196,9 @@ function buildConfig(page) {
        '&bull; J. Meeus, Astronomical Algorithms.<br>' +
        '&bull; VSOP87, Bretagnon &amp; Francou / IMCCE.<br>' +
        '&bull; NASA/JPL Horizons and SBDB.<br>' +
-       '&bull; Sonia Keys (MIT).<br><br>' +
+       '&bull; Sonia Keys (MIT).<br>' +
+       '&bull; Satellite orbits: CelesTrak (celestrak.org), GP data from the US Space Force ' +
+       '18th Space Defense Squadron.<br><br>' +
        '<strong>Icons</strong><br>Pebble iconography, Apache-2.0.<br><br>' +
        '<details><summary><strong>Catalog sources and terms</strong></summary><br>' + credits +
        '</details><hr><br>' +

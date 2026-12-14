@@ -106,6 +106,11 @@ CacheState catalog_availability(uint8_t index, uint8_t *wanted) {
   return index < s_count ? CACHE_FRESH : catalog_dir_state(index - s_count, wanted);
 }
 
+bool catalog_elements_due(uint8_t index) {
+  return catalog_phone_supported() && index >= s_count &&
+         catalog_dir_extra_due(index - s_count);
+}
+
 bool catalog_entry(uint8_t index, uint16_t *id, uint8_t *flags) {
   uint8_t directory[DIRECTORY_ENTRY_SIZE];
   if (catalog_phone_supported() && index >= s_count) {
@@ -192,8 +197,11 @@ bool catalog_open(uint8_t index, Catalog *catalog) {
 }
 
 bool catalog_extra_read(const Catalog *catalog, uint32_t offset, void *buffer, size_t length) {
-  return catalog && catalog->source == CATALOG_SOURCE_PHONE && offset <= catalog->extra_length &&
-         length <= catalog->extra_length - offset &&
+  CatalogCacheInfo info;
+  // The length is read from the cache, not from `catalog`: blob 1 may arrive after the open.
+  return catalog && catalog->source == CATALOG_SOURCE_PHONE &&
+         catalog_cache_info(catalog->id, &info) && offset <= info.length[1] &&
+         length <= info.length[1] - offset &&
          catalog_cache_read(catalog->id, 1, offset, buffer, length);
 }
 
@@ -206,9 +214,7 @@ bool catalog_object(const Catalog *catalog, uint16_t index, CatalogObject *objec
   if (catalog && catalog->provider == CATALOG_FAVORITES) {
     return object && favorites_object(index, object);
   }
-  // Satellite records are not decoded yet (#106).
   if (!catalog || !object || index >= catalog->count ||
-      (catalog_phone_supported() && catalog->provider == CATALOG_SATELLITE) ||
       !read_blob(catalog, catalog->records_offset + index * catalog->record_size, record,
                  catalog->record_size)) {
     return false;
@@ -230,6 +236,12 @@ bool catalog_object(const Catalog *catalog, uint16_t index, CatalogObject *objec
     object->type_hidden = (record[15] & CATALOG_RECORD_TYPE_HIDDEN) != 0;
     id_offset = bytes_u16(record + 16);
     name_offset = bytes_u16(record + 18);
+  } else if (catalog_phone_supported() && catalog->provider == CATALOG_SATELLITE) {
+    // SatelliteRecord (DESIGN §8.3): name_str 0 = no name yet.
+    id_offset = bytes_u16(record);
+    name_offset = bytes_u16(record + 2);
+    object->element_index = bytes_u16(record + 4);
+    object->type = CATALOG_OBJECT_TYPE_SATELLITE;
   } else {
     if (record[0] > ASTRO_MINOR) {
       return false;
@@ -241,8 +253,62 @@ bool catalog_object(const Catalog *catalog, uint16_t index, CatalogObject *objec
     object->type = record[6];
   }
   object->type_hidden = object->type_hidden || catalog_type_hidden(catalog, object->type);
-  return read_string(catalog, id_offset, object->id, sizeof(object->id)) &&
-         read_string(catalog, name_offset, object->name, sizeof(object->name));
+  if (!read_string(catalog, id_offset, object->id, sizeof(object->id)) ||
+      !(!name_offset && object->type == CATALOG_OBJECT_TYPE_SATELLITE ? true :
+        read_string(catalog, name_offset, object->name, sizeof(object->name)))) {
+    return false;
+  }
+  if (object->type == CATALOG_OBJECT_TYPE_SATELLITE) {
+    // The id string is the NORAD number; catalog_satellite_elements matches it against blob 1.
+    for (const char *c = object->id; *c >= '0' && *c <= '9'; ++c) {
+      object->norad = object->norad * 10u + (uint32_t)(*c - '0');
+    }
+  }
+  return true;
+}
+
+#define ELEMENT_BLOB_MAGIC 0x53u
+#define ELEMENT_BLOB_VERSION 1u
+#define ELEMENT_HEADER_SIZE 8u
+#define ELEMENT_RECORD_SIZE 40u
+#define ELEMENT_FLAG_VALID 0x01u
+#define TURN_RAD (2.0 * ASTRO_PI / 4294967296.0)
+
+bool catalog_satellite_decode(const uint8_t record[40], AstroSatElements *out) {
+  if (!astro_satellites_supported() || !(record[10] & ELEMENT_FLAG_VALID)) return false;
+  float bstar;
+  memcpy(&bstar, record + 36, sizeof(bstar));
+  double eccentricity = bytes_u32(record + 28) * 1e-9;
+  double revolutions_per_day = bytes_u32(record + 32) * 1e-8;
+  if (eccentricity >= 1.0 || revolutions_per_day <= 0.0 || bstar != bstar) return false;
+  out->epoch_jd_utc = 2440587.5 + ((double)bytes_u32(record + 4) + bytes_u16(record + 8) / 1000.0) / 86400.0;
+  out->inclination = bytes_u32(record + 12) * TURN_RAD;
+  out->raan = bytes_u32(record + 16) * TURN_RAD;
+  out->arg_perigee = bytes_u32(record + 20) * TURN_RAD;
+  out->mean_anomaly = bytes_u32(record + 24) * TURN_RAD;
+  out->eccentricity = eccentricity;
+  out->mean_motion = revolutions_per_day * 2.0 * ASTRO_PI / 1440.0;
+  out->bstar = bstar;
+  return true;
+}
+
+bool catalog_satellite_elements(const Catalog *catalog, uint16_t element_index, uint32_t norad,
+                                AstroSatElements *out) {
+  // One buffer for the blob header, then the record: 40 B on the stack, no deeper than the
+  // 20 B record of catalog_object plus the cache read.
+  uint8_t buffer[ELEMENT_RECORD_SIZE];
+  if (!catalog_phone_supported() || !astro_satellites_supported() || !catalog || !out ||
+      catalog->provider != CATALOG_SATELLITE ||
+      !catalog_extra_read(catalog, 0, buffer, ELEMENT_HEADER_SIZE) ||
+      buffer[0] != ELEMENT_BLOB_MAGIC || buffer[1] != ELEMENT_BLOB_VERSION ||
+      buffer[2] != ELEMENT_RECORD_SIZE || element_index >= bytes_u16(buffer + 4) ||
+      !catalog_extra_read(catalog, ELEMENT_HEADER_SIZE + element_index * ELEMENT_RECORD_SIZE,
+                          buffer, ELEMENT_RECORD_SIZE) ||
+      bytes_u32(buffer) != norad) {
+    // A blob 1 from before a list change may hold another satellite at this index.
+    return false;
+  }
+  return catalog_satellite_decode(buffer, out);
 }
 
 /* Not inlined: fixed-object corrections would otherwise enlarge the frame that stays on the
@@ -261,6 +327,32 @@ static __attribute__((noinline)) bool fixed_apparent(const CatalogObject *object
   return true;
 }
 
+#if defined(ASTRO_DEBUG) && defined(ASTRO_SATELLITES)
+/* Debug builds only (the stub for #106; #107 does this properly): one SGP4 propagation from the
+ * cached elements. The state is static, not on the stack. TT is converted back to UTC with the
+ * same constant offset astro_julian_tt adds. */
+static __attribute__((noinline)) bool debug_satellite_apparent(const Catalog *catalog,
+                                                                const CatalogObject *object,
+                                                                double jd_tt,
+                                                                AstroBodyPosition *position) {
+  static AstroSgp4State state;
+  AstroSatElements elements;
+  double r_km[3], v_km_s[3];
+  double jd_utc = jd_tt - (astro_julian_tt(jd_tt) - jd_tt);
+  if (!catalog_satellite_elements(catalog, object->element_index, object->norad, &elements) ||
+      !astro_sgp4_init(&elements, &state) ||
+      astro_sgp4_propagate(&state, (jd_utc - elements.epoch_jd_utc) * 1440.0, r_km, v_km_s) ||
+      !astro_satellite_equatorial(jd_utc, r_km, &position->equatorial)) {
+    return false;
+  }
+  position->magnitude = 0;
+  position->magnitude_known = false;
+  position->outside_minor_epochs = false;
+  position->element_age_days = 0;
+  return true;
+}
+#endif
+
 /* The object's provider decides, not the catalog's: an object read through Favorites keeps its
  * source catalog's. */
 bool catalog_apparent(const Catalog *catalog, const CatalogObject *object,
@@ -270,6 +362,12 @@ bool catalog_apparent(const Catalog *catalog, const CatalogObject *object,
   if (!object || !position) {
     return false;
   }
+#if defined(ASTRO_DEBUG) && defined(ASTRO_SATELLITES)
+  // Satellites are never favorites, so `catalog` is the satellite catalog itself.
+  if (catalog_phone_supported() && object->provider == CATALOG_SATELLITE) {
+    return catalog && debug_satellite_apparent(catalog, object, jd_tt, position);
+  }
+#endif
   return object->provider == CATALOG_FIXED ? fixed_apparent(object, jd_tt, position) :
          object->provider == CATALOG_SOLAR_SYSTEM &&
          astro_ephemeris_position(ephemeris, object->body_kind, object->body_index,

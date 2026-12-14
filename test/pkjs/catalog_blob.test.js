@@ -133,6 +133,35 @@ function protocol() {
   assert.deepEqual(again.directoryBytes(), dir);
 }
 
+/* The second blob and the satellite entry next to CSV catalogs. */
+function secondBlob() {
+  const csv = fs.readFileSync(FIXTURE, 'utf8');
+  const h = harness();
+  assert.equal(h.phone.add(0x8123, csv), '');
+  const one = [1, 2, 3, 4, 5], two = [9, 8, 7];
+  const entry = {id: 0xFFF0, provider: 2, flags: 7, shortTitle: 'Satellites', blobs: [one, null]};
+  h.phone.setSatellite(entry);
+  assert.equal(h.sent.pop().CAT_DIRECTORY[0], 2);
+  h.phone.setSatellite(entry);
+  assert.equal(h.sent.length, 0, 'unchanged: no directory');
+  assert.notEqual(h.phone.add(0xFFF0, csv), '', 'the satellite id is reserved');
+  h.phone.setSatellite({...entry, blobs: [one, two]});
+  const dir = h.sent.pop().CAT_DIRECTORY;
+  const at = 1 + 44;
+  assert.equal(Buffer.from(dir.slice(at + 4, at + 8)).readUInt32LE(), 5);
+  assert.equal(Buffer.from(dir.slice(at + 8, at + 12)).readUInt32LE(), 3);
+  assert.equal(Buffer.from(dir.slice(at + 16, at + 20)).readUInt32LE(), fnv1a(two));
+  // Blob 1 of a catalog without one, and blob 1 alone for the satellite catalog.
+  h.phone.onRequest([0x23, 0x81, 2]);
+  assert.deepEqual(h.sent.pop().CAT_END, [0x23, 0x81, 1, 7, 0, 0]);
+  h.phone.onRequest([0xF0, 0xFF, 2]);
+  assert.deepEqual(h.sent.pop().CAT_BEGIN, [0xF0, 0xFF, 1, 3, 0, 0, 0, ...Buffer.from(
+    new Uint32Array([fnv1a(two)]).buffer)]);
+  h.phone.removeSatellite();
+  assert.equal(h.sent.pop().CAT_DIRECTORY[0], 1);
+}
+
 parity();
 protocol();
+secondBlob();
 console.log('Phone catalog tests passed');

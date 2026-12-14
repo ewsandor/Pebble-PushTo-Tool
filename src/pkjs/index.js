@@ -7,6 +7,7 @@ var catalogCredits = require('../../resources/generated/catalog_credits.json');
 var catalogIndex = require('../../resources/generated/catalog_index.json');
 var createPhoneCatalogs = require('./catalog_phone').createPhoneCatalogs;
 var favoritesModule = require('./favorites');
+var satelliteModule = require('./satellites');
 
 var SETTINGS_KEY = 'pebble-pushto-tool.settings.v1';
 var LAST_FIX_KEY = 'pebble-pushto-tool.lastGpsFix.v1';
@@ -25,12 +26,16 @@ var WATCH_KEYS = {
 };
 /* The page shows 'manual' inverted, as "Use phone GPS"; storage keeps 'manual'. */
 var PHONE_KEYS = {manual: 'USE_GPS', latitude: 'LATITUDE', longitude: 'LONGITUDE', elevation: 'ELEVATION',
-                  advanced: 'ADVANCED', favoritesSort: 'FAVORITES_SORT'};
+                  advanced: 'ADVANCED', favoritesSort: 'FAVORITES_SORT', satellites: 'SATELLITES',
+                  satelliteIds: 'SATELLITE_IDS'};
 var INVERTED_ON_PAGE = ['manual'];
 var MAX_HIDDEN_CATALOGS = 16;
 /* Watches that hold catalogs from the phone: PHONE_CATALOG_PLATFORMS in wscript. The others get
  * no directory and no catalogs. */
 var PHONE_CATALOG_PLATFORMS = ['emery', 'gabbro'];
+/* Watches that have satellites: SATELLITE_PLATFORMS in wscript (test/pkjs/companion.test.js checks
+ * it). The phone does nothing satellite-related for the others. */
+var SATELLITE_PLATFORMS = ['emery', 'gabbro'];
 /* Farthest a saved weather location may be from the observer and still be used. */
 var WEATHER_MATCH_KM = 50;
 var EARTH_RADIUS_KM = 6371;
@@ -38,7 +43,7 @@ var LOCATION_SETTINGS = ['latitude', 'longitude', 'elevation'];
 var BOOLEAN_SETTINGS = [
   'showTime', 'showEvent', 'showMagnitude', 'useWeather', 'precision', 'banner',
   'inverted', 'minElevationEnabled', 'maxMagnitudeEnabled', 'refraction', 'redTint',
-  'flashlightEnabled', 'manual', 'animations', 'advanced', 'filterLists'
+  'flashlightEnabled', 'manual', 'animations', 'advanced', 'filterLists', 'satellites'
 ];
 var ALLOWED = {
   labelMode: [0, 1, 2], favoritesSort: [0, 1, 2], flashlightMinutes: [1, 2, 5, 10]
@@ -61,6 +66,7 @@ var sending = false;
 var phoneCatalogs = null;
 var phoneMuted = false;
 var favorites = null;
+var satellites = null;
 
 function defaults() {
   return {
@@ -68,11 +74,13 @@ function defaults() {
     precision: 0, banner: 1, inverted: 0,
     minElevationEnabled: 1, minElevation: 0, maxMagnitudeEnabled: 0, maxMagnitude: 8,
     refraction: 1, redTint: 1, flashlightEnabled: platform === 'emery' ? 1 : 0,
-    flashlightMinutes: 5, animations: 1, advanced: 0, filterLists: 0, favoritesSort: 0, catalogs: {}, manual: 0, latitude: 51.4778, longitude: -0.0015, elevation: 46
+    flashlightMinutes: 5, animations: 1, advanced: 0, filterLists: 0, favoritesSort: 0, satellites: 0,
+    satelliteIds: satelliteModule.defaultIds(), catalogs: {}, manual: 0, latitude: 51.4778, longitude: -0.0015, elevation: 46
   };
 }
 
 function validSetting(name, value) {
+  if (name === 'satelliteIds') return satelliteModule.validIdList(value);
   if (BOOLEAN_SETTINGS.indexOf(name) !== -1) return value === 0 || value === 1;
   if (ALLOWED[name]) return ALLOWED[name].indexOf(value) !== -1;
   if (RANGES[name]) {
@@ -478,6 +486,7 @@ function toPage(name) {
   if (INVERTED_ON_PAGE.indexOf(name) !== -1) return value !== 1;
   if (BOOLEAN_SETTINGS.indexOf(name) !== -1 && name !== 'precision') return value === 1;
   if (name === 'minElevation' || name === 'maxMagnitude') return value;
+  if (name === 'satelliteIds') return value.join(', ');
   return String(value);
 }
 
@@ -496,6 +505,7 @@ function settingsPageScript() {
     var REVEALED_BY = [
       {toggle: 'ADVANCED', ids: ['advanced-precision', 'advanced-refraction',
                                        'advanced-filter-lists']},
+      {toggle: 'SATELLITES', ids: ['satellite-ids', 'satellite-status']},
       {toggle: 'CFG_MIN_ELEV_ENABLED', ids: ['min-elevation']},
       {toggle: 'CFG_MAX_MAG_ENABLED', ids: ['max-magnitude']},
       {toggle: 'CFG_FLASHLIGHT_ENABLED', ids: ['flashlight-duration']},
@@ -672,6 +682,29 @@ function settingsPageScript() {
   });
 }
 
+/* One CelesTrak request. done(status, text); status 0 means no answer (network error, timeout). */
+function satelliteRequest(url, timeoutMs, done) {
+  var finished = false;
+  function end(status, text) {
+    if (finished) return;
+    finished = true;
+    done(status, text);
+  }
+  try {
+    var xhr = new XMLHttpRequest();
+    xhr.open('GET', url);
+    xhr.timeout = timeoutMs;
+    xhr.onload = function() { end(xhr.status, xhr.responseText || ''); };
+    xhr.onerror = function() { end(0, ''); };
+    xhr.ontimeout = function() { end(0, ''); };
+    xhr.onabort = function() { end(0, ''); };
+    xhr.send();
+  } catch (error) {
+    console.log('Satellite request failed: ' + error.message);
+    end(0, '');
+  }
+}
+
 var clay = new Clay(buildConfig({catalogCredits: catalogCredits}), settingsPageScript,
                     {autoHandleEvents: false});
 
@@ -691,6 +724,7 @@ function shortTitles() {
 }
 
 function showSettings() {
+  if (satellites) satellites.trigger();
   var timeout = new Promise(function(resolve) { setTimeout(resolve, 2000, 'unknown'); });
   Promise.race([permissionState(), timeout]).then(function(state) {
     var stored = {};
@@ -704,7 +738,8 @@ function showSettings() {
       platform: platform,
       favorites: favorites.pageItems(),
       favoritesLimit: favoritesModule.limitFor(platform),
-      favoritesAdd: addCatalogs
+      favoritesAdd: addCatalogs,
+      satellites: satellites ? {status: satellites.statusLines()} : null
     });
     stored.CATALOGS = catalogCredits.map(function(credit) { return catalogShown(credit.id); });
     // The page keeps no memory of what was ticked or chosen: Clay saves every value it gets back
@@ -743,6 +778,9 @@ function applyChanges(changes) {
     }
     if (names.indexOf('useWeather') !== -1) subscribeWeather();
     else if (settings.manual && moved) selectWeather();
+  }
+  if (satellites && (names.indexOf('satellites') !== -1 || names.indexOf('satelliteIds') !== -1)) {
+    satellites.configure(settings.satellites === 1, settings.satelliteIds);
   }
 }
 
@@ -793,10 +831,10 @@ function saveSettingsPage(response) {
   Object.keys(settings).forEach(function(name) {
     var entry = values[pageKey(name)];
     if (!entry || typeof entry !== 'object') return;
-    var value = fromPage(entry.value);
+    var value = name === 'satelliteIds' ? satelliteModule.parseIdList(entry.value) : fromPage(entry.value);
     if (INVERTED_ON_PAGE.indexOf(name) !== -1 && typeof entry.value === 'boolean') value = 1 - value;
     if (!validSetting(name, value)) console.log('Ignoring invalid setting: ' + name);
-    else if (value !== settings[name]) changes[name] = value;
+    else if (JSON.stringify(value) !== JSON.stringify(settings[name])) changes[name] = value;
   });
   var catalogChange = catalogChoicesFromPage(values.CATALOGS);
   if (catalogChange) changes.catalogs = catalogChange;
@@ -830,12 +868,29 @@ Pebble.addEventListener('ready', function() {
     log: function(text) { console.log(text); }
   });
   favorites.remap();
+  var later = function(fn, ms) { var timer = setTimeout(fn, ms); return function() { clearTimeout(timer); }; };
+  satellites = null;
   phoneCatalogs = PHONE_CATALOG_PLATFORMS.indexOf(platform) === -1 ? null : createPhoneCatalogs({
     storage: localStorage,
     send: function(message, done) { send(message, false, done); },
     log: function(text) { console.log(text); },
-    later: function(fn, ms) { var timer = setTimeout(fn, ms); return function() { clearTimeout(timer); }; }
+    later: later,
+    onElementsRequest: function() { if (satellites) satellites.trigger(); }
   });
+  if (phoneCatalogs && SATELLITE_PLATFORMS.indexOf(platform) !== -1) {
+    satellites = satelliteModule.createSatellites({
+      storage: localStorage,
+      request: satelliteRequest,
+      now: function() { return Date.now(); },
+      later: later,
+      permission: Pebble.permissions && typeof Pebble.permissions.query === 'function' ?
+        function(name) { return Pebble.permissions.query(name); } : undefined,
+      log: function(text) { console.log(text); },
+      catalogs: phoneCatalogs
+    });
+    // Installs the catalog quietly (the directory goes out once, below), then fetches if due.
+    satellites.configure(settings.satellites === 1, settings.satelliteIds, true);
+  }
   if (phoneCatalogs && phoneCatalogs.count()) phoneCatalogs.sendDirectory();
   if (settings.useWeather) subscribeWeather();
   console.log('Pebble PushTo Tool phone companion ready');
@@ -898,11 +953,40 @@ function favoritesFromResponse(response) {
   return true;
 }
 
+/* Test hook: a settings-page response that holds {"satellitesTest": {"omm": [OMM objects], "mute":
+ * bool}} turns satellites on with those satellites, cached as if fetched now (no CelesTrak
+ * request: the emulator's phone cannot reach it), and sends the directory. An empty "omm" list
+ * turns satellites off again. "mute": true makes the phone ignore catalog requests (until the
+ * next start). The enabled state and list are saved as the settings page would. Used only by
+ * test/emulator/run.py; the settings page never produces such a response. */
+function satellitesFromResponse(response) {
+  var parsed;
+  try {
+    parsed = JSON.parse(decodeURIComponent(response));
+  } catch (error) {
+    return false;
+  }
+  if (!parsed || !parsed.satellitesTest || typeof parsed.satellitesTest !== 'object') return false;
+  if (!satellites) {
+    console.log('This watch does not hold satellites');
+    return true;
+  }
+  phoneMuted = parsed.satellitesTest.mute === true;
+  var accepted = satellites.seedForTest(parsed.satellitesTest.omm);
+  console.log('Satellites test hook: ' + accepted.length + ' satellites');
+  // Saved like the settings page would, so that the satellites survive an app restart.
+  settings.satellites = accepted.length ? 1 : 0;
+  if (accepted.length) settings.satelliteIds = accepted;
+  saveSettings();
+  return true;
+}
+
 Pebble.addEventListener('showConfiguration', showSettings);
 
 Pebble.addEventListener('webviewclosed', function(event) {
   if (!event || !event.response) return;
   var catalogsHook = phoneCatalogsFromResponse(event.response);
+  var satellitesHook = satellitesFromResponse(event.response);
   var favoritesHook = favoritesFromResponse(event.response);
-  if (!catalogsHook && !favoritesHook) saveSettingsPage(event.response);
+  if (!catalogsHook && !satellitesHook && !favoritesHook) saveSettingsPage(event.response);
 });

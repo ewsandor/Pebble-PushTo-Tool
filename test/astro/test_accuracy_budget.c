@@ -277,6 +277,90 @@ static void test_star_at_precise(void) {
 #endif
 }
 
+/* Satellite element age (issue #106). The measured maxima are the table printed by
+ * tools/measure_satellite_age_error.py from test/astro/data/satellites (the 2026-12-11 ISS and
+ * HST elements propagated back against JPL Horizons). */
+static void test_satellite(void) {
+  check(astro_error_algorithm_deg(ASTRO_PATH_SATELLITE) > 0 &&
+        astro_error_algorithm_deg(ASTRO_PATH_SATELLITE) < 0.01, "satellite algorithm constant");
+  near(astro_satellite_element_error_deg(0, 500), atan(1.0 / 500) * 180 / ASTRO_PI, 1e-12,
+       "satellite error at epoch is E0 at the range");
+  near(astro_satellite_element_error_deg(-3, 800), astro_satellite_element_error_deg(3, 800),
+       1e-15, "satellite error uses |age|");
+  double previous = -1;
+  for (int step = 0; step <= 600; ++step) {
+    double age = step * 0.05;
+    double err = astro_satellite_element_error_deg(age, 700);
+    check(err > previous, "satellite error grows with age");
+    check(astro_satellite_element_error_deg(age, 1500) < err, "satellite error falls with range");
+    previous = err;
+  }
+  check(isnan(astro_satellite_element_error_deg(NAN, 500)), "NaN age gives NaN");
+  near(astro_satellite_element_error_deg(1, 0), astro_satellite_element_error_deg(1, 100), 1e-15,
+       "unknown range uses the minimum range");
+  near(astro_satellite_element_error_deg(1, NAN), astro_satellite_element_error_deg(1, 100),
+       1e-15, "NaN range uses the minimum range");
+
+  // Cutoff ages: 1 degree (no position, #107) at 3.68 d (500 km) and 7.65 d (1500 km); 0.1 and
+  // 0.05 degree at 1.19 d and 0.28 d at 1500 km, and already at epoch at 500 km.
+  static const struct { double limit, range, age; } cutoffs[] = {
+    {1.0, 500, 3.6753}, {1.0, 1500, 7.6457}, {0.1, 1500, 1.1918}, {0.05, 1500, 0.2847},
+  };
+  for (unsigned i = 0; i < sizeof(cutoffs) / sizeof(cutoffs[0]); ++i) {
+    check(astro_satellite_element_error_deg(cutoffs[i].age - 0.001, cutoffs[i].range) <
+          cutoffs[i].limit, "below the limit just before the cutoff age");
+    check(astro_satellite_element_error_deg(cutoffs[i].age + 0.001, cutoffs[i].range) >
+          cutoffs[i].limit, "above the limit just after the cutoff age");
+  }
+  check(astro_satellite_element_error_deg(0, 500) > 0.1, "0.1 degree is out of reach at 500 km");
+
+  // Measured km maxima (age of the maximum, km) per age window, ISS and HST. The bound at a
+  // 1000 km range, converted back to km, must exceed each by a 1.4x margin.
+  static const double km[][2] = {
+    {0.216, 0.230}, {0.303, 0.094}, {0.483, 0.127}, {0.569, 0.128}, {1.034, 0.241},
+    {1.038, 0.140}, {1.998, 0.438}, {2.045, 0.236}, {3.027, 1.165}, {3.017, 0.610},
+    {3.932, 1.228}, {4.058, 1.987}, {5.059, 1.562}, {5.036, 3.981}, {7.054, 9.476},
+    {7.056, 12.209}, {10.020, 21.215}, {10.054, 27.768}, {13.954, 15.286}, {14.029, 35.940},
+  };
+  for (unsigned i = 0; i < sizeof(km) / sizeof(km[0]); ++i) {
+    double bound_km = tan(astro_satellite_element_error_deg(km[i][0], 1000) * ASTRO_PI / 180) *
+                      1000;
+    if (!(bound_km >= 1.4 * km[i][1])) {
+      printf("FAIL: satellite km bound at %.3f d: %.3f for measured %.3f\n", km[i][0], bound_km,
+             km[i][1]);
+      failures++;
+    }
+  }
+  // Measured topocentric maxima (age, sky-angle degrees, range km) per +-1 day window.
+  static const double angle[][3] = {
+    {0.046, 0.0257, 487.8}, {1.215, 0.0046, 1569.5}, {1.420, 0.0145, 816.4},
+    {1.979, 0.0324, 576.6}, {2.946, 0.0729, 716.2}, {3.013, 0.1261, 443.0},
+    {3.304, 0.0365, 652.5}, {4.281, 0.1548, 604.8}, {5.980, 0.5458, 419.3},
+    {5.258, 0.3456, 629.7}, {7.913, 1.6054, 451.3}, {7.211, 1.1101, 619.8},
+    {10.948, 2.9869, 420.5}, {10.142, 2.4198, 623.2}, {13.848, 1.9396, 423.2},
+    {13.072, 3.1395, 624.9},
+  };
+  for (unsigned i = 0; i < sizeof(angle) / sizeof(angle[0]); ++i) {
+    double bound = astro_satellite_element_error_deg(angle[i][0], angle[i][2]);
+    if (!(bound >= 1.4 * angle[i][1])) {
+      printf("FAIL: satellite angle bound at %.3f d: %.4f for measured %.4f\n", angle[i][0],
+             bound, angle[i][1]);
+      failures++;
+    }
+  }
+
+  // The estimate adds the term to the sky angle, with the range from distance_au.
+  AstroErrorInput in = input(ASTRO_PATH_SATELLITE);
+  in.element_age_days = 2;
+  in.distance_au = 500.0 / 149597870.7;
+  in.elevation_deg = 30;
+  AstroError out = estimate(&in);
+  double sky = astro_error_algorithm_deg(ASTRO_PATH_SATELLITE) +
+               astro_satellite_element_error_deg(2, 500);
+  near(out.el_deg, sky, 1e-12, "satellite estimate in elevation");
+  near(out.az_deg, sky / cos(30 * ASTRO_PI / 180), 1e-9, "satellite estimate in azimuth");
+}
+
 static void test_error_text(void) {
   struct { double err; const char *text; } cases[] = {
     {0, "0.0025"}, {0.0025, "0.0025"}, {0.0026, "0.005"}, {0.0446, "0.05"}, {0.051, "0.1"},
@@ -309,6 +393,7 @@ int main(void) {
   test_default_outcomes();
   test_star_at_precise();
   test_error_text();
+  test_satellite();
   if (failures) {
     printf("%d accuracy budget checks failed\n", failures);
     return 1;

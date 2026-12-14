@@ -235,16 +235,29 @@ change the required emery, flint or gabbro targets.
 * `navigator.geolocation.getCurrentPosition` may return the last known phone position when it
   times out.
 * **Permissions.** SDK 4.44 builds use manifest version 2, where an app can use only the
-  permissions it declares in `package.json`. The app declares only `Location`:
+  permissions it declares in `package.json`. The app declares `Location` and an optional
+  `Internet` permission limited to one domain:
 
   ```json
   "usesPermissions": [
-    { "name": "Location", "reason": "To compute where objects are in your sky", "required": true }
+    { "name": "Location",
+      "reason": "To determine the observer's location and fetch local weather to correct for atmospheric refraction",
+      "required": true },
+    { "name": "Internet", "parameters": { "domains": ["celestrak.org"] },
+      "reason": "To download satellite orbits when satellites are turned on", "required": false }
   ]
   ```
 
-  * Without the `Internet` permission no data can leave the phone, and the Pebble mobile app may
-    grant `Location` without an install-time prompt.
+  * **Internet (satellites, #106).** Without `Internet` the phone cannot send anything out, so the
+    app uses it only when the user turns on **Satellites** (emery and gabbro, §10.1). Each request
+    carries a NORAD number only, never the location. Before a fetch batch PKJS calls
+    `Pebble.permissions.query('Internet/celestrak.org')` when the API exists: `denied` makes no
+    request (the settings page says "internet access off in the Pebble app"); `granted`,
+    `prompt` and a missing API attempt the request, and a network or permission failure is a
+    temporary failure that keeps the cached elements (§8.8). Declaring `Internet` may change how
+    the Pebble mobile app treats `Location`: it can no longer assume that the app is offline, so
+    the install-time prompt and the wording of the Location permission may differ. This has not
+    been checked on a real phone.
   * Until the user answers a permission request, `getCurrentPosition` fails with
     `PERMISSION_DENIED`. The app treats this as temporary and retries (§6.4).
     `Pebble.permissions.query()` distinguishes "prompt" from "denied", and only "denied" is shown
@@ -1030,8 +1043,8 @@ for local conditions by `P/1010 × 283/(273 + T)` [Meeus Ch. 16, p. 107]:
     (great-circle, haversine on a 6371 km sphere). With no match, a missing reading or an error
     from either source, PKJS sends `WX_CLEAR`. It picks again when either source updates, after
     each GPS fix and when the manual coordinates change; switching between GPS and manual
-    resubscribes. A web weather service for the exact coordinates was not used: it would need an
-    `Internet` permission and a third-party dependency.
+    resubscribes. A web weather service for the exact coordinates was not used: it would need
+    another `Internet` domain and a third-party dependency.
   * **Refresh.** The weather plugin decides how often it sends updates (its
     `suggestedRefreshIntervalSec`); the SDK gives the subscriber no interval or force-refresh
     control. PKJS also unsubscribes and subscribes again at every location request (launch, hourly
@@ -1073,7 +1086,7 @@ setting-circle and leveling errors, which often dominate in practice.
 Per axis, in degrees of sky angle:
 
 ```
-sky   = algorithm(path) + k·age² (minor planets) + location
+sky   = algorithm(path) + k·age² (minor planets) + atan(e_km(age) / range) (satellites) + location
 El    = sky + 1.9 s · rate_el + refraction
 Az    = sky / max(cos El, cos 89°) + 1.9 s · rate_az
 ```
@@ -1082,6 +1095,7 @@ Az    = sky / max(cos El, cos 89°) + 1.9 s · rate_az
 |---|---|---|
 | Algorithm, per path | Constants below | 1.5 × the largest error measured against JPL Horizons (full build) |
 | Minor-planet element age | `k·age²`, k = 6.1·10⁻⁷ °/day² | Age is `\|t − element epoch\|` in days, from the 90-day table (§7.5). Fitted on the shipped table against JPL Horizons element sets 5–45 days from each epoch (worst case 4.84·10⁻⁷, Ceres, with ×1.25 margin); the error grows as age², so a body at the middle of a 90-day span adds up to 0.0012° |
+| Satellite element age | `atan(e_km / range)`, `e_km = 1 + 1·\|age\| + 0.3·age²` km | Age in days from the element epoch (either sign); range from the observer in km, at least 100 km (100 km if unknown). Envelope of SGP4 against JPL Horizons for the ISS and HST, 0.25–14 days (§7.11); every measured point is at most 0.67 of it. `astro_satellite_element_error_deg()`. It reaches 1° at 3.7 days for a satellite 500 km away and 7.6 days at 1500 km |
 | Location | `acc/R_earth + acc/distance` (rad) | `acc` is the fix accuracy in metres (the phone sends 0 for a manual location, which counts as 30 m; clamped to 100 km): tilt of the local vertical plus topocentric parallax. The parallax term is zero for fixed objects |
 | Refraction (El only) | 10% of the Saemundsson value + 0.003° | Only with the refraction correction on |
 | Time (per axis) | 1.9 s × the axis rate | Watch clock 1 s plus neglected DUT1 0.9 s |
@@ -1097,6 +1111,13 @@ Algorithm constants (degrees):
 | Moon | 0.00243 | 0.00778 |
 | Pluto | 0.0007 | 0.01113 |
 | Minor planets | 0.001 | 0.0122 |
+| Satellites | 0.003 | 0.003 |
+
+Satellites: the neglected aberration of the satellite's motion (at most 0.0015°, §7.11) plus the
+neglected polar motion (about 10 m of observer position, 0.0014° at 400 km). TEME is the true
+equator of date and the equation of the equinoxes cancels in the hour angle, so the low-memory
+build adds nothing (satellites are compiled only for emery and gabbro). The element-age term is
+usually far larger: at 500 km even fresh elements give 0.11°.
 
 Since the truncated, compact ephemeris (issue #116) the measured maxima behind the full-build
 constants are Sun 0.000559°, planets 0.000672°, Pluto 0.000461° (Horizons RA/Dec in
@@ -1188,8 +1209,10 @@ r_TEME --astro_satellite_equatorial--> RA, Dec of date, distance (AU) --astro_ho
 
 * **Input.** `AstroSatElements` holds numbers only: epoch (JD, UTC), B* (1/earth radii),
   inclination, RAAN, eccentricity, argument of perigee, mean anomaly (rad) and Kozai mean motion
-  (rad/min). The watch never parses TLE or OMM text; the phone will convert CelesTrak OMM JSON
-  and send these fields (a later change).
+  (rad/min). The watch never parses TLE or OMM text: the phone converts CelesTrak OMM JSON to
+  fixed-point ElementRecords (§8.3, §8.8) and `catalog_satellite_decode` turns a record back into
+  these fields. Decoding changes positions by 1e-6° at most (ISS, 3 days, topocentric,
+  `test_satellite_decode`), against a 0.001° requirement.
 * **Scope.** Near-Earth only: `astro_sgp4_init` returns false when the period is 225 min or more
   (`2π / no_unkozai >= 225`, Vallado's rule; SDP4 is out of scope) or the elements are invalid
   (not finite, e outside [0, 1), mean motion not positive). `astro_sgp4_propagate` returns 0 or
@@ -1216,11 +1239,41 @@ r_TEME --astro_satellite_equatorial--> RA, Dec of date, distance (AU) --astro_ho
   now uses `atan2(sinδ − ρ sinφ' sinπ, hypot(parallax_y, parallax_x))`, which is identical when
   `cos Δα > 0`. Before the fix 1,214 of 20,000 random geometries at 6,700 to 7,500 km range were wrong by more
   than 0.01° (up to 168°); after it, `test_sgp4` agrees with a direct ECEF/ENU computation to 1e-12°.
-* **Accuracy.** SGP4 itself is accurate to roughly 1 km at epoch and degrades by 1 to 3 km per
-  day, far worse than the 0.1° display budget at LEO range for old elements. Use fresh elements
-  (hours to a few days). The implementation reproduces Vallado's reference vectors to 5.0e-9 km
-  and 5.0e-10 km/s (host test) and agrees with the `sgp4` Python package, built from the same
-  code, to 3e-6 km over random elements out to 14 days.
+* **Accuracy.** The implementation reproduces Vallado's reference vectors to 5.0e-9 km and
+  5.0e-10 km/s (host test) and agrees with the `sgp4` Python package, built from the same code,
+  to 3e-6 km over random elements out to 14 days. The model error dominates and grows with the
+  age of the elements. It was measured (issue #106, `tools/measure_satellite_age_error.py`, data
+  in `test/astro/data/satellites/`): CelesTrak serves only current element sets, so the sets for
+  the ISS (25544) and HST (20580), epochs 2026-12-11 and retrieved 2026-12-12, were propagated
+  *backward* 0.25 to 14 days and compared with JPL Horizons, whose TLE-based trajectories join the
+  published element sets near their own epochs (about 1 km). 4020 geocentric ICRF vectors
+  (200-minute windows, more than two orbits, 1-minute steps) and 2770 airless az/el samples of
+  passes above 0° at Greenwich and Kitt Peak (HST never rises at Greenwich). The error is almost
+  all along-track (cross-track at most 2.8 km, radial 0.5 km at 14 days) and grows roughly as
+  age²:
+
+  | Age (d) | ISS km | HST km | Max sky angle (°) at range |
+  |---:|---:|---:|---|
+  | 0.25 | 0.23 | 0.09 | 0.026 at 488 km |
+  | 1 | 0.24 | 0.14 | 0.032 at 577 km |
+  | 2 | 0.44 | 0.24 | 0.073 at 716 km |
+  | 3 | 1.17 | 0.61 | 0.126 at 443 km |
+  | 4 | 1.23 | 1.99 | 0.155 at 605 km |
+  | 5 | 1.56 | 3.98 | 0.546 at 419 km |
+  | 7 | 9.48 | 12.2 | 1.61 at 451 km |
+  | 10 | 21.2 | 27.8 | 2.99 at 421 km |
+  | 14 | 15.3 | 35.9 | 3.14 at 625 km |
+
+  (km: maximum over the window at that age; angle: maximum over passes within ±1 day, both
+  satellites.) The bound `e_km = 1 + 1·|age| + 0.3·age²` keeps every vector at or below 0.67 of it
+  and every topocentric sample below 0.66 of `atan(e_km / range)` (worst near 10 days). The 1 km
+  constant stands for the SGP4 error at epoch, which a TLE-based reference cannot see. Implied
+  ages: 1° ("no position", #107) at 3.7 days (500 km range) and 7.6 days (1500 km); 0.1° at 1.2
+  days and 0.05° at 0.3 days at 1500 km, while at 500 km even fresh elements exceed 0.1° (0.11°).
+  Limitations: backward propagation stands in for forward (drag-model error is similar both ways,
+  but forward predictions also meet manoeuvres such as ISS reboosts, which no age model covers);
+  the reference is itself TLE-based; two satellites, one element set each, one level of solar
+  activity. Use fresh elements (hours to a day or two).
 * **Build flag.** `ASTRO_SATELLITES` is defined for the platforms in `SATELLITE_PLATFORMS` in
   `wscript` (next to the `ASTRO_LOW_MEMORY` list): emery and gabbro only, because SGP4 does not
   fit the 64 KB platforms (§12.2). Removing a platform from the list compiles satellites out
@@ -1245,9 +1298,10 @@ r_TEME --astro_satellite_equatorial--> RA, Dec of date, distance (AU) --astro_ho
 * **Hidden catalog**: a catalog the user turned off in the settings. Select skips it (§8.7).
   Whether a catalog starts shown or hidden comes from its `# default:` header; the user's choice
   is kept by catalog ID on the phone and a list of hidden IDs is sent to the watch (§10.1, §10.2).
-* **Provider tag**: identifies which of the two implemented calculation paths handles the record:
-  fixed objects or solar-system bodies. This is a dispatch tag, not a generic provider interface.
-  A third value, `favorites` (3), marks the Favorites catalog, which has no records of its own (§8.9).
+* **Provider tag**: identifies which calculation path handles the record: fixed objects,
+  solar-system bodies or (phone catalog, emery and gabbro) satellites. This is a dispatch tag, not
+  a generic provider interface. Another value, `favorites` (3), marks the Favorites catalog, which
+  has no records of its own (§8.9).
 * **Catalog pack**: a single binary resource (`RESOURCE_ID_CATALOGS`) that holds all built-in
   catalogs. It is generated at build time from the CSV files.
 
@@ -1319,16 +1373,18 @@ r_TEME --astro_satellite_equatorial--> RA, Dec of date, distance (AU) --astro_ho
 PackHeader       { char magic[4] = "ASCP"; uint8 version = 3; uint8 catalog_count; uint16 reserved; }
 CatalogDirEntry  { uint32 offset; uint32 length; uint8 provider; uint8 flags; uint16 catalog_id; }  × catalog_count
 
-  provider       0 FIXED, 1 SOLAR_SYSTEM, 3 FAVORITES (2 is reserved for satellites, #106, and the
-                 pack reader does not accept it). FAVORITES has a CatalogHeader (titles) and no
-                 records: the watch takes the count from the list, which may be 0 (§8.9).
-                 A catalog holds at most 512 objects.
-
-  flags          bit 0 BYPASS_FILTERS: the elevation and magnitude filters do not apply (§8.6); set by Favorites
-                 bit 1 FAST_MOVER: objects can move quickly (satellites); defined for refresh and
-                       precision logic, not used by any built-in catalog or code path yet
+  flags          bit 0 BYPASS_FILTERS: the elevation and magnitude filters do not apply (§8.6); set by
+                       Favorites and by the phone's satellite catalog
+                 bit 1 FAST_MOVER: objects can move quickly (satellites); set by the phone's
+                       satellite catalog (§8.8) and defined for refresh and precision logic, which
+                       no code path reads yet (#107)
                  bit 2 HIDDEN_BY_DEFAULT: hidden from Select on a new install (`# default: hidden`, §8.7)
                  bits 3–7 reserved, 0
+  provider       0 FIXED, 1 SOLAR_SYSTEM, 2 SATELLITE (phone catalogs on emery and gabbro only,
+                 §8.8; a directory that holds provider 2 is dropped elsewhere), 3 FAVORITES
+                 (built-in only; a phone directory may not use it). FAVORITES has a CatalogHeader
+                 (titles) and no records: the watch takes the count from the list, which may be 0
+                 (§8.9). A catalog holds at most 512 objects.
   catalog_id     FNV-1a 32-bit hash of the `# id:` slug (ASCII), folded to 15 bits:
                  (h ^ h >> 15 ^ h >> 30) & 0x7FFF. 1…0x7FFF for built-in catalogs; 0 is invalid
                  and 0x8000…0xFFFF are reserved for catalogs created on the phone (#101).
@@ -1360,6 +1416,48 @@ BodyRecord (16 bytes)             — provider = SOLAR_SYSTEM
   uint8  type            object type code (below); 9 bytes padding
   … + KeplerElements table in ephemeris.bin: header (first_epoch_jde, step_days, count); per body, count × (a, e, i, Ω, ω, M) as float32, epoch = first + index × step
 ```
+
+**SatelliteRecord** (provider 2, 8 bytes, little-endian; built on the phone, never in the pack),
+blob 0 of the satellite catalog (§8.8) as for other phone catalogs (record_size 8,
+`hidden_types` 0):
+
+| Offset | Type | Field |
+|---|---|---|
+| 0 | uint16 | `id_str`: NORAD number as decimal text, string table offset |
+| 2 | uint16 | `name_str`: short name; 0 = none yet (the watch shows no name) |
+| 4 | uint16 | `element_index`: index of the satellite's ElementRecord in blob 1 (the record index) |
+| 6 | uint8 | flags, 0 |
+| 7 | uint8 | reserved, 0 |
+
+There is no type byte: the watch gives every satellite record object type 16, "satellite" (l10n
+`STR_TYPE_SATELLITE`). Type 16 is outside the 16-bit `hidden_types` mask, so its label is never
+hidden. `catalog_object` fills `CatalogObject.element_index`; the magnitude is unknown.
+
+**Blob 1 (satellite elements)**: an 8-byte header, then `count` ElementRecords of 40 bytes in the
+order of the blob-0 records. Header: uint8 magic 0x53 ('S'), uint8 version 1, uint8 record_size
+40, uint8 reserved, uint16 count, uint16 reserved. ElementRecord (little-endian):
+
+| Offset | Type | Field |
+|---|---|---|
+| 0 | uint32 | NORAD number |
+| 4 | uint32 | epoch, UTC seconds since 1970-01-01 |
+| 8 | uint16 | epoch milliseconds, 0..999 |
+| 10 | uint8 | flags; bit 0 VALID (0 = no elements: not fetched, not found, deep space) |
+| 11 | uint8 | reserved |
+| 12, 16, 20, 24 | uint32 | inclination, RAAN, argument of perigee, mean anomaly: turns × 2³² (deg/360 × 2³², rounded, mod 2³²; resolution 8.4e-8°) |
+| 28 | uint32 | eccentricity × 1e9, rounded |
+| 32 | uint32 | mean motion, rev/day × 1e8, rounded |
+| 36 | float32 | BSTAR, 1/earth radii (IEEE 754 single) |
+
+`catalog_satellite_elements(catalog, element_index, &out)` reads the header and one record through
+`catalog_extra_read` (40 B on the stack), checks magic, version, record size,
+`element_index < count` and the VALID flag, and converts (`catalog_satellite_decode`):
+epoch_jd_utc = 2440587.5 + (epoch_s + epoch_ms/1000)/86400; angles = u32/2³² × 2π; e = u32 × 1e-9;
+mean motion (rad/min) = rev_day × 2π/1440; BSTAR as a double. It refuses e ≥ 1, mean motion ≤ 0
+and a NaN BSTAR. Positions from the decoded elements differ from double-precision OMM elements by
+1e-6° at most (topocentric, ISS, 3 days, `test_satellite_decode`), against a 0.001° requirement.
+`catalog_apparent` still returns false for satellites in release builds (#107 computes
+positions); debug builds propagate them (§8.8).
 
 Object type codes (`OBJECT_TYPES` in `tools/build_catalogs.py`; the 16-bit `hidden_types` mask
 allows at most 16): 0 star, 1 galaxy, 2 open_cluster, 3 globular_cluster, 4 nebula,
@@ -1423,11 +1521,13 @@ The ephemeris is the same on every platform. What the watch receives on install 
 
 ### 8.4 Provider interface
 
-There is no generic function-table provider in the implementation. `catalog.h` defines two calculation
-tags, `CATALOG_FIXED` and `CATALOG_SOLAR_SYSTEM` (plus `CATALOG_FAVORITES`, which only redirects reads, §8.9); `catalog_object()` decodes the respective record (for Favorites it resolves the reference through
-the source catalog, §8.9),
-and `catalog_apparent()` dispatches, by the object's own provider, fixed objects to `astro_fixed_apparent()` or solar-system
-bodies to `astro_ephemeris_position()`. Adding a provider today requires changes to the record
+There is no generic function-table provider in the implementation. `catalog.h` defines three provider
+tags, `CATALOG_FIXED`, `CATALOG_SOLAR_SYSTEM` and `CATALOG_SATELLITE` (plus `CATALOG_FAVORITES`,
+which only redirects reads, §8.9); `catalog_object()` decodes the respective record (for Favorites
+it resolves the reference through the source catalog, §8.9), and `catalog_apparent()` dispatches,
+by the object's own provider, fixed objects to `astro_fixed_apparent()` or solar-system bodies to
+`astro_ephemeris_position()`. Satellites have no position there yet (#107; debug builds only,
+§8.8). Adding a provider today requires changes to the record
 builder, catalog decoder and calculation dispatch. A generic provider interface remains a possible
 refactor, not a current extension API.
 
@@ -1484,11 +1584,12 @@ needs no network access.
 * In a catalog with the `BYPASS_FILTERS` flag (§8.3) neither filter applies, and no filter notice
   or banner is shown while cycling it. It is meant for objects the user chose on purpose
   (Favorites, custom lists) and for satellites, which are usually below the horizon. Favorites is
-  the one built-in catalog that sets it (§8.9); the Advanced setting "Apply filters to Favorites
-  and lists" (`CFG_FILTER_LISTS`, default off) makes the watch ignore the flag for Favorites, so
-  the filters apply there as in any other catalog. The setting concerns Favorites only: a future
-  catalog with the flag (a custom list, #8) keeps skipping the filters unless the code asks for
-  it too. The emulator case `ui-filter-bypass` sets it on a loaded catalog through
+  the one built-in catalog that sets it (§8.9), and the phone's satellite catalog sets it too
+  (§8.8); the Advanced setting "Apply filters to Favorites and lists" (`CFG_FILTER_LISTS`, default
+  off) makes the watch ignore the flag for Favorites, so the filters apply there as in any other
+  catalog. The setting concerns Favorites only: satellites and a future catalog with the flag (a
+  custom list, #8) keep skipping the filters unless the code asks for it too. The emulator case
+  `ui-filter-bypass` sets it on a loaded catalog through
   the `TEST_CATALOG_FLAGS` test message (§10.2).
 * If the location is unknown, the elevation filter cannot be evaluated, so it is ignored and a
   banner says so.
@@ -1536,7 +1637,7 @@ migration costs six `persist_exists` calls. `test/astro/test_selection.c` covers
 
 ### 8.8 Catalogs held on the phone (issue #101)
 
-Catalogs from the phone (a custom list, later satellite elements) use IDs 0x8000 to 0xFFFF and
+Catalogs from the phone (a custom list, satellite elements) use IDs 0x8000 to 0xFFFF and
 the same version-3 blob as one pack entry (§8.3: 20-byte header with `hidden_types`, record
 flag bit 0, BodyRecord type byte); built-in IDs stop at 0x7FFF, so the two never collide.
 Built-in catalogs stay in the resource pack, and #101 itself did not change the pack format
@@ -1562,7 +1663,7 @@ Code: `src/c/catalog/catalog_cache.c` (persist cache and directory), `catalog_sy
 **Directory.** The phone sends a directory (`CAT_DIRECTORY`) at start and whenever it changes:
 `[count u8]` then up to 8 packed 44-byte entries: `id u16, provider u8, flags u8, length[2] u32,
 checksum[2] u32, short_title[24]`. The second length and checksum belong to an optional second
-blob per catalog (satellite elements: layout and reader only, no decoding yet). The watch accepts
+blob per catalog (satellite elements, below). The watch accepts
 a directory only if the ID is at least 0x8000 and unique, the provider is 0 to 2 (2, satellite,
 only when `astro_satellites_supported()`), the first length is not 0, and the size matches the
 count; otherwise it is dropped whole. It writes only the entries that differ from the stored ones.
@@ -1620,7 +1721,81 @@ five built-in catalogs). `catalog_phone.js` keeps the catalogs in localStorage, 
 directory on ready and when it changes, and runs the transfers through the send queue in
 `index.js`. A settings-page response holding `{"phoneCatalogs": [{"id", "csv"}], "mute": bool}`
 replaces the stored catalogs (test hook; the settings page never produces one; `mute` makes the
-phone ignore requests). Nothing in the app lets a user add a phone catalog yet.
+phone ignore requests). Nothing in the app lets a user add a CSV phone catalog yet.
+
+**Satellite elements (phone, #106).** `src/pkjs/satellites.js` owns the satellite catalog `0xFFF0`
+(provider 2, flags 7: `BYPASS_FILTERS | FAST_MOVER | HIDDEN_BY_DEFAULT`) and installs it in
+`catalog_phone.js` (`setSatellite`, `removeSatellite`) only while the **Satellites** setting is on
+and the watch is an emery or gabbro (`SATELLITE_PLATFORMS` in `src/pkjs/index.js`, checked against
+`wscript` in `companion.test.js`). While it is off the catalog is not in the directory and the
+phone fetches nothing; cached elements stay in `localStorage`. At `ready` the catalog is installed
+before the single directory send. Turning satellites on in Save publishes the catalog at once
+(blob 0 from the list; blob 1 only if elements are still cached) and starts the first fetch; the
+directory is sent again after each fetch batch whose blob checksums changed, and unchanged
+elements send nothing.
+
+*Fetch.* One request per satellite, `https://celestrak.org/NORAD/elements/gp.php?CATNR=<n>&FORMAT=JSON`
+(`XMLHttpRequest`, 15 s timeout), one at a time and at least 1 s apart. Triggers: `ready`,
+opening the settings page, a blob-1 `CAT_REQUEST`, and a Save that enables satellites or changes
+the list. A satellite is due when it has no elements or they were fetched more than 24 h ago,
+and its last attempt (success or failure) was more than 2 h ago. Validation: the answer's
+`NORAD_CAT_ID` equals the request; all numeric fields are finite; 0 <= e < 1; 0 <= inclination
+<= 180°; mean motion > 0 and at most 40 rev/day; |BSTAR| < 3e38; a period of `1440 / n` of 225
+min or more is status `deep_space` and has no elements; the EPOCH is parsed by hand as UTC (never
+`new Date(text)`, which some engines read as local time); an epoch older than the cached one is
+ignored. HTTP 404 or "No GP data found" is `not_found`. Any failure keeps the cached elements.
+The name is the built-in short name of a default satellite, else the OMM `OBJECT_NAME` (at most 31
+bytes of UTF-8). Cache: `localStorage` key `pebble-pushto-tool.satellites.v1` (raw OMM numbers,
+fetch and attempt times, status, OMM name); entries for satellites that leave the list are
+dropped. Tests: `test/pkjs/satellites.test.js`.
+
+*Defaults and list.* Twelve satellites: ISS 25544, Tiangong 48274, Hubble 20580, AO-7 7530, FO-29
+24278, SO-50 27607, AO-73 39444, RS-44 44909, AO-91 43017, NOAA 20 43013, NOAA 21 54234 and
+Meteor-M2 3 57166 (checked against CelesTrak groups on 2026-12-12; NOAA 15, 18 and 19 are
+retired). The user list holds up to 32 NORAD numbers (§10.1).
+
+*Encoding.* Blob 0 is a version-3 catalog (title and short title "Satellites", 8-byte
+SatelliteRecords, §8.3). Blob 1 is the 8-byte header plus 40-byte fixed-point ElementRecords
+(angles as turns × 2³², e × 1e9, rev/day × 1e8, float32 B*), absent (length 0) when no satellite
+has elements. Fixed-point error: angles 4.2e-8°, e 5e-10, mean motion 5e-9 rev/day. Blob 0
+changes only when the list or a name changes.
+
+*Transfer.* `CAT_REQUEST` mask bit 0 asks for blob 0 and bit 1 for blob 1 (both: blob 0 first),
+each sent as `CAT_BEGIN/CHUNK/END` with its blob byte. A blob-1 request with no elements is
+answered `CAT_END [id, 1, 7, 0, 0]` (unavailable) and starts a fetch if one is due; the directory
+sent after that fetch makes the watch ask again. With elements, the cached blob 1 is sent however
+old, and a refresh starts if due. The directory holds at most 8 entries: with the satellite
+catalog present, stored CSV catalogs beyond the 7th are left out, and a CSV catalog may not use
+id 0xFFF0.
+
+**Satellite elements (watch, #106).**
+
+* Opening a catalog fetches blob 0 only. `catalog_dir_state` and `catalog_availability` judge
+  freshness on blob 0 alone: a changed or missing blob 1 never makes a catalog stale ("May be out
+  of date") and never triggers a blob-0 refetch. `catalog_sync_start` requests mask 0x01 at most.
+* `catalog_sync_elements(index)` requests mask 0x02. The app calls it when the current object is
+  a satellite and has stayed current for `LOAD_HOLD_MS` (1 s; the timer restarts at every object
+  change, at a directory change and when cycling returns to the open catalog), and blob 1 is due
+  (`catalog_elements_due`): the catalog's slot has a complete blob 0 and blob 1 is not complete or
+  its length or checksum differs from the directory. Opening or cycling catalogs never requests
+  it. There is one request at a time (none while a catalog load is pending or any transfer is in
+  flight); a failed one (UNAVAILABLE 7, timeout, write error) is retried only after the next
+  object change or directory change. Nothing is requested, and nothing written, when blob 1 is
+  unchanged.
+* Blob 1 is written into the existing slot: header write, chunks, complete mark. Blob 0's chunks
+  and complete bit are not touched; a transfer cut off leaves blob 0 usable and blob 1 unused
+  (its complete bit is cleared at begin). `catalog_extra_read` takes the blob-1 length from the
+  cache, so a `Catalog` opened before blob 1 arrived reads it.
+* Debug builds (`ASTRO_DEBUG`, emery and gabbro) log `SAT req 2` when a blob-1 request is sent,
+  and `SAT <norad> age=<h.h>h req=<0|1> el=<deg.dd> az=<deg.dd>` once 1 s after an object change
+  if blob 1 is present, and again after a blob-1 transfer ends OK (`req` = a request was sent
+  since the object changed). They also compute satellite positions in `catalog_apparent` with one
+  static `AstroSgp4State` (TT converted back to UTC with the constant offset of
+  `astro_julian_tt`), so the catalog opens and the main screen shows a position. Release builds
+  do not link SGP4 and show none; the display is #107.
+* No rise/set line is shown for a satellite: `schedule_event` skips them, because the rise/set
+  search treats an object as a fixed star at its current geocentric place, which for a satellite
+  printed "Circumpolar" or a false time. Next passes are #107 (or the line stays hidden).
 
 **Persist overhead (basalt emulator).** Measured when the 4 KB platforms were still planned:
 filling persist with 128 B keys next to the app's own keys stopped after 42 to 43 keys; 1-byte
@@ -1631,7 +1806,8 @@ Whether flint, emery and gabbro use the same page allocation was not checked; th
 
 **Tests.** `test/astro/test_catalog_cache.c` (host, run with 4 slots and with 1 slot and 20
 chunks) covers directory validation, transfers, write counts, restart, cut-off writes at each
-step, corrupt copies, LRU, the second blob and satellites. The emulator case `ui-phone-catalog`
+step, corrupt copies, LRU, the second blob and satellites; `test_satellite_decode.c` covers the
+ElementRecord conversion. The emulator case `ui-phone-catalog`
 (navigation, sanity) injects catalogs through the phone test hook and checks: the catalog loads
 and survives an app restart; reopening writes nothing; a re-sent directory and cycling past an
 uncached catalog write nothing; an unanswered request shows "Phone needed"; the second catalog
@@ -1640,6 +1816,30 @@ phone sends no directory and Select cycles the built-in catalogs only. The write
 `TEST_PERSIST` log line of `TEST_CAPTURE`. The emulator's Bluetooth switch (`emu-bt-connection`) is not used: with
 the link down the pebble tool cannot reach the watch (no buttons, captures or logs), and turning
 it on again is unreliable, so "phone out of reach" is a phone that ignores requests.
+
+Emulator case `ui-satellite-elements` (group navigation, sanity tier; emery and gabbro in full,
+other platforms check the negative). The emulator's phone cannot reach CelesTrak, so the phone side
+has a test-only settings-response hook (`{"satellitesTest": {"omm": [...], "mute": bool}}` in
+`src/pkjs/index.js`, never produced by the settings page): it enables satellites, seeds the
+satellites.js cache from the given OMM objects (ISS and Hubble fixtures, nudged per run so their
+elements blob differs from any copy an earlier run left on the watch; a bare NORAD number is a
+satellite without elements) and publishes the catalog, with no network request. The case checks, on
+the debug build (`SAT req <mask>` and `SAT <norad> age= req= el= az=` log lines): (a) with
+satellites off nothing is fetched (no CelesTrak line in the log) and Select cycles only the built-in
+catalogs; (b) with the phone holding satellites but no elements, cycling past the Satellites catalog
+faster than the hold time requests nothing and writes nothing, and staying on it opens blob 0 only,
+with no elements request; (e) with the phone muted, staying on a satellite sends exactly one `SAT
+req 2`, the request times out and writes nothing, and the app keeps running; (c) with the phone
+answering again, a single further `SAT req 2` follows an object change plus the 1 s hold, the
+elements arrive, and a `SAT 25544` line with a plausible elevation and azimuth is logged and the
+elements are written; (d) after an app restart the `SAT 25544` line reappears with `req=0`, no new
+request is sent and `TEST_PERSIST` shows 0 writes. The release build runs only (a) and the opening
+of the catalog (no SAT stub there). On flint (and basalt, chalk, diorite) the hook is accepted and
+ignored: no directory arrives, Select cycles the built-ins only and `TEST_PERSIST` never appears.
+The first run on a fresh emulator has no elements on the watch; later runs keep the previous run's
+elements, which stay in use while the new ones are requested. A satellite whose position cannot be
+computed (no elements yet) stays selectable with an unknown position, so its elements can be
+requested (#106).
 
 ### 8.9 Favorites (issue #7)
 
@@ -1654,7 +1854,8 @@ and `# default: shown`. It has no records; `catalog_open()` takes the count from
 `favorites_count()` and accepts a count of 0, which no other catalog may have. Its catalog ID is
 the usual slug hash, so selection memory, hiding it (Enabled catalogs, §8.7) and the settings
 page work as for any catalog. It is last in `catalogs/catalogs.json` (§8.2), so Select reaches it
-after the others, and it appears even when empty.
+after the other built-in catalogs (catalogs from the phone, §8.8, follow it on emery and gabbro),
+and it appears even when empty.
 
 **References.** A favorite is a 24-bit reference, stored as 3 bytes, little-endian: the source
 catalog's ID in bits 0 to 14 and the object's index in that catalog in bits 15 to 23
@@ -2119,7 +2320,7 @@ events light up red.
 
 The phone settings page retains the About section with the app version, nominal minor-planet
 coverage (§7.5), algorithm credits (including Sonia Keys' MIT attribution), Pebble iconography
-Apache-2.0 attribution, catalog source and license credits generated from CSV metadata, the
+Apache-2.0 attribution, the CelesTrak satellite-orbit credit, catalog source and license credits generated from CSV metadata, the
 personal/scientific-use notice (§13.2), and the repository URL.
 
 ### 9.11 Design mockups
@@ -2178,6 +2379,9 @@ remain in `localStorage`; watch-relevant settings are also persisted by the C ap
 | Section | Setting | Type | Default |
 |---|---|---|---|
 | **Catalogs** (first section) | Enabled catalogs: one checkbox per catalog, in pack order, labelled with its title. Unchecked catalogs are skipped by Select. At least one stays checked: the page script restores the last box and shows a note, PKJS ignores a submission that hides every catalog, and the watch ignores such a list. Phone key `CATALOGS` (an array of booleans, not a watch key) | checkbox group | per catalog: its `# default:` header (§8.2); RASC Finest NGC, Caldwell and IAU Constellations are off |
+| | Satellites (emery and gabbro only; phone-only key `SATELLITES`: "Downloads orbits from CelesTrak when on. The Pebble app asks for internet access the first time."; reveals the two items below) | toggle | **off** |
+| | Satellites (NORAD numbers) (phone-only key `SATELLITE_IDS`; comma-separated, up to 32; invalid entries are ignored and nothing valid restores the default list; hidden while off) | text | 25544, 48274, 20580, 7530, 24278, 27607, 39444, 44909, 43017, 43013, 54234, 57166 |
+| | (status, hidden while off) one line per satellite, `name (NORAD): ` then the element age (`5 h old` up to 48 h, then `2.3 days old`), "not found", "deep space, not supported", "not fetched yet" or "internet access off in the Pebble app" | text | — |
 | **Filters** | Skip objects below elevation | toggle + slider −10…60° (slider hidden while off) | **on, 0° (horizon)** |
 | | Faintest magnitude | toggle + slider −2…15 (slider hidden while off; its hint says larger magnitudes are dimmer) | off (8.0) |
 | **Display** | Object label | select: ID / Name / ID + Name | ID + Name |
@@ -2208,9 +2412,11 @@ remain in `localStorage`; watch-relevant settings are also persisted by the C ap
 Section order: Catalogs, Favorites, Filters, Display, Backlight, Location, Advanced, Save, About. The page
 script (`settingsPageScript`, which receives its data through `clayConfig.meta.userData`) shows or
 hides dependent items by id, following the `REVEALED_BY` table (toggle message key, item ids, and
-whether they show while it is on or off), with `item.show()` and `item.hide()` after the page is
+whether they show while it is on or off; `{toggle: 'SATELLITES', ids: ['satellite-ids', 'satellite-status']}` is the satellite entry), with `item.show()` and `item.hide()` after the page is
 built and whenever a toggle changes. Hidden items remain in the page, so Clay still serializes and saves their
-values.
+values. The three satellite items exist only for a watch in `SATELLITE_PLATFORMS`
+(`src/pkjs/index.js`); the status text is built when the page opens, which also starts a fetch of
+due elements (§8.8).
 
 **Catalog choices.** PKJS stores `catalogs: {"<id>": 0|1}` in its settings, keyed by catalog ID. A
 catalog without a choice uses `default_shown` from `catalog_credits.json`, so a catalog added by a
@@ -2685,17 +2891,38 @@ to one shared empty string and 0. Stack (`pebble-stack` static analysis, release
 emery) is unchanged from 10574ce: 840 B to `__indirect_call`, 352/392 B to
 `resource_load_byte_range`, deepest chain 1,036/1,060 B; `canvas_update` falls to 272 B.
 
+**Satellite elements (issue #106).** Measured against `main` a3f596b, before the libm removal (#120) (release, LTO, SDK 4.44):
+
+| Platform | `.text` before | `.text` after | `.data` + `.bss` before | `.data` + `.bss` after |
+|---|---:|---:|---:|---:|
+| emery | 64,432 B | 64,752 B (+320 B) | 5,020 B | 5,016 B |
+| gabbro | 64,312 B | 64,624 B (+312 B) | 5,060 B | 5,056 B |
+| flint | 54,376 B | 54,424 B (+48 B) | 4,728 B | 4,728 B |
+
+The debug build on emery grows from 69,120 B to 79,472 B of `.text` (+10,352 B: SGP4 and the
+stub) and `.bss` by 256 B (the 248 B state); flint debug grows by 208 B of `.text` (the l10n
+label and the shared catalog changes only). The satellite code is compiled out on flint: only the
+l10n label (+14 B) and the blob-0-only freshness change remain. Stack (static frames, emery,
+`-fstack-usage`): `catalog_satellite_elements` 64 B, `catalog_extra_read` 48 B and
+`catalog_satellite_decode` 48 B (release does not call them yet); `elements_hold_done` 16 to
+24 B and the request path 100 B down to `resource_load_byte_range`. The debug stub path from the
+timer is `elements_hold_done` 24 + `debug_log_satellite` 288 + `debug_satellite_apparent` 160 +
+`astro_sgp4_propagate` 320 = 792 B of app frames (plus OS), not under a resource read; through
+`catalog_satellite_elements` and the persist read it is about 660 B. The release deepest chain
+(`deferred_step` to `resource_load_byte_range`, 416 B) is unchanged.
+
 **Favorites (#7).** The issue's budget was about 1 to 1.5 KB on flint; the list code
 (`favorites.c`), the per-object provider in `catalog.c`, the coordinator's long-press, empty
 state and message handling, and the settings key cost **about 3.4 KB** on flint (release). The
 first version cost 3.6 KB and left 2,844 B of free heap at load, under the
 3,168 B gate, until #120 (above) freed about 5 KB. Measured on the Favorites branch merged with
-`main` f0861b4 (release, LTO, SDK 4.44):
+`main` f0861b4, and again merged with `main` 6ac1fb8 (satellite elements, #106) (release, LTO,
+SDK 4.44):
 
-| | `main` f0861b4 | with Favorites | Gate |
-|---|---:|---:|---:|
-| flint release, free heap at load | 11,393 B | 7,839 B | 3,168 B |
-| flint debug (LTO), free heap at load | | about 3,040 B | none |
+| | `main` f0861b4 | with Favorites | `main` 6ac1fb8 | with Favorites | Gate |
+|---|---:|---:|---:|---:|---:|
+| flint release, free heap at load | 11,393 B | 7,839 B | 11,259 B | 7,697 B | 3,168 B |
+| flint debug (LTO), free heap at load | | about 3,040 B | | 2,868 B | none |
 
 The debug build of every 64 KB platform now uses `-flto -fno-fat-lto-objects` (`wscript`,
 `LOW_MEMORY_PLATFORMS`), as release builds do, because the non-LTO debug build no longer fits
@@ -2761,6 +2988,8 @@ application has no third-party runtime library.
 | RASC Finest NGC | RASC checklist; positions and magnitudes from NASA HEASARC NGC 2000.0, with OpenNGC V magnitudes where the NGC 2000.0 value is photographic or missing |
 | Constellation centers | IAU boundaries, digitized by Davenhall & Leggett, CDS VizieR VI/49 |
 | Cross-checks | SIMBAD at CDS; NASA/JPL Horizons test vectors |
+| Satellite orbital elements | CelesTrak (celestrak.org), GP data from the US Space Force 18th Space Defense Squadron, downloaded on the phone at the user's request (§3.5, §8.8) |
+| Satellite reference trajectories | NASA/JPL Horizons (ISS -125544, HST -48; TLE-based trajectories) for the SGP4 element-age error model (§7.11); element sets from CelesTrak |
 | Time | IERS leap-second notices; Espenak–Meeus ΔT polynomial |
 | Optional weather | User's Pebble mobile app weather plugin |
 | Status icons | PebbleOS and Rebble icons from Pebble iconography |
@@ -2803,7 +3032,7 @@ replace a complete emulator pass or field validation on physical watches.
 | Custom catalogs (CSV/JSON import) | Build-time CSV catalogs are supported now; user import needs a file-selection/transfer flow, validation, storage, and a way to register imported catalogs on the watch. |
 | Observation plans, custom lists | Reuse the reference format and `favorites_object()` resolution of Favorites (§8.9) for list rows that refer to built-in objects; no virtual-catalog API exists today. |
 | Dynamic catalogs / current minor-planet elements | Add a companion data-fetch and transfer flow, with explicit cache and offline behavior. Current built-in calculations are on-watch and do not fetch positions. |
-| Artificial satellites (TLE) | Implement and validate an SGP4 calculation path, then add a record representation and dispatch in the catalog code. |
+| Artificial satellites (TLE) | SGP4 (§7.11, #105) and the transfer of CelesTrak elements to the watch (§8.3, §8.8, #106) are done. #107 adds the display: positions in `catalog_apparent`, the element-age error from `astro_satellite_element_error_deg`, and the behavior when the elements are too old. |
 | More localizations | Expand the English string table and translate the Clay settings content; no locale-specific catalog strings exist yet. |
 | Physical performance and power measurements | Profile the soft-float astronomy and rise/set paths, memory headroom, battery use and long-running display behavior on supported hardware. |
 | More display or input options | Extend the existing platform-specific canvas layout and Pebble button handling; no abstract controller action layer exists. |
