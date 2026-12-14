@@ -103,7 +103,7 @@ design intent is retained where it differs.
 | CAT-9 | **RASC Finest NGC**: the 110-object visual observing list | ✅ | §8.5 |
 | CAT-6 | Catalogs stored on the watch if they fit | ✅ packed on watch; 14,665-byte catalog pack | §8.3 |
 | CAT-7 | Extendable: a catalog file plus a registration step | ✅ CSV + one line in `catalogs.json` | §8.2 |
-| CAT-8 | Future: imported files, favorites, observation plans, dynamic catalogs | 🔮 extension points defined | §15 |
+| CAT-8 | Future: imported files, observation plans, dynamic catalogs (favorites: §8.9) | 🔮 extension points defined | §15 |
 
 ### 2.4 Display
 
@@ -1300,7 +1300,8 @@ r_TEME --astro_satellite_equatorial--> RA, Dec of date, distance (AU) --astro_ho
   is kept by catalog ID on the phone and a list of hidden IDs is sent to the watch (§10.1, §10.2).
 * **Provider tag**: identifies which calculation path handles the record: fixed objects,
   solar-system bodies or (phone catalog, emery and gabbro) satellites. This is a dispatch tag, not
-  a generic provider interface.
+  a generic provider interface. Another value, `favorites` (3), marks the Favorites catalog, which
+  has no records of its own (§8.9).
 * **Catalog pack**: a single binary resource (`RESOURCE_ID_CATALOGS`) that holds all built-in
   catalogs. It is generated at build time from the CSV files.
 
@@ -1356,6 +1357,13 @@ r_TEME --astro_satellite_equatorial--> RA, Dec of date, distance (AU) --astro_ho
    regenerates `resources/catalogs.bin` and `resources/generated/catalog_credits.json`, which
    lists each catalog's `id`, `title`, `short_title`, `default_shown`, `source` and `license` in
    pack order for the settings page.
+   A catalog has at most 512 objects, because a favorite refers to an object by a 9-bit index
+   (§8.9); the builder fails above that. The Favorites catalog (`provider: favorites`, no
+   records) must be the only one of its kind and the **last** entry of the registry: the builder
+   fails otherwise, and the list above shows it last, so Select reaches it after every other
+   catalog. It also writes `resources/generated/catalog_index.json` (`tools/build_catalog_index.py`:
+   per catalog, in pack order, its ID, slug, title and the `[id, name]` of every object), which
+   the phone uses to name and re-map favorites (§8.9).
    **No C code changes are needed.** The source metadata also feeds the phone settings About page
    and `CREDITS.md`.
 
@@ -1365,14 +1373,18 @@ r_TEME --astro_satellite_equatorial--> RA, Dec of date, distance (AU) --astro_ho
 PackHeader       { char magic[4] = "ASCP"; uint8 version = 3; uint8 catalog_count; uint16 reserved; }
 CatalogDirEntry  { uint32 offset; uint32 length; uint8 provider; uint8 flags; uint16 catalog_id; }  × catalog_count
 
-  flags          bit 0 BYPASS_FILTERS: the elevation and magnitude filters do not apply (§8.6)
+  flags          bit 0 BYPASS_FILTERS: the elevation and magnitude filters do not apply (§8.6); set by
+                       Favorites and by the phone's satellite catalog
                  bit 1 FAST_MOVER: objects can move quickly (satellites); set by the phone's
                        satellite catalog (§8.8) and defined for refresh and precision logic, which
                        no code path reads yet (#107)
                  bit 2 HIDDEN_BY_DEFAULT: hidden from Select on a new install (`# default: hidden`, §8.7)
                  bits 3–7 reserved, 0
   provider       0 FIXED, 1 SOLAR_SYSTEM, 2 SATELLITE (phone catalogs on emery and gabbro only,
-                 §8.8; a directory that holds provider 2 is dropped elsewhere)
+                 §8.8; a directory that holds provider 2 is dropped elsewhere), 3 FAVORITES
+                 (built-in only; a phone directory may not use it). FAVORITES has a CatalogHeader
+                 (titles) and no records: the watch takes the count from the list, which may be 0
+                 (§8.9). A catalog holds at most 512 objects.
   catalog_id     FNV-1a 32-bit hash of the `# id:` slug (ASCII), folded to 15 bits:
                  (h ^ h >> 15 ^ h >> 30) & 0x7FFF. 1…0x7FFF for built-in catalogs; 0 is invalid
                  and 0x8000…0xFFFF are reserved for catalogs created on the phone (#101).
@@ -1510,10 +1522,12 @@ The ephemeris is the same on every platform. What the watch receives on install 
 ### 8.4 Provider interface
 
 There is no generic function-table provider in the implementation. `catalog.h` defines three provider
-tags, `CATALOG_FIXED`, `CATALOG_SOLAR_SYSTEM` and `CATALOG_SATELLITE`; `catalog_object()` decodes
-the respective record, and `catalog_apparent()` dispatches fixed objects to
-`astro_fixed_apparent()` or solar-system bodies to `astro_ephemeris_position()`. Satellites have
-no position there yet (#107; debug builds only, §8.8). Adding a provider today requires changes to the record
+tags, `CATALOG_FIXED`, `CATALOG_SOLAR_SYSTEM` and `CATALOG_SATELLITE` (plus `CATALOG_FAVORITES`,
+which only redirects reads, §8.9); `catalog_object()` decodes the respective record (for Favorites
+it resolves the reference through the source catalog, §8.9), and `catalog_apparent()` dispatches,
+by the object's own provider, fixed objects to `astro_fixed_apparent()` or solar-system bodies to
+`astro_ephemeris_position()`. Satellites have no position there yet (#107; debug builds only,
+§8.8). Adding a provider today requires changes to the record
 builder, catalog decoder and calculation dispatch. A generic provider interface remains a possible
 refactor, not a current extension API.
 
@@ -1569,8 +1583,13 @@ needs no network access.
 * Objects without a magnitude (constellations) always pass the magnitude filter.
 * In a catalog with the `BYPASS_FILTERS` flag (§8.3) neither filter applies, and no filter notice
   or banner is shown while cycling it. It is meant for objects the user chose on purpose
-  (Favorites, custom lists) and for satellites, which are usually below the horizon. Only the
-  phone's satellite catalog sets it (§8.8), no built-in catalog; the emulator case `ui-filter-bypass` sets it on a loaded catalog through
+  (Favorites, custom lists) and for satellites, which are usually below the horizon. Favorites is
+  the one built-in catalog that sets it (§8.9), and the phone's satellite catalog sets it too
+  (§8.8); the Advanced setting "Apply filters to Favorites and lists" (`CFG_FILTER_LISTS`, default
+  off) makes the watch ignore the flag for Favorites, so the filters apply there as in any other
+  catalog. The setting concerns Favorites only: satellites and a future catalog with the flag (a
+  custom list, #8) keep skipping the filters unless the code asks for it too. The emulator case
+  `ui-filter-bypass` sets it on a loaded catalog through
   the `TEST_CATALOG_FLAGS` test message (§10.2).
 * If the location is unknown, the elevation filter cannot be evaluated, so it is ignored and a
   banner says so.
@@ -1634,8 +1653,8 @@ compiler drops the loading, "Phone needed" and transfer code elsewhere; `catalog
 `catalog_entry()`, `catalog_find()` and `catalog_open()` behave as before #101 and the `CAT_*`
 messages are ignored. The phone side (`src/pkjs/index.js`, `PHONE_CATALOG_PLATFORMS`, checked
 against `wscript` in `test/pkjs/companion.test.js`) sends no directory and no catalog to a
-watch whose `Pebble.getActiveWatchInfo().platform` is not listed. A small favorites list for
-the 64 KB platforms would be a separate mechanism (#7).
+watch whose `Pebble.getActiveWatchInfo().platform` is not listed. The list of favorites that the
+64 KB platforms keep is a separate, much smaller mechanism (§8.9, #7); it uses none of this cache.
 
 Code: `src/c/catalog/catalog_cache.c` (persist cache and directory), `catalog_sync.c`
 (AppMessage protocol), `catalog.c` (one read function selected by `Catalog.source`);
@@ -1821,6 +1840,224 @@ The first run on a fresh emulator has no elements on the watch; later runs keep 
 elements, which stay in use while the new ones are requested. A satellite whose position cannot be
 computed (no elements yet) stays selectable with an unknown position, so its elements can be
 requested (#106).
+
+### 8.9 Favorites (issue #7)
+
+Favorites is the last built-in catalog: a list of references to objects of the other built-in
+catalogs, in the order they were added. It is **on every platform**, flint included, so it is
+small by design: no catalog blob, no chunked transfer, no cache slot (§8.8 is not used). Its
+cost on flint is in §12.2.
+
+**Catalog entry.** `catalogs/favorites.csv` has only metadata: slug `favorites`, title and
+short title "Favorites", `# provider: favorites` (provider 3, §8.3), `# flags: bypass_filters`
+and `# default: shown`. It has no records; `catalog_open()` takes the count from
+`favorites_count()` and accepts a count of 0, which no other catalog may have. Its catalog ID is
+the usual slug hash, so selection memory, hiding it (Enabled catalogs, §8.7) and the settings
+page work as for any catalog. It is last in `catalogs/catalogs.json` (§8.2), so Select reaches it
+after the other built-in catalogs (catalogs from the phone, §8.8, follow it on emery and gabbro),
+and it appears even when empty.
+
+**References.** A favorite is a 24-bit reference, stored as 3 bytes, little-endian: the source
+catalog's ID in bits 0 to 14 and the object's index in that catalog in bits 15 to 23
+(`favorites_make_ref()`, `favorites.js` `encodeRef()`). Only built-in catalogs (IDs 1 to 0x7FFF,
+index 0 to 511) can be referenced, on every platform; phone catalogs (§8.8) and objects found by
+lookup are not supported. That is why the builder rejects a catalog of more than 512 objects
+(§8.2). The index is the object's position in the pack, so a release that inserts or moves an
+object changes what a reference points to: the phone re-maps its list by object ID (below), and
+the watch's cached copy is replaced the next time Favorites is opened.
+
+**Limits.** 100 favorites on emery and gabbro, 50 on flint, basalt, chalk and diorite (the
+platforms with `ASTRO_LOW_MEMORY`). A list of 50 is 150 B and fits one persist key (a value holds
+at most 256 B); the second key is used only beyond 50.
+
+**RAM state** (`src/c/catalog/favorites.c`). The watch keeps up to `limit + 16` entries of 4 bytes
+(a reference and flags), 264 B on flint and 464 B on emery. An entry is a favorite, or a
+favorite removed on the watch that stays until the phone's list reflects it. Flags:
+
+* `CHANGED`: the entry was added or removed on the watch and no list received from the phone
+  reflects it yet. At most 16 entries are `CHANGED` at once.
+* `SENT`: the phone confirmed the change (`FAV_RESULT`), so it is not sent again this session. The
+  entry stays `CHANGED` until a `FAV_LIST` includes the change.
+* `REMOVED`: the entry is a removed favorite. It is skipped when navigating and does not count
+  for the limit, and is dropped when a list arrives.
+
+**Object resolution.** `catalog_object()` on Favorites calls `favorites_object()`, which finds
+the source catalog by ID (`catalog_find()`, `catalog_open()` into one static scratch `Catalog`
+that is reused while consecutive reads come from the same catalog) and reads the object through
+it. The object keeps its source catalog's provider, so a planet is calculated by the ephemeris and
+a star as a fixed object; `source_id` and `source_index` name the source, which is how the
+coordinator forms the reference of the object on screen. The type label is shown or hidden by
+the source catalog's `hidden_types` (§8.2), as in the source. The Solar System position cache
+(§7.5) belongs to the Solar System catalog only: a planet read through Favorites is calculated
+each time. A reference to an unknown catalog, to an index past the end, or to Favorites itself
+fails to read (the last would recurse). The source catalog may be hidden: hiding affects Select
+only, and a favorite from a hidden catalog still works.
+
+**Long-press Up** (§9.9) on the main screen, with an object shown (not in an empty Favorites, and
+not for an object that cannot be referenced): a short vibration, then
+`favorites_toggle()` flips the object's state in RAM, marks it `CHANGED` and sends it. The banner
+(§9.3 style, 1.5 s) says:
+
+| Result | Banner |
+|---|---|
+| Added, phone connected | "Added to Favorites" |
+| Removed, phone connected | "Removed from Favorites" |
+| Added or removed, phone not connected | "Added (will sync)" / "Removed (will sync)" |
+| Added, but the list is at the limit | "Favorites full" (nothing changes) |
+| Already 16 changes await the phone (and this object is not one of them) | "Phone needed" (nothing changes) |
+
+The change is not written to flash. An object that was removed and is added again before the
+phone confirms is the same entry with its flags updated.
+
+**Removing on screen.** Removing the object shown in Favorites keeps it on screen until the user
+moves. Down and Up then go to the next and previous remaining favorite (the removed entry is
+skipped; after the phone's list drops it, Down starts from where it was, so it reaches the
+entry that took its place). If the last favorite is removed, the next Up or Down shows the empty
+state. A list from the phone updates the catalog's count; the shown object stays on screen, and
+follows its entry if the entry moved.
+
+**Empty state.** With no favorites, Favorites shows its title where the label goes and
+"Long-press Up to add" in the status line (the same place as the other status texts, §9.7); no
+coordinates, preview or event line, and a long-press Up does nothing. A list from the phone
+that has entries selects the first favorite.
+
+**Filters.** The catalog has `BYPASS_FILTERS`, so cycling Favorites shows every favorite whatever
+its elevation or magnitude; an object below the horizon shows its (negative) elevation and next
+rise as usual. The Advanced setting "Apply filters to Favorites and lists" (`CFG_FILTER_LISTS`,
+default off, §8.6) restores the filters for Favorites. The filter notice (§8.6) and banner are
+not shown in a bypass catalog.
+
+**Protocol** (keys in §10.2). The phone holds the master list; the watch never writes the list
+on its own.
+
+* `FAV_SET` (watch to phone): one change `[ref, state]`; absolute, so a repeat is harmless.
+  The phone accepts up to 8 per message; the watch sends one.
+* `FAV_RESULT` (phone to watch): `[ref, status]` for each change, in order. Status 0 and 1 confirm
+  the change (the entry gets `SENT`). Status 2 (the phone's list is full) removes the entry and,
+  for an add, shows "Favorites full". Status 3 (the phone does not know the reference) removes the
+  entry without a banner. A result for a state other than the entry's current one (an older change
+  of the same object) is ignored.
+* `FAV_REQUEST` (watch to phone): sent when Favorites is opened (at launch with Favorites as the
+  saved catalog, or by Select), and once 12 confirmed changes wait for a list. The phone answers
+  with `FAV_LIST`: `[count][refs]`, the first 50 or 100 entries of its list in the chosen sort order (§8.9, Clay). It sends one
+  unsolicited only when a settings-page save changes the view (§8.9, Clay).
+* AppMessages arrive in order, so a `FAV_LIST` already includes the `FAV_SET`s sent before the
+  `FAV_REQUEST`.
+
+**Stop and wait.** The watch has one outbox message in flight. It sends the oldest `CHANGED`
+entry that is not `SENT`, waits for its `FAV_RESULT` (or for the outbox to fail), then sends the
+next. A `FAV_REQUEST` is sent when no change is ready or while one awaits its result; changes
+still waiting are applied again over the list that answers. Changes that are not confirmed are sent
+again when the phone reports `JS_READY`, when the Bluetooth connection returns, and when Favorites
+is opened (a lost result or a failed outbox leaves the entry unsent, not lost). Several adds in a
+row therefore cost no flash write and one message in flight at a time.
+
+**`FAV_LIST` handling.** The received list replaces the RAM entries (at most the platform's
+limit). `CHANGED` entries the phone has not confirmed are applied on top of it again; confirmed
+ones are in the list by then. If the list differs from what keys 14 and 15 hold, they are
+written (a key the shorter list no longer needs is deleted), else nothing is written. "Differs" is decided by a 32-bit FNV-1a checksum and the length of the
+stored list, kept in RAM from the last read or write, so no copy of the stored list is held on the
+2 KB stack. If Favorites is open, the position of the shown object is found again and the
+selection clamped, and an empty list shows the empty state.
+
+**Write rules.**
+
+* Keys 14 and 15 are written only from a received `FAV_LIST`, so several adds followed by one
+  view of Favorites cost one write, and viewing it again unchanged costs none.
+* Key 16 holds the `CHANGED` entries, `[ref, state]` × n (at most 64 B). It is written **once, at
+  exit**, and only if the bytes differ from what it holds; it is deleted at exit when nothing is
+  pending and it exists. While the app runs it is not written.
+* After a long run of adds with the phone connected, the watch asks for the list once 12 changes
+  are confirmed, so they fold into keys 14/15 in one write before the limit of 16 refuses a
+  change.
+
+**Launch.** The RAM list is the stored list (keys 14, 15) with the stored changes (key 16) applied
+(a removal of an object that is not in the list is dropped). The changes are sent after `JS_READY`
+and the list is requested when Favorites is opened. With no phone, Favorites works from this
+state: favorites can be added and removed, and the changes are written to key 16 at exit and sent
+the next time the phone is there. A saved selection in Favorites whose object cannot be read
+opens the first catalog.
+
+**Phone side** (`src/pkjs/favorites.js`, wired in `index.js`). The master list is in
+`localStorage` as an array of `{catalogId, index, objectId}`, at most 100, in the order added.
+The object ID (the CSV `id`, or the name when it is blank) is what identifies the object across
+releases. The watch's limit comes from `Pebble.getActiveWatchInfo().platform`: emery and gabbro
+100, the others 50 (a test compares the list with the platforms that define `ASTRO_LOW_MEMORY`
+in `wscript`).
+
+* At start (`ready`) each entry is re-mapped against `resources/generated/catalog_index.json`: it
+  is kept if the object at its index has the same ID, else moved to where the ID now is in the
+  same catalog, else dropped (logged); the list is saved if anything changed.
+* `FAV_SET`: for each change, a reference to an unknown catalog or an index past the catalog's
+  objects answers status 3; an add of an object already in the list answers 1; an add when the
+  list already has the limit (50 or 100) or more answers 2; otherwise the entry is appended
+  (answer 1). A removal answers 0 whether or not it was there. Each is saved and answered
+  separately.
+* `FAV_REQUEST`: `FAV_LIST` with the first `limit` entries, as references from the current index;
+  an empty list is the single byte `[0]`.
+* Clay (§10.1): a Favorites section, in this order: **Sort by**, the entries with checkboxes
+  (unchecking and saving removes them) or an empty note, the add controls, and a note when the list
+  is longer than the watch's limit.
+  * **Sort by** (`FAVORITES_SORT`, phone-only setting `favoritesSort`, not sent to the watch as a
+    setting): Order added (0, default), Catalog (1: built-in catalog order of `catalog_index.json`,
+    then the object's index) or Name (2: case-insensitive by the label the page shows, ties in
+    catalog order). The stored list always stays in the order added; the sorted *view* is derived
+    from it. The page's list and the `FAV_LIST` the watch receives are both the view, so a watch
+    that shows the first 50 shows the first 50 of the view, and objects added from the watch or the
+    page land in their sorted place.
+  * The page returns the boxes in view order, as it was opened (the old sort order, whatever the same save
+    changes it to), so PKJS maps them to entries through that
+    view and applies them only if their count equals the list's, otherwise it logs and ignores them
+    (the list changed while the page was open).
+  * **Add from catalog** (a bulk editor, no round trip to the phone): a catalog select ("None" plus
+    each built-in catalog; Favorites is not in the index), one object select per catalog (element
+    ID `favorites-add-<id>`, "ID name" labels, name only for the Solar System, value the object's
+    index, first option "Choose an object"), then an **Add** button (`favorites-add-button`).
+    The add controls are always shown, also when the list is full, because unticking boxes frees
+    room. A Clay page can hand values to the phone only by closing, so Add *stages* the object in
+    the page and one Save applies everything. The page script (`settingsPageScript` in `index.js`,
+    public Clay API only) does this:
+    * Only the chosen catalog's object select is shown; Add is disabled until an object is chosen.
+    * Add appends `catalogId:index` to the hidden input `FAVORITES_ADD_LIST`
+      (`favorites-add-list`, always hidden, the only add control with a message key, so the only one
+      Save returns), resets the object select and keeps the catalog, so the next object of that
+      catalog is one tap. Labels come from the options already in the select (`item.config`).
+    * The text `favorites-added` shows "Added on save (n): label, ..." and **Undo last add**
+      (`favorites-add-undo`) removes the last staged entry; both are hidden while nothing is staged.
+    * An object that is a ticked favorite or already staged is not staged again: the note
+      `favorites-add-note` says "M31 is already a favorite." It also says "Favorites is full (N).
+      Uncheck some to add more." when ticked favorites plus staged entries would exceed the limit
+      (100 or 50, passed in `meta.userData` with each checkbox's `catalogId:index`). Unticking a
+      box frees room; ticking boxes back on drops the newest staged entries. The note clears on
+      the next successful add, Undo or catalog change.
+    * Nothing about the add controls is remembered: the controls have no message key, and PKJS
+      sets `FAVORITES_ADD_LIST` to '' (and all boxes to ticked) in Clay's saved settings when it
+      opens the page, because Clay restores every value it received.
+    * The object lists add about 22 KB of JSON to the page configuration.
+  * On save PKJS applies the removals, then each staged entry in order, then the new settings, and sends a `FAV_LIST`
+    unasked if the view the watch would receive (its first `limit` entries) changed: this is the
+    one case where the phone sends a list without a `FAV_REQUEST`. The watch handles it like any
+    other list.
+* Test hook (acceptance tests only): a settings-page response
+  `{"favorites": [{"catalogId": n, "objectId": "M31"}], "mute": bool}` replaces the list,
+  resolving each object ID to an index (an unknown one is ignored, at most 100 are kept); with
+  `mute` set, the phone ignores `FAV_SET` and `FAV_REQUEST` until a hook response without it, which
+  simulates a phone that is away while the Bluetooth link stays up. The settings page never
+  produces one.
+
+**Test log line.** On every platform `TEST_CAPTURE` also logs
+`TEST_FAVORITES <n> <writes> <count>`: the capture number, the persist writes of Favorites keys
+(14 to 16, deletes included) since launch, and the number of favorites that are not removed.
+
+**Tests.** `test/astro/test_favorites.c` (host; built twice, for the limits of 50 and 100) covers
+references, toggling and the limits, results, received lists, the write counts, launch, the
+persist keys at each limit and object resolution; the catalog tests use a Favorites stub
+(`test/astro/stub/favorites_stub.c`). `test/pkjs/favorites.test.js` covers the phone's list,
+statuses, re-mapping, limits, the Clay values and the hook; `test/tools/test_build_catalogs.py`
+and `test_build_catalog_index.py` cover the builder (provider, 512 limit, position in the
+registry, the index file). The emulator case `ui-favorites` covers add and remove, the persist
+write counts, persistence across restarts, edits made in Clay, the phone being offline (muted)
+and a favorite whose catalog is hidden.
 
 ---
 
@@ -2076,7 +2313,7 @@ events light up red.
 | **Select** (click) | Next catalog (wraps) |
 | **Select** (long press, ≥ 700 ms) | **Toggle the flashlight** on or off (short vibration; banner). Does nothing if the flashlight is disabled. |
 | **Down** (long press, ≥ 700 ms) | **Force a GPS refresh** (short vibration; "Updating location…" banner; the location icon shows while acquiring) |
-| **Up** (long press) | No separate long-press action; reserved for a future feature |
+| **Up** (long press, ≥ 700 ms) | **Add the selected object to Favorites, or remove it** (short vibration; banner "Added to Favorites" / "Removed from Favorites", §8.9). Only on the main screen: while the object banner shows its controls, Up and Down are the banner's scroll buttons and there is no long-press action |
 | **Back** | Exit the app (system default; the flashlight turns off) |
 
 ### 9.10 About and Credits (phone)
@@ -2164,13 +2401,15 @@ remain in `localStorage`; watch-relevant settings are also persisted by the C ap
 | | "Use last phone GPS fix" | button: asks PKJS for its last fix and fills the three fields | — |
 | | (note, shown only after copying a fix without altitude, until GPS is turned on) "That fix has no altitude; elevation was not changed." | text | — |
 | | Use local weather (temperature in the status bar, also used for refraction; here because it shares the Location permission) | toggle. Requires the weather plugin and an available Location permission; denied permission, unavailable or expired data falls back to 10 °C for refraction, and the settings page warns when Location is denied. Uses the current location in GPS mode, else the saved weather location nearest the observer within 50 km; none in range clears the weather (§7.7). | on |
+| **Favorites** (second section, after Catalogs) | One checkbox per favorite, in the order added, labelled `<object ID> <name> (<catalog short title>)` (the name is left out when it equals the ID) and all checked: unchecking one and saving removes it (§8.9). Empty list: the text "Hold Up on the watch to add the selected object." If the list is longer than the watch's limit: "This watch shows the first <limit>." Phone key `FAVORITES` (an array of booleans, not a watch key) | checkbox group | the phone's list |
 | **Advanced** | Show advanced settings (phone-only key `ADVANCED`; reveals the items below, so the section starts collapsed) | toggle | off |
 | | Coordinate precision (the number of decimals shown; when the estimated error is larger than the last digit, it is shown next to AZ or EL, e.g. `AZ (±0.025)`; omitted on the 64 KB platforms, which use 0.1°) | select: 0.1° / 0.01° | 0.1° |
 | | Atmospheric refraction | toggle | on |
+| | Apply filters to Favorites and lists (the elevation and magnitude filters also apply in Favorites and in catalogs that skip them; §8.6) | toggle, `CFG_FILTER_LISTS` | off |
 | **Save** | Submit button, placed before About | submit | — |
 | **About** | App version, nominal minor-planet date range, acknowledgements, catalog sources and terms (collapsed in a `<details>` block) and repository link | text | — |
 
-Section order: Catalogs, Filters, Display, Backlight, Location, Advanced, Save, About. The page
+Section order: Catalogs, Favorites, Filters, Display, Backlight, Location, Advanced, Save, About. The page
 script (`settingsPageScript`, which receives its data through `clayConfig.meta.userData`) shows or
 hides dependent items by id, following the `REVEALED_BY` table (toggle message key, item ids, and
 whether they show while it is on or off; `{toggle: 'SATELLITES', ids: ['satellite-ids', 'satellite-status']}` is the satellite entry), with `item.show()` and `item.hide()` after the page is
@@ -2221,6 +2460,11 @@ button.
 | | `CAT_DELETE` | byte array | `[id u16]`: remove the cached copy |
 | watch → phone | `CAT_REQUEST`, `CAT_ACK` | byte array | Ask for a catalog; acknowledge each transfer message |
 | | `TEST_CATALOG_FLAGS` | uint32 | Replace the loaded catalog's flags (§8.3) until a catalog is opened again; for acceptance checks |
+| watch → phone (Favorites, §8.9; every platform) | `FAV_SET` | byte array | One change: `[ref(3), state(1)]`, state 1 = favorite, 0 = not. Absolute, not a toggle. The phone accepts up to 8 changes per message |
+| | `FAV_REQUEST` | uint8 | 1: send the list; sent when Favorites is opened, after the unsent changes |
+| phone → watch | `FAV_RESULT` | byte array | `[ref(3), status(1)]`, one per change, in order: 0 not a favorite, 1 favorite, 2 full (not added), 3 invalid reference |
+| | `FAV_LIST` | byte array | `[count u8][count × ref(3)]`: the first 50 (64 KB platforms) or 100 entries; count 0 is a 1-byte array, because a phone may drop an empty one. Sent only in answer to `FAV_REQUEST` |
+| | `CFG_FILTER_LISTS` | uint8 | 0/1, "Apply filters to Favorites and lists" (§8.6) |
 
 The inbox and outbox are opened with 512 and 64 bytes, respectively.
 
@@ -2241,11 +2485,16 @@ features.
 | 0x20001 + i | Directory entry i (44 bytes) | Written only when it differs |
 | 0x20100 + slot × 0x400 | Cache slot header (28 bytes) | Then chunk keys `header + 1 + blob × 0x200 + i`, 128 bytes each (§8.8) |
 | 10, 100 + catalog position | Pack format 1 selection keys | Moved to the keys above and deleted at launch (§8.7) |
+| 14 `FAVORITES` | Cached Favorites list: 3-byte references, up to 50 (150 B) | Written only from a received `FAV_LIST` that differs from it (§8.9) |
+| 15 | Favorites references 51 to 100 (emery and gabbro only) | Used only when the list is longer than 50; deleted when it shrinks |
+| 16 `FAVORITES_PENDING` | Favorites changes the phone's list does not reflect yet: `[ref(3), state(1)]` × n, at most 16 (64 B) | Written once at exit, only if it differs; deleted at exit when nothing is pending |
 
 **Rule: write persist storage only when a value changes; debounce writes caused by user input.**
 `selection_save()` reads the stored value and writes the active catalog ID and object index only
 if they differ, `show_filter_banner()` clears `FILTER_NOTICE_ACK` only when a notice is pending,
-and the phone-catalog cache writes nothing for a directory or catalog whose checksum matches.
+the phone-catalog cache writes nothing for a directory or catalog whose checksum matches, and
+Favorites writes keys 14 and 15 only when a received list differs from the stored one (compared
+by a checksum kept in RAM) and key 16 once at exit.
 (`location.c` still writes the fix on each update and is left as it is.)
 
 The flashlight state is **not** persisted. Every launch starts with the flashlight off.
@@ -2329,7 +2578,7 @@ Separately, compared with the pre-change full-accuracy Flint build, `.text` decr
 Compiling out log calls and their diagnostic timing arguments saves 4,536–4,544 B on every
 platform. Release-only `-flto -fno-fat-lto-objects` saves a further 1,536–1,552 B, including
 1,536 B on flint, so the SDK 4.44 toolchain's LTO support is retained. The SDK linker continues
-to use `-Wl,--gc-sections`; the debug flavor stays non-LTO.
+to use `-Wl,--gc-sections`; the debug flavor stayed non-LTO until Favorites (below).
 
 Separately, removing the watch About screen and catalog-credit strings reduced the Flint `.text`
 from 58,840 B to 57,328 B and `.bss` from 2,800 B to 2,532 B. The SDK footprint fell by 1,788 B,
@@ -2662,6 +2911,31 @@ timer is `elements_hold_done` 24 + `debug_log_satellite` 288 + `debug_satellite_
 `catalog_satellite_elements` and the persist read it is about 660 B. The release deepest chain
 (`deferred_step` to `resource_load_byte_range`, 416 B) is unchanged.
 
+**Favorites (#7).** The issue's budget was about 1 to 1.5 KB on flint; the list code
+(`favorites.c`), the per-object provider in `catalog.c`, the coordinator's long-press, empty
+state and message handling, and the settings key cost **about 3.4 KB** on flint (release). The
+first version cost 3.6 KB and left 2,844 B of free heap at load, under the
+3,168 B gate, until #120 (above) freed about 5 KB. Measured on the Favorites branch merged with
+`main` f0861b4, and again merged with `main` 6ac1fb8 (satellite elements, #106) (release, LTO,
+SDK 4.44):
+
+| | `main` f0861b4 | with Favorites | `main` 6ac1fb8 | with Favorites | Gate |
+|---|---:|---:|---:|---:|---:|
+| flint release, free heap at load | 11,393 B | 7,839 B | 11,259 B | 7,697 B | 3,168 B |
+| flint debug (LTO), free heap at load | | about 3,040 B | | 2,868 B | none |
+
+The debug build of every 64 KB platform now uses `-flto -fno-fat-lto-objects` (`wscript`,
+`LOW_MEMORY_PLATFORMS`), as release builds do, because the non-LTO debug build no longer fits
+with Favorites; emery and gabbro debug stay non-LTO. The Favorites state is 264 B of entries and
+a 64 B change buffer on flint (`.bss`), plus the scratch `Catalog` for the source catalog; the
+stored lists are compared by checksum, so no function holds a stored-list buffer on the stack.
+
+Stack (`pebble-stack` static analysis, release LTO, flint and emery). The deepest chain that reaches a
+resource read, `resource_load_byte_range`, was 528 B on emery on `main`; reading an object
+through Favorites (`favorites_object` to `catalog_open` and `catalog_object`) adds 72 to 80 B to
+it. The deepest chain overall is unchanged or shallower than before Favorites: 1,140 B on flint.
+`favorites.c` has no stack buffer over 4 bytes (the entries and changes are static).
+
 ### 12.3 Power
 
 * The app invalidates a custom canvas when its screen state changes; actual drawing cost has not
@@ -2756,7 +3030,7 @@ replace a complete emulator pass or field validation on physical watches.
 |---|---|
 | Equatorial and other coordinate displays | Expose the relevant computed coordinates through the app state, then add a display mode and settings. |
 | Custom catalogs (CSV/JSON import) | Build-time CSV catalogs are supported now; user import needs a file-selection/transfer flow, validation, storage, and a way to register imported catalogs on the watch. |
-| Favorites / observation plans | Add persisted object references and corresponding navigation/configuration UI; no virtual-catalog API exists today. |
+| Observation plans, custom lists | Reuse the reference format and `favorites_object()` resolution of Favorites (§8.9) for list rows that refer to built-in objects; no virtual-catalog API exists today. |
 | Dynamic catalogs / current minor-planet elements | Add a companion data-fetch and transfer flow, with explicit cache and offline behavior. Current built-in calculations are on-watch and do not fetch positions. |
 | Artificial satellites (TLE) | SGP4 (§7.11, #105) and the transfer of CelesTrak elements to the watch (§8.3, §8.8, #106) are done. #107 adds the display: positions in `catalog_apparent`, the element-age error from `astro_satellite_element_error_deg`, and the behavior when the elements are too old. |
 | More localizations | Expand the English string table and translate the Clay settings content; no locale-specific catalog strings exist yet. |

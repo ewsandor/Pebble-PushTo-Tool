@@ -17,6 +17,7 @@ apply to third-party data.
 | RASC Finest NGC | RASC Finest NGC checklist; NASA HEASARC NGC 2000.0; common names from the RASC checklist and OpenNGC | RASC observing-program list; NGC 2000.0: Sky Publishing; OpenNGC CC-BY-SA-4.0; scientific research only |
 | Caldwell | Caldwell list: Moore 1995 via OpenNGC and Wikipedia; NASA HEASARC NGC 2000.0; SIMBAD (CDS) for 4 positions | NGC 2000.0: Sky Publishing; OpenNGC and Wikipedia CC-BY-SA-4.0; scientific research only |
 | IAU Constellations | IAU boundaries, Davenhall and Leggett 1989 CDS VI/49; IAU names via Astropy | CDS distribution; Astropy BSD-3-Clause |
+| Favorites | Chosen by the user; the list is kept on the phone and the watch | not applicable |
 
 ## Other sources and acknowledgements
 

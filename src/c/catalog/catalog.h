@@ -11,6 +11,8 @@ typedef enum {
   CATALOG_SOLAR_SYSTEM = 1,
   // Satellites (#106): accepted only where astro_satellites_supported() is true.
   CATALOG_SATELLITE = 2,
+  // The user's list of references to objects of other catalogs (favorites.h); has no records.
+  CATALOG_FAVORITES = 3,
 } CatalogProvider;
 
 // Where a catalog's blob is read from.
@@ -66,7 +68,13 @@ typedef struct {
   // Satellites: NORAD number parsed from the id string; must match the ElementRecord.
   uint32_t norad;
   uint8_t type;
+  // The record's flag, or the source catalog's hidden_types mask.
   bool type_hidden;
+  // The source catalog's provider, ID and the object's index there. For an object read through
+  // Favorites these name the source, not Favorites.
+  uint8_t provider;
+  uint16_t source_id;
+  uint16_t source_index;
 } CatalogObject;
 
 // Object type of every record of a satellite catalog (DESIGN §8.3). Outside the 16-bit

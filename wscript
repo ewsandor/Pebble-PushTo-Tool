@@ -43,6 +43,9 @@ def generate_resources():
          ['catalogs/catalogs.json'] + [os.path.join('catalogs', name) for name in catalog_files],
          ['--credits-json', 'resources/generated/catalog_credits.json',
           '--credits-md', 'CREDITS.md']),
+        ('tools/build_catalog_index.py', ['resources/generated/catalog_index.json'],
+         ['catalogs/catalogs.json', 'tools/build_catalogs.py'] +
+         [os.path.join('catalogs', name) for name in catalog_files], []),
         ('tools/build_ephemeris.py', ['resources/generated/ephemeris.bin'],
          ['ephemeris/minor_planets.csv'] +
          ['ephemeris/meeus/{}.csv'.format(name)
@@ -66,6 +69,11 @@ def configure(ctx):
         ctx.env.PROJECT_INFO['longName'] = debug_name
         for platform in ctx.env.TARGET_PLATFORMS:
             ctx.all_envs[platform].append_value('DEFINES', ['ASTRO_DEBUG=1'])
+            # The 64 KB platforms have no room for a non-LTO debug build (DESIGN.md §12.2).
+            if platform in LOW_MEMORY_PLATFORMS:
+                ctx.all_envs[platform].append_value(
+                    'CFLAGS', ['-flto', '-fno-fat-lto-objects'])
+                ctx.all_envs[platform].append_value('LINKFLAGS', ['-flto'])
     else:
         for platform in ctx.env.TARGET_PLATFORMS:
             ctx.all_envs[platform].append_value(

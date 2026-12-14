@@ -5,6 +5,7 @@
     "messier.csv",
     "rasc_finest_ngc.csv",
     "caldwell.csv",
-    "constellations.csv"
+    "constellations.csv",
+    "favorites.csv"
   ]
 }

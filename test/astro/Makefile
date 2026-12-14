@@ -23,7 +23,7 @@ test: $(OUT)/test_core $(OUT)/test_ephemeris $(OUT)/test_horizons $(OUT)/test_ho
       $(OUT)/test_math_full $(OUT)/test_math_low \
       $(OUT)/test_moon_truncation $(OUT)/test_vsop_truncation \
       $(OUT)/test_log_release $(OUT)/test_log_debug \
-      $(OUT)/test_selection $(OUT)/test_format $(OUT)/test_catalog_cache $(OUT)/test_catalog_cache_small $(OUT)/test_catalog_cache_off \
+      $(OUT)/test_selection $(OUT)/test_format $(OUT)/test_favorites_50 $(OUT)/test_favorites_100 $(OUT)/test_catalog_cache $(OUT)/test_catalog_cache_small $(OUT)/test_catalog_cache_off \
       $(OUT)/test_sgp4_full $(OUT)/test_sgp4_low $(OUT)/test_sgp4_off \
       $(OUT)/test_satellite_decode $(OUT)/test_satellite_decode_off \
       $(EPHEMERIS) $(FULL_EPHEMERIS) $(FULL_VSOP_EPHEMERIS)
@@ -42,6 +42,8 @@ test: $(OUT)/test_core $(OUT)/test_ephemeris $(OUT)/test_horizons $(OUT)/test_ho
 	$(OUT)/test_log_debug
 	$(OUT)/test_selection
 	$(OUT)/test_format
+	$(OUT)/test_favorites_50
+	$(OUT)/test_favorites_100
 	$(OUT)/test_catalog_cache
 	$(OUT)/test_catalog_cache_small
 	$(OUT)/test_catalog_cache_off
@@ -107,28 +109,38 @@ $(OUT)/test_format: test_format.c $(ROOT)/src/c/util/format.c $(ROOT)/src/c/util
 
 CATALOG_SOURCES := $(ROOT)/src/c/catalog/catalog.c $(ROOT)/src/c/catalog/catalog_cache.c \
                    $(SOURCE)/astro.c $(SOURCE)/astro_math.c $(SOURCE)/ephemeris.c
+# The catalog tests that do not test Favorites link an empty one.
+CATALOG_STUB := stub/favorites_stub.c
 CATALOG_HEADERS := $(wildcard $(ROOT)/src/c/catalog/*.h) $(wildcard $(ROOT)/src/c/util/*.h) \
                    $(ROOT)/src/c/services/persist_keys.h $(ROOT)/src/c/logging.h stub/pebble.h
 
 # Phone catalogs on with four slots and no satellites, on with one slot, a small cache and
 # satellites, and off (the 64 KB platforms).
-$(OUT)/test_catalog_cache: test_catalog_cache.c $(CATALOG_SOURCES) $(CATALOG_HEADERS) | $(OUT)
+$(OUT)/test_catalog_cache: test_catalog_cache.c $(CATALOG_SOURCES) $(CATALOG_STUB) $(CATALOG_HEADERS) | $(OUT)
 	$(CC) $(CFLAGS) -Istub -DCATALOG_PHONE $(filter %.c,$^) $(LDLIBS) -o $@
 
-$(OUT)/test_catalog_cache_off: test_catalog_cache.c $(CATALOG_SOURCES) $(CATALOG_HEADERS) | $(OUT)
+$(OUT)/test_catalog_cache_off: test_catalog_cache.c $(CATALOG_SOURCES) $(CATALOG_STUB) $(CATALOG_HEADERS) | $(OUT)
 	$(CC) $(CFLAGS) -Istub -DASTRO_LOW_MEMORY -Wno-unused-function -Wno-unused-variable $(filter %.c,$^) $(LDLIBS) -o $@
 
-$(OUT)/test_catalog_cache_small: test_catalog_cache.c $(CATALOG_SOURCES) $(CATALOG_HEADERS) | $(OUT)
+$(OUT)/test_catalog_cache_small: test_catalog_cache.c $(CATALOG_SOURCES) $(CATALOG_STUB) $(CATALOG_HEADERS) | $(OUT)
 	$(CC) $(CFLAGS) -Istub -DCATALOG_PHONE -DCATALOG_CACHE_SLOTS=1 -DCATALOG_CACHE_CHUNKS=20 -DASTRO_SATELLITES \
 	  -DASTRO_LOW_MEMORY $(filter %.c,$^) $(LDLIBS) -o $@
+
+# Favorites: the real favorites.c on the 64 KB platforms' limit of 50 and the others' 100.
+FAVORITES_SOURCES := $(ROOT)/src/c/catalog/favorites.c $(ROOT)/src/c/catalog/favorites.h
+$(OUT)/test_favorites_50: test_favorites.c $(FAVORITES_SOURCES) $(CATALOG_SOURCES) $(CATALOG_HEADERS) | $(OUT)
+	$(CC) $(CFLAGS) -Istub -DASTRO_LOW_MEMORY $(filter %.c,$^) $(LDLIBS) -o $@
+
+$(OUT)/test_favorites_100: test_favorites.c $(FAVORITES_SOURCES) $(CATALOG_SOURCES) $(CATALOG_HEADERS) | $(OUT)
+	$(CC) $(CFLAGS) -Istub $(filter %.c,$^) $(LDLIBS) -o $@
 
 $(eval $(call full_low,test_sgp4,_full,test_sgp4.c,sgp4,-DASTRO_SATELLITES))
 # Flag off: sgp4.c compiles to nothing and astro_satellites_supported() is false.
 $(eval $(call astro_test,test_sgp4_off,test_sgp4_off.c,sgp4,))
 
 # The ElementRecord conversion in catalog.c, with and without the satellite code.
-$(OUT)/test_satellite_decode: test_satellite_decode.c $(CATALOG_SOURCES) $(SOURCE)/sgp4.c $(CATALOG_HEADERS) | $(OUT)
+$(OUT)/test_satellite_decode: test_satellite_decode.c $(CATALOG_SOURCES) $(CATALOG_STUB) $(SOURCE)/sgp4.c $(CATALOG_HEADERS) | $(OUT)
 	$(CC) $(CFLAGS) -Istub -DCATALOG_PHONE -DASTRO_SATELLITES $(filter %.c,$^) $(LDLIBS) -o $@
 
-$(OUT)/test_satellite_decode_off: test_satellite_decode.c $(CATALOG_SOURCES) $(SOURCE)/sgp4.c $(CATALOG_HEADERS) | $(OUT)
+$(OUT)/test_satellite_decode_off: test_satellite_decode.c $(CATALOG_SOURCES) $(CATALOG_STUB) $(SOURCE)/sgp4.c $(CATALOG_HEADERS) | $(OUT)
 	$(CC) $(CFLAGS) -Istub -DCATALOG_PHONE $(filter %.c,$^) $(LDLIBS) -o $@

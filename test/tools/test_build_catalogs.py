@@ -55,6 +55,45 @@ class CatalogBuilderTests(unittest.TestCase):
         self.assertEqual(table[record[8]:].split(b"\0", 1)[0], b"Alpha")
         self.assertNotIn(b"Test source", table)
 
+    def test_object_limit_is_512_for_the_favorite_reference(self):
+        row = "S{},,{},0,,,,star\n"
+        self.build(HEADER + "".join(row.format(n, n % 360) for n in range(512)))
+        with self.assertRaisesRegex(ValueError, "1 to 512 objects"):
+            self.build(HEADER + "".join(row.format(n, n % 360) for n in range(513)))
+
+    def test_favorites_catalog_has_no_records(self):
+        text = HEADER.replace("provider: fixed", "provider: favorites").replace(
+            "# provider", "# flags: bypass_filters\n# provider")
+        text = text.rsplit("id,name", 1)[0]
+        pack = self.build(text)
+        offset, length, provider, flags, catalog_id = struct.unpack_from("<IIBBH", pack, 8)
+        self.assertEqual((provider, flags), (3, 0x01))
+        count, size, records, strings, title, short, hidden, _ = struct.unpack_from(
+            "<HHIIHHHH", pack, offset)
+        self.assertEqual((count, size, records, strings), (0, 0, 20, 20))
+        self.assertEqual(offset + length, len(pack))
+        table = pack[offset + strings:offset + length]
+        self.assertEqual(table[title:].split(b"\0", 1)[0], b"Test catalog")
+        # Records are accepted only without a favorites provider, and the reverse.
+        with self.assertRaisesRegex(ValueError, "no records"):
+            self.build(text + "A,Alpha,12.5,-30,4,-5,,star\n")
+        with self.assertRaisesRegex(ValueError, "1 to 512 objects"):
+            self.build(HEADER)
+
+    def test_favorites_must_be_the_last_catalog(self):
+        favorites = HEADER.replace("# id: test", "# id: favs").replace(
+            "provider: fixed", "provider: favorites").rsplit("id,name", 1)[0]
+        (self.root / "favs.csv").write_text(favorites, encoding="utf-8")
+        self.catalog.write_text(HEADER + "A,,1,0,,,,star\n", encoding="utf-8")
+        for names in (["favs.csv", "test.csv"], ["favs.csv", "favs.csv"]):
+            (self.root / "catalogs.json").write_text(
+                json.dumps({"catalogs": names}), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                builder.build(self.root / "catalogs.json", self.root / "pack.bin")
+        (self.root / "catalogs.json").write_text(
+            json.dumps({"catalogs": ["test.csv", "favs.csv"]}), encoding="utf-8")
+        builder.build(self.root / "catalogs.json", self.root / "pack.bin")
+
     def test_type_codes_are_stable_and_fit_the_mask(self):
         self.assertEqual(builder.CATALOG_HEADER.size, 20)
         self.assertEqual(builder.BODY_RECORD.size, 16)
@@ -256,6 +295,22 @@ class CatalogIdTests(unittest.TestCase):
                   for name in registry["catalogs"]
                   if builder._read_catalog(ROOT / "catalogs" / name)[0].get("default") == "hidden"}
         self.assertEqual(hidden, {"rasc_finest_ngc", "caldwell", "constellations"})
+
+    def test_registered_favorites_catalog_is_last_and_references_fit(self):
+        registry = json.loads((ROOT / "catalogs/catalogs.json").read_text(encoding="utf-8"))
+        names = registry["catalogs"]
+        self.assertEqual(names[-1], "favorites.csv")
+        metadata = builder._read_catalog(ROOT / "catalogs" / "favorites.csv")[0]
+        self.assertEqual((metadata["id"], metadata["provider"], metadata["flags"],
+                          metadata.get("default")),
+                         ("favorites", "favorites", "bypass_filters", "shown"))
+        self.assertEqual([n for n in names if builder._read_catalog(
+            ROOT / "catalogs" / n)[0]["provider"] == "favorites"], ["favorites.csv"])
+        for name in names[:-1]:
+            self.assertLessEqual(len(builder._read_catalog(ROOT / "catalogs" / name)[1]), 512)
+        # A reference is catalog_id | index << 15 in 24 bits.
+        self.assertLess(builder.MAX_BUILTIN_ID, 1 << 15)
+        self.assertEqual(builder.MAX_OBJECTS, 1 << 9)
 
     def test_rejects_missing_invalid_and_duplicate_ids(self):
         (self.root / "none.csv").write_text(

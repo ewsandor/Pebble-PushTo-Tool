@@ -23,9 +23,11 @@ function toggle(key, label, description) {
   return {type: 'toggle', messageKey: key, label: label, description: description};
 }
 
-/* page: {notice, catalogCredits, platform, satellites} supplied when the page opens; satellites is
- * {status: [text per satellite]} on the watches that have satellites and null elsewhere. Items that depend on a
- * toggle carry an id and are shown only while it allows them (REVEALED_BY in index.js). */
+/* page: {notice, catalogCredits, platform, favorites, favoritesLimit, favoritesAdd, satellites}
+ * supplied when the page opens; favoritesAdd is [{id, title, objects: [label]}], the built-in
+ * catalogs to add from; satellites is {status: [text per satellite]} on the watches that have
+ * satellites and null elsewhere. Items that depend on a toggle carry an id and are shown only
+ * while it allows them (REVEALED_BY in index.js). */
 function buildConfig(page) {
   var credits = (page.catalogCredits || []).map(function(credit) {
     return '<strong>' + escapeHtml(credit.title) + '</strong><br>Source: ' +
@@ -60,6 +62,12 @@ function buildConfig(page) {
     description: 'Corrects elevation for the bending of light near the horizon. Uses the local ' +
       'weather temperature when available, otherwise 10 °C.'
   });
+  advancedItems.push({
+    type: 'toggle', id: 'advanced-filter-lists', messageKey: 'CFG_FILTER_LISTS',
+    label: 'Apply filters to Favorites and lists',
+    description: 'Off: every favorite is shown while cycling. On: Favorites follows the ' +
+      'elevation and magnitude filters like the other catalogs (custom lists will too).'
+  });
   displayItems.push(
     toggle('CFG_BANNER', 'Show object banner'),
     toggle('CFG_INVERT', 'Invert colors')
@@ -89,8 +97,56 @@ function buildConfig(page) {
        (page.satellites.status || []).map(escapeHtml).join('<br>') + '</span>'}
     );
   }
+  var favorites = page.favorites || [];
+  var favoritesItems = [
+    {type: 'heading', defaultValue: 'Favorites'},
+    {type: 'select', messageKey: 'FAVORITES_SORT', label: 'Sort by',
+     options: options([[0, 'Order added'], [1, 'Catalog'], [2, 'Name']])}
+  ];
+  if (favorites.length) {
+    favoritesItems.push({
+      type: 'checkboxgroup', messageKey: 'FAVORITES', label: 'Uncheck to remove',
+      options: favorites.map(escapeHtml), defaultValue: favorites.map(function() { return true; })
+    });
+  } else {
+    favoritesItems.push(note('favorites-empty', 'Hold Up on the watch to add the selected object.'));
+  }
+  // Clay escapes option labels itself (a select's label is raw HTML, so that one is escaped here).
+  var addCatalogs = page.favoritesAdd || [];
+  if (addCatalogs.length) {
+    // The add controls have ids and no message keys, so Clay does not return them; the page script
+    // stages each addition in the hidden FAVORITES_ADD_LIST input, which Save returns (index.js).
+    favoritesItems.push({
+      type: 'select', id: 'favorites-add-catalog', label: 'Add from catalog', defaultValue: '',
+      options: [{label: 'None', value: ''}].concat(addCatalogs.map(function(catalog) {
+        return {label: catalog.title, value: String(catalog.id)};
+      }))
+    });
+    addCatalogs.forEach(function(catalog) {
+      favoritesItems.push({
+        type: 'select', id: 'favorites-add-' + catalog.id, label: escapeHtml(catalog.title),
+        defaultValue: '',
+        options: [{label: 'Choose an object', value: ''}].concat(
+          catalog.objects.map(function(label, index) {
+            return {label: label, value: String(index)};
+          }))
+      });
+    });
+    favoritesItems.push(
+      {type: 'button', id: 'favorites-add-button', defaultValue: 'Add'},
+      note('favorites-added', ''),
+      {type: 'button', id: 'favorites-add-undo', defaultValue: 'Undo last add'},
+      note('favorites-add-note', ''),
+      {type: 'input', id: 'favorites-add-list', messageKey: 'FAVORITES_ADD_LIST', defaultValue: ''}
+    );
+  }
+  if (page.favoritesLimit && favorites.length > page.favoritesLimit) {
+    favoritesItems.push(note('favorites-limit-note',
+                             'This watch shows the first ' + page.favoritesLimit + '.'));
+  }
   return config.concat([
     {type: 'section', items: catalogItems},
+    {type: 'section', items: favoritesItems},
     {type: 'section', items: [
       {type: 'heading', defaultValue: 'Filters'},
       toggle('CFG_MIN_ELEV_ENABLED', 'Skip objects below elevation'),

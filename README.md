@@ -19,6 +19,11 @@ See [limitations](#limitations-and-open-issues) before using it.
 - On-watch catalogs for the Sun, Moon, planets and selected minor planets; the
   100 brightest stars; 110 Messier objects; the 110 RASC Finest NGC objects; the 109 Caldwell objects;
   and the centers of the 88 IAU constellations. M102 is represented by NGC 5866.
+- A Favorites catalog, after the other on-watch catalogs: hold Up to add the selected
+  object from any catalog (planets included) or remove it. The phone keeps the
+  list (up to 100 favorites; 50 on the 64 KB watches), so it survives a
+  reinstall, and on the settings page you can sort, remove and add favorites. It works with
+  no phone and syncs later, and an optional setting applies the filters to it.
 - Satellites (Pebble Time 2 and Round 2 only, off by default): when turned on in the phone
   settings, the phone downloads orbital elements for a list of NORAD numbers from
   [CelesTrak](https://celestrak.org) and sends them to the watch. This needs the optional
@@ -47,6 +52,7 @@ round displays may omit secondary fields.
 |---|---|
 | Previous / next object | Up / Down |
 | Next catalog | Select |
+| Add or remove the selected object in Favorites | Hold Up |
 | Scroll objects on the object banner | Hold Up / Down |
 | Previous catalog on the object banner | Hold Select |
 | Dismiss the object banner | Back |
@@ -56,6 +62,18 @@ round displays may omit secondary fields.
 Holding Up or Down moves one object at a time and stops when released. Solar
 System positions can take a moment on older watches; the banner then shows
 `...` until the next object is ready.
+
+Favorites is a catalog like the others: Select reaches it after the last built-in
+catalog (and it can be turned off under **Catalogs**). Empty, it shows
+"Long-press Up to add". Objects in it skip the elevation and magnitude filters;
+**Apply filters to Favorites and lists** under **Advanced** turns them back on.
+Favorites refer to objects of the built-in catalogs only. The settings page has a
+**Favorites** section, after **Catalogs**: **Sort by** (order added, catalog or
+name; the watch gets the list in that order), the favorites to uncheck and remove,
+and **Add from catalog**: pick a catalog, pick an object and tap **Add** to stage
+it (as many as you like, with **Undo last add**); **Save** applies them all,
+because the settings page can only hand its values back when it closes. See
+[design §8.9](docs/DESIGN.md#89-favorites-issue-7).
 
 Open the app's settings from its gear icon in the Pebble mobile app. The first
 section, **Catalogs**, chooses which catalogs Select cycles
@@ -395,6 +413,20 @@ python3 test/emulator/run.py --tier comprehensive --mode release --platform chal
   --group navigation --group filters
 ```
 
+`ui-favorites` (navigation, sanity, every platform) covers the Favorites catalog: the empty
+state, adding and removing with a long Up, the phone's list and write counts (no cache write
+from the phone's answers, one when the list differs), persistence across a restart, a
+settings-page edit of the list, an unreachable phone (the change is kept and sent after a
+restart) and hiding the catalog. It drives the phone side through a settings-page response
+(`{"favorites": [{"catalogId": n, "objectId": "M31"}], "mute": bool}`) and reads the
+`TEST_FAVORITES <n> <writes since launch> <shown count>` log line. Set
+`PUSHTO_TEST_SHOTS=<dir>` to keep scale-2 screenshots of the empty state, the "Added to
+Favorites" banner and a Favorites object:
+
+```sh
+PUSHTO_TEST_SHOTS=shots python3 test/emulator/run.py --tier sanity --platform emery --case ui-favorites
+```
+
 Emulator warm-up and failure diagnostics. Root cause of the intermittent
 `Emulator log connection exited unexpectedly` failures: a freshly booted,
 CPU-starved Diorite (seen on 2-vCPU CI runners, reproducible locally with
@@ -598,6 +630,8 @@ and the provider's columns; register the filename in `catalogs/catalogs.json`.
 The `id` is a permanent slug (`a-z`, `0-9`, `_`): the watch saves selections
 under it, so never change or reuse one. An optional `flags` header sets
 `bypass_filters` or `fast_mover` ([design §8.3](docs/DESIGN.md#83-binary-pack-format-version-2-little-endian-packed)).
+A catalog holds at most 512 objects (a favorite refers to an object by a 9-bit
+index), and `favorites.csv` stays last in the registry.
 Fixed-object coordinates are J2000 degrees. IDs, names, titles, short titles
 and source descriptions must fit the watch's 31-, 63-, 39-, 23- and 127-byte
 UTF-8 limits respectively. The build validates the file and regenerates the
