@@ -1799,6 +1799,15 @@ dropped. Tests: `test/pkjs/satellites.test.js`.
 Meteor-M2 3 57166 (checked against CelesTrak groups on 2026-12-12; NOAA 15, 18 and 19 are
 retired). The user list holds up to 32 NORAD numbers (§10.1).
 
+*Order.* The catalog is sorted by name, case-insensitive, then by NORAD number (`sortRows`); a
+satellite with no name yet (outside the defaults, before its first fetch) goes last, by NORAD
+number. Plain code-unit comparison, not `localeCompare`, so every phone sorts alike. The defaults
+read AO-7, AO-73, AO-91, FO-29, Hubble, ISS, Meteor-M2 3, NOAA 20, NOAA 21, RS-44, SO-50,
+Tiangong. Blob 0 and blob 1 come from the same sorted rows, so `element_index` stays the record's
+index. Selection memory is an object index (§8.7): when a new satellite's name first arrives, or
+the list changes, the remembered index may point at another satellite, as for any catalog whose
+contents change.
+
 *Encoding.* Blob 0 is a version-3 catalog (title and short title "Satellites", 8-byte
 SatelliteRecords, §8.3). Blob 1 is the 8-byte header plus 40-byte fixed-point ElementRecords
 (angles as turns × 2³², e × 1e9, rev/day × 1e8, float32 B*), absent (length 0) when no satellite
@@ -1884,8 +1893,8 @@ faster than the hold time requests nothing and writes nothing, and staying on it
 with no elements request; (e) with the phone muted, staying on a satellite sends exactly one `SAT
 req 2`, the request times out and writes nothing, and the app keeps running; (c) with the phone
 answering again, a single further `SAT req 2` follows an object change plus the 1 s hold, the
-elements arrive, and a `SAT 25544` line with a plausible elevation and azimuth is logged and the
-elements are written; (d) after an app restart the `SAT 25544` line reappears with `req=0`, no new
+elements arrive, and a `SAT 20580` line (Hubble, first by name) with a plausible elevation and azimuth is logged and the
+elements are written; (d) after an app restart the `SAT 20580` line reappears with `req=0`, no new
 request is sent and `TEST_PERSIST` shows 0 writes. The release build runs only (a) and the opening
 of the catalog (no SAT stub there). On flint (and basalt, chalk, diorite) the hook is accepted and
 ignored: no directory arrives, Select cycles the built-ins only and `TEST_PERSIST` never appears.

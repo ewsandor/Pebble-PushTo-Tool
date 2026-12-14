@@ -215,6 +215,20 @@ function encodeCatalogBlob(rows) {
   return header.concat(records, strings);
 }
 
+/* The catalog order: by name, case-insensitive, then by NORAD number; rows without a name yet
+ * (a satellite outside the defaults before its first fetch) go last, by NORAD number. Blob 0 and
+ * blob 1 are encoded from the same sorted rows, so each record's element_index stays its row.
+ * Plain code-unit comparison, not localeCompare, so every phone sorts the same way. */
+function sortRows(rows) {
+  function key(row) { return row.name ? row.name.toUpperCase() : ''; }
+  return rows.slice().sort(function(a, b) {
+    var ka = key(a), kb = key(b);
+    if (!ka !== !kb) return ka ? -1 : 1;
+    if (ka !== kb) return ka < kb ? -1 : 1;
+    return a.id - b.id;
+  });
+}
+
 /* Blob 1: the elements, one 40-byte record per row, or null when no row has any. rows:
  * [{id, elements|null, deepSpace|null}]. A deep-space row has flags bit 1 (DEEP_SPACE), VALID
  * clear and only the mean motion (rev/day * 1e8) and eccentricity (* 1e9) filled, so the watch
@@ -280,12 +294,12 @@ function createSatellites(services) {
   }
 
   function rows() {
-    return ids.map(function(id) {
+    return sortRows(ids.map(function(id) {
       var saved = item(id);
       var deep = saved && saved.status === 'deep_space' && saved.deepSpace ? saved.deepSpace : null;
       return {id: id, name: nameOf(id), deepSpace: deep,
               elements: !deep && saved && saved.elements ? saved.elements : null};
-    });
+    }));
   }
 
   /* The catalog entry for catalog_phone.js. */
@@ -509,7 +523,7 @@ function createSatellites(services) {
 
 module.exports = {
   createSatellites: createSatellites, parseResponse: parseResponse, parseEpoch: parseEpoch,
-  encodeCatalogBlob: encodeCatalogBlob, encodeElementsBlob: encodeElementsBlob,
+  encodeCatalogBlob: encodeCatalogBlob, encodeElementsBlob: encodeElementsBlob, sortRows: sortRows,
   float32Bytes: float32Bytes, parseIdList: parseIdList, validIdList: validIdList,
   defaultIds: defaultIds, CATALOG_ID: CATALOG_ID, STORE_KEY: STORE_KEY,
   SPACING_MS: SPACING_MS, TIMEOUT_MS: TIMEOUT_MS, RETRY_MS: RETRY_MS, STALE_MS: STALE_MS

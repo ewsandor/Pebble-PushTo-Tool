@@ -599,8 +599,39 @@ async function refreshTests() {
   assert.equal(h.requests.length, idle);
 }
 
+function sortTests() {
+  const sorted = sat.sortRows([
+    {id: 99001, name: ''}, {id: 25544, name: 'ISS'}, {id: 7530, name: 'AO-7'},
+    {id: 43013, name: 'NOAA 20'}, {id: 20580, name: 'Hubble'}, {id: 99000, name: ''},
+    {id: 50000, name: 'hubble'}, {id: 43017, name: 'AO-91'}
+  ]);
+  assert.deepEqual(sorted.map(row => row.id), [7530, 43017, 20580, 50000, 25544, 43013, 99000, 99001]);
+  // The default list: blob 0 names come out in alphabetical order, and each record's
+  // element_index points at the blob-1 record of the same NORAD number.
+  const store = new Map();
+  const phone = sat.createSatellites({
+    storage: {getItem: key => store.get(key) ?? null, setItem: (key, value) => store.set(key, value)},
+    log: () => {}, now: () => 0
+  });
+  {
+    const blob0 = Buffer.from(phone.entry().blobs[0]);
+    const count = blob0.readUInt16LE(0);
+    const names = [];
+    for (let i = 0; i < count; ++i) {
+      const at = 20 + i * 8;
+      const nameOffset = blob0.readUInt16LE(at + 2);
+      assert.equal(blob0.readUInt16LE(at + 4), i);
+      const strings = blob0.subarray(blob0.readUInt32LE(8));
+      names.push(strings.subarray(nameOffset, strings.indexOf(0, nameOffset)).toString());
+    }
+    const upper = names.map(name => name.toUpperCase());
+    assert.deepEqual(upper, upper.slice().sort());
+  }
+}
+
 async function main() {
   parserTests();
+  sortTests();
   encodingTests();
   await refreshTests();
   console.log('Satellite tests passed');
