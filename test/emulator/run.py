@@ -1113,9 +1113,27 @@ hold()
                 raise AssertionError(f"Expected the {expect!r} banner, got {banner!r}")
             time.sleep(1.5)  # the notice closes; long-press is ignored while one is up
 
-        try:
+        def clear_favorites():
+            """Leaves the watch and the phone with no favorites, whatever an earlier run left.
+
+            The watch keeps its list and any unconfirmed change in persist storage (keys 14-16),
+            which `pebble wipe` would clear but a reused emulator keeps. A restart with the phone
+            answering sends the unconfirmed changes; emptying the phone's list again and opening
+            Favorites then gives the watch an empty list, which empties its cache.
+            """
             self.set_phone_favorites([])
             self.capture(settings)
+            restart()
+            time.sleep(2)  # the phone answers the changes the watch sends after JS_READY
+            self.set_phone_favorites([])
+            open_favorites()
+            self.wait_favorites(0)
+            self.select_quickly(1)
+            if self.selection[0] != 0:
+                raise AssertionError("Select after Favorites did not wrap to the first catalog")
+
+        try:
+            clear_favorites()
             restart()
             # 1. Empty Favorites shows its title and the hint, and a long-press does nothing.
             open_favorites()
@@ -1210,7 +1228,12 @@ hold()
             if sorted(entries(2)) != sorted([label["other"], label["offline"]]):
                 raise AssertionError("Showing Favorites again lost entries")
         finally:
-            self.set_phone_favorites([])
+            try:
+                # Leave nothing behind for a later case or run on the same emulator.
+                clear_favorites()
+            except Exception as error:  # keep the case's own failure, if any
+                print(f"{self.platform}: Favorites cleanup failed: {error}", flush=True)
+                self.set_phone_favorites([])
             self.capture(BASE_SETTINGS)
 
     def satellite_omms(self):
