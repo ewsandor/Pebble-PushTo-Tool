@@ -754,6 +754,11 @@ static void canvas_update(Layer *layer, GContext *context) {
     if (s_screen->banner) {
       APP_LOG(APP_LOG_LEVEL_INFO, "TEST_BANNER %lu %s", (unsigned long)s_capture,
               s_screen->has_message ? s_screen->banner_message : "");
+      // The preview row of a selection banner: AZ/EL, or why there is none (satellites).
+      if (!s_screen->has_message) {
+        APP_LOG(APP_LOG_LEVEL_INFO, "TEST_PREVIEW %lu %s", (unsigned long)s_capture,
+                s_screen->banner_coordinates);
+      }
     }
     s_capture = 0;
   }

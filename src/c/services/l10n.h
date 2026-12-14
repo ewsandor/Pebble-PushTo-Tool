@@ -34,6 +34,12 @@ typedef enum {
   STR_FAV_REMOVED_SYNC,
   STR_FAV_FULL,
   STR_FAV_EMPTY,
+  // Satellites (DESIGN §9.7).
+  STR_ELEMENTS_NEED_REFRESH,
+  STR_LOADING_ELEMENTS,
+  STR_ELEMENTS_TOO_OLD,
+  STR_GEOSYNCHRONOUS,
+  STR_DEEP_SPACE,
   // Object type labels in object type code order (tools/build_catalogs.py OBJECT_TYPES).
   STR_TYPE_STAR,
   STR_TYPE_GALAXY,

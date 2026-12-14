@@ -3,6 +3,7 @@
 
 import argparse
 import csv
+import datetime
 import fnmatch
 import importlib.util
 import io
@@ -1236,32 +1237,101 @@ hold()
                 self.set_phone_favorites([])
             self.capture(BASE_SETTINGS)
 
-    def satellite_omms(self):
-        """ISS and Hubble OMM objects from the phone fixtures, nudged by a different amount each
-        run so that their elements blob differs from any copy an earlier run left on the watch."""
+    def satellite_omms(self, now, age_hours=6.0):
+        """ISS and Hubble OMM objects from the phone fixtures with the epoch `age_hours` before
+        `now` (the app's clock, UTC seconds), nudged by a different amount each run so that their
+        elements blob differs from any copy an earlier run left on the watch.
+
+        Only the epoch moves, so the orbit is no real orbit of the satellite; the case checks what
+        the watch shows, not where the satellite is (the host tests compare positions)."""
         fixtures = ROOT / "test" / "pkjs" / "fixtures"
         omms = [json.loads((fixtures / name).read_text())[0]
                 for name in ("celestrak_iss_2026-12-12.json", "celestrak_hst_2026-12-12.json")]
         nudge = (int(time.time()) % 100000) * 1e-6  # degrees of mean anomaly, below 0.1
+        epoch = datetime.datetime.fromtimestamp(now - age_hours * 3600, datetime.timezone.utc)
         for omm in omms:
             omm["MEAN_ANOMALY"] = round(omm["MEAN_ANOMALY"] + nudge, 6)
+            omm["EPOCH"] = epoch.strftime("%Y-%m-%dT%H:%M:%S.%f")
         return omms
+
+    def geosynchronous_omm(self, now):
+        """A geosynchronous satellite (NORAD 43700, 1.0027 rev/day): the phone marks it deep
+        space and sends the flag and the mean motion, no elements."""
+        omm = dict(self.satellite_omms(now)[0], NORAD_CAT_ID=43700, OBJECT_NAME="GEO TEST",
+                   MEAN_MOTION=1.0027, ECCENTRICITY=0.0003, INCLINATION=0.05)
+        return omm
+
+    def app_now(self):
+        """The app's clock in UTC seconds, from a capture."""
+        return self.capture()[1][2]
+
+    def satellite_view(self, timeout=40, reason=None, positioned=False):
+        """Captures the main screen once a second until its reason line is `reason` or (positioned)
+        it shows a position; returns the screen groups. The details are in self.details."""
+        deadline = time.monotonic() + timeout
+        shown = None
+        while time.monotonic() < deadline:
+            screen, _, _ = self.capture()
+            shown = (screen[4], screen[5], self.details[7], self.details[2])
+            if positioned and not screen[4].startswith("---") and not screen[5].startswith("---"):
+                return screen
+            if reason is not None and self.details[7] == reason:
+                return screen
+            time.sleep(1)
+        raise AssertionError(f"{self.platform}: the satellite screen never reached "
+                             f"{'a position' if positioned else repr(reason)}; last: {shown}")
+
+    def check_no_position(self, screen, reason):
+        """`---.-°` and the reason; the warning icon (round screens show only the icon)."""
+        if not (screen[4].startswith("---") and screen[5].startswith("---")):
+            raise AssertionError(f"Expected placeholders for '{reason}', got {screen[4]!r} {screen[5]!r}")
+        if self.details[7] != reason or self.details[2] != "4":
+            raise AssertionError(f"Expected reason {reason!r} with the warning icon, got "
+                                 f"{self.details[7]!r}, icon {self.details[2]}")
+
+    def check_position(self, screen):
+        parse_angles((screen[4], screen[5]), False)
+        # (A location warning may still show its icon, but never a reason.)
+        if self.details[7]:
+            raise AssertionError(f"A satellite position with a reason: {self.details}")
+
+    def reopen_satellites(self, objects):
+        """After the phone changed the satellite list: cycle around to the Satellites catalog
+        again; its blob 0 is stale, so the watch fetches it (after the hold time) and opens it at
+        its first satellite."""
+        sat = len(objects)
+        self.select_quickly(sat + 1)
+        deadline = time.monotonic() + 40
+        while time.monotonic() < deadline:
+            time.sleep(1)
+            _, (catalog, obj, _), _ = self.capture()
+            if catalog == sat and obj == 0:
+                break
+        time.sleep(2)
+        _, (catalog, obj, _), _ = self.capture()
+        if (catalog, obj) != (sat, 0):
+            raise AssertionError(f"The Satellites catalog did not reopen: {(catalog, obj)}")
+
+    def satellite_object_change(self):
+        """Down then up: the same satellite again, read afresh from the catalog (a new request
+        for elements after the hold time, if they are due)."""
+        self.quick_interactions([("click", "down", 0.1), ("wait", 0.4), ("click", "up", 0.1)])
 
     def satellite_requests(self):
         return len(re.findall(r"SAT req 2\b", self.logs()))
 
     def check_satellite_elements(self, objects):
-        """Satellite elements (#106): off by default, blob 1 only on demand, one request, cache.
+        """Satellites (#106, #107): off by default, blob 1 only on demand, positions, the states.
 
-        The debug build logs `SAT req 2` when it asks the phone for the elements and a
-        `SAT <norad> age= req= el= az=` line from one SGP4 propagation. The phone cannot reach
-        CelesTrak from the emulator, so the phone side seeds its cache from OMM objects (test
-        hook). Other platforms hold no satellites: nothing is sent and Select cycles built-ins.
+        The phone cannot reach CelesTrak from the emulator, so it seeds its cache from OMM objects
+        (test hook). Every state is read from the TEST_SCREEN/TEST_DETAIL/TEST_PREVIEW lines, so
+        release and debug builds run the same checks; the debug build also logs `SAT req 2` when it
+        asks the phone for the elements and a `SAT <norad> age= req= el= az=` line. Other
+        platforms hold no satellites: nothing is sent and Select cycles built-ins.
         """
         count = len(objects)
         sat = count
         debug = self.uuid == DEBUG_UUID
-        omms = self.satellite_omms()
         try:
             self.set_satellites([])  # a failed earlier run may have left them on
             self.capture({"CFG_BANNER": 0})
@@ -1272,6 +1342,7 @@ hold()
                 self.select_quickly(1)
                 if self.selection[0] == 0:
                     break
+            omms = self.satellite_omms(self.app_now())
             if self.platform not in SATELLITE_PLATFORMS:
                 # The phone sends no directory and the cycle is unchanged.
                 self.set_satellites(omms)
@@ -1290,8 +1361,9 @@ hold()
             if re.search(r"celestrak|SAT ", log, re.IGNORECASE):
                 raise AssertionError("Satellites are off but the log mentions CelesTrak or SAT")
             # The phone has the satellites but no elements for them yet: the catalog opens
-            # (blob 0 only) and the watch has nothing to request.
-            self.set_satellites([25544, 20580])
+            # (blob 0 only) and the watch has nothing to request. NORAD numbers no earlier run
+            # used, so that no copy of elements left on the watch matches them.
+            self.set_satellites([99001, 99002])
             self.capture(BASE_SETTINGS)  # the catalog is hidden by default; show every catalog
             written = self.persist_writes()
             # (b) Cycling past the catalog within the hold time loads nothing and requests nothing.
@@ -1315,54 +1387,92 @@ hold()
                 time.sleep(1)
                 self.capture()
             time.sleep(2.5)
-            _, (catalog, obj, _), _ = self.capture()
+            screen, (catalog, obj, _), _ = self.capture()
             if (catalog, obj) != (sat, 0):
                 raise AssertionError(f"The Satellites catalog did not open at its first satellite: {(catalog, obj)}")
             if self.satellite_requests():
                 raise AssertionError("Elements were requested although the phone has none")
-            if not debug:
-                return
-            # (e) Phone out of reach: the request ends by timeout, nothing is written and the
-            # app keeps running. A copy of the elements from an earlier run stays in use (the
-            # first run on a fresh emulator has none: then no SAT line may appear).
-            had_elements = bool(SAT_LINE.search(self.logs()))
+            # (a2) Missing elements, no request in flight: `---.-°` and the reason (an icon only on
+            # round screens, where the reason is not drawn but still in the screen state).
+            self.check_no_position(screen, "Orbital elements need refresh")
+            self.run("screenshot", "--scale", 1, "--no-open", self.output / "satellite-needed.png")
+            # (a3) The selection banner says so in place of the AZ/EL preview.
+            self.capture({"CFG_BANNER": 1})
+            captures = self.quick_interactions([("click", "down", 0.1), ("capture",)])
+            preview = re.search(rf"TEST_PREVIEW {self.sequence} ([^\r\n]*)", self.logs())
+            if captures[0][0][0] != "1" or not preview or preview.group(1) != "Orbital elements need refresh":
+                raise AssertionError("Banner preview of a satellite without elements: "
+                                     f"banner {captures[0][0][0]}, {preview and preview.group(1)!r}")
+            self.run("screenshot", "--scale", 1, "--no-open", self.output / "satellite-banner.png")
+            self.capture({"CFG_BANNER": 0})
+            self.quick_interactions([("wait", 1.6), ("click", "up", 0.1)])
+            if self.satellite_requests():
+                raise AssertionError("Elements were requested although the phone has none")
+            written = self.persist_writes()
+
+            # (b2) Elements 10 days old, delivered while the phone answers: the watch asks once the
+            # satellite stayed selected, gets them and refuses a position: `---.-°`, "Elements too
+            # old". (Hubble and ISS ids; the object is read afresh, as the list changed.)
+            now = self.app_now()
+            old = self.satellite_omms(now, age_hours=240.0)
+            self.set_satellites(old)
+            self.reopen_satellites(objects)
+            screen = self.satellite_view(reason="Elements too old", timeout=60)
+            self.check_no_position(screen, "Elements too old")
+            self.run("screenshot", "--scale", 1, "--no-open", self.output / "satellite-too-old.png")
+            if debug and not re.search(r"SAT 25544 age=24\d\.\dh req=[01] el=- az=-", self.logs()):
+                raise AssertionError("No SAT line without a position for the too old elements")
+            # (e) The phone is out of reach and has newer elements: the request ends by timeout,
+            # nothing is written and the old elements keep giving `---.-°`. While it waits the
+            # screen says "Loading elements".
+            fresh = self.satellite_omms(self.app_now())
             mark = len(self.logs())
-            self.set_satellites(omms, mute=True)
-            time.sleep(9)
-            self.capture()
+            writes = self.persist_writes()
+            self.set_satellites(fresh, mute=True)
+            screen = self.satellite_view(reason="Loading elements", timeout=30)
+            self.check_no_position(screen, "Loading elements")
+            self.run("screenshot", "--scale", 1, "--no-open", self.output / "satellite-loading.png")
+            screen = self.satellite_view(reason="Elements too old", timeout=40)
+            self.check_no_position(screen, "Elements too old")
             segment = self.logs()[mark:]
-            if segment.count("SAT req 2") != 1:
+            if debug and segment.count("SAT req 2") != 1:
                 raise AssertionError(f"Expected one blob 1 request, got {segment.count('SAT req 2')}")
-            # The new directory entry is written; the request that gets no answer writes nothing.
-            if ("Cache write" in segment.split("SAT req 2", 1)[1] or
-                    (SAT_LINE.search(segment) and not had_elements)):
+            # The new directory entry is written; the request that gets no answer writes no blob.
+            if debug and "Cache write" in segment.split("SAT req 2", 1)[1]:
                 raise AssertionError("A muted phone left elements or writes after the request")
             # (c) The phone answers again. Staying on a satellite for the hold time requests the
-            # elements once; they arrive and one propagation is logged.
+            # elements once; they arrive and the position appears (a debug build logs it too).
             mark = len(self.logs())
-            self.set_satellites(omms)
-            self.quick_interactions([("click", "down", 0.1), ("wait", 0.4), ("click", "up", 0.1)])
-            deadline = time.monotonic() + 40
-            while time.monotonic() < deadline and not SAT_LINE.search(self.logs()[mark:]):
-                time.sleep(1)
-            lines = SAT_LINE.findall(self.logs()[mark:])
-            if not lines:
-                raise AssertionError("No SAT line after the elements should have arrived")
-            norad, age, requested, elevation, azimuth = lines[-1]
-            if (norad != "25544" or requested != "1" or not -90 <= float(elevation) <= 90 or
-                    not 0 <= float(azimuth) < 360):
-                raise AssertionError(f"Implausible SAT line: {lines[-1]}")
-            print(f"{self.platform}: SAT req 2 x1, SAT {' '.join(lines[-1][:1])} age={age}h "
-                  f"req={requested} el={elevation} az={azimuth}", flush=True)
+            self.set_satellites(fresh)
+            self.satellite_object_change()
+            screen = self.satellite_view(reason=None, positioned=True, timeout=60)
+            self.check_position(screen)
+            self.run("screenshot", "--scale", 1, "--no-open", self.output / "satellite.png")
+            if debug:
+                lines = SAT_LINE.findall(self.logs()[mark:])
+                if not lines:
+                    raise AssertionError("No SAT line after the elements should have arrived")
+                norad, age, requested, elevation, azimuth = lines[-1]
+                if (norad != "25544" or requested != "1" or not -90 <= float(elevation) <= 90 or
+                        not 0 <= float(azimuth) < 360):
+                    raise AssertionError(f"Implausible SAT line: {lines[-1]}")
+                print(f"{self.platform}: SAT req 2 x1, SAT {' '.join(lines[-1][:1])} age={age}h "
+                      f"req={requested} el={elevation} az={azimuth}", flush=True)
+                if self.logs()[mark:].count("SAT req 2") != 1:
+                    raise AssertionError("Expected exactly one blob 1 request after the phone "
+                                         f"answered again, got {self.logs()[mark:].count('SAT req 2')}")
             time.sleep(3)
             self.capture()
-            if self.logs()[mark:].count("SAT req 2") != 1:
-                raise AssertionError("Expected exactly one blob 1 request after the phone "
-                                     f"answered again, got {self.logs()[mark:].count('SAT req 2')}")
             written = self.persist_writes()
             if not written:
                 raise AssertionError("The elements were not written to the cache")
-            # No rise/set line for a satellite until next passes exist (#107): the star search
+            # The position moves: a satellite is calculated at every refresh, never cached.
+            first = self.capture()[0]
+            time.sleep(3)
+            second = self.capture()[0]
+            if first[4:6] == second[4:6]:
+                raise AssertionError(f"A satellite position did not change in 3 s: {first[4:6]}")
+            # No rise/set line for a satellite until next passes exist (#107b): the star search
             # would print "Circumpolar" or a false time.
             self.capture({"CFG_SHOW_EVENT": 1})
             time.sleep(8)
@@ -1370,21 +1480,48 @@ hold()
             if self.details[5]:
                 raise AssertionError(f"A satellite shows a rise/set line: {self.details[5]!r}")
             self.capture({"CFG_SHOW_EVENT": 0})
-            self.run("screenshot", "--scale", 1, "--no-open", self.output / "satellite.png")
+            # (f) A geosynchronous satellite, after the ISS so that the blob that holds its flag
+            # arrives while the ISS is current: it shows "Geosynchronous" and asks for nothing.
+            geo = self.geosynchronous_omm(self.app_now())
+            iss_again = self.satellite_omms(self.app_now())[0]
+            mark = len(self.logs())
+            self.set_satellites([iss_again, geo])
+            self.satellite_view(positioned=True, timeout=60)
+            time.sleep(10)  # the new list makes blob 1 due: it is requested while the ISS is current
+            self.capture()
+            if debug and self.logs()[mark:].count("SAT req 2") != 1:
+                raise AssertionError("Expected one blob 1 request for the new list, got "
+                                     f"{self.logs()[mark:].count('SAT req 2')}")
+            self.reopen_satellites(objects)  # blob 0 has the new list too
+            self.quick_interactions([("click", "down", 0.1)])
+            screen = self.satellite_view(reason="Geosynchronous", timeout=30)
+            self.check_no_position(screen, "Geosynchronous")
+            self.run("screenshot", "--scale", 1, "--no-open", self.output / "satellite-geosynchronous.png")
+            mark, written = len(self.logs()), self.persist_writes()
+            time.sleep(5)
+            screen = self.capture()[0]
+            self.check_no_position(screen, "Geosynchronous")
+            if self.persist_writes() != written or (debug and self.logs()[mark:].count("SAT req 2")):
+                raise AssertionError("A geosynchronous satellite caused a request or cache writes")
+            self.quick_interactions([("click", "up", 0.1)])
+            self.satellite_view(positioned=True, timeout=30)
             # (d) After an app restart the elements are there with no new request or write.
             requests, shown = self.satellite_requests(), len(SAT_LINE.findall(self.logs()))
             self.set_app_running(False)
             self.set_app_running(True)
             time.sleep(1)
             self.capture()
-            deadline = time.monotonic() + 15
-            while time.monotonic() < deadline and len(SAT_LINE.findall(self.logs())) == shown:
-                time.sleep(1)
-            lines = SAT_LINE.findall(self.logs())
-            if len(lines) == shown or lines[-1][0] != "25544" or lines[-1][2] != "0":
-                raise AssertionError(f"No SAT line without a request after the restart: {lines[shown:]}")
-            print(f"{self.platform}: after restart SAT {lines[-1][0]} age={lines[-1][1]}h "
-                  f"req={lines[-1][2]} el={lines[-1][3]} az={lines[-1][4]}", flush=True)
+            screen = self.satellite_view(positioned=True, timeout=30)
+            self.check_position(screen)
+            if debug:
+                deadline = time.monotonic() + 15
+                while time.monotonic() < deadline and len(SAT_LINE.findall(self.logs())) == shown:
+                    time.sleep(1)
+                lines = SAT_LINE.findall(self.logs())
+                if len(lines) == shown or lines[-1][0] != "25544" or lines[-1][2] != "0":
+                    raise AssertionError(f"No SAT line without a request after the restart: {lines[shown:]}")
+                print(f"{self.platform}: after restart SAT {lines[-1][0]} age={lines[-1][1]}h "
+                      f"req={lines[-1][2]} el={lines[-1][3]} az={lines[-1][4]}", flush=True)
             time.sleep(3)
             self.capture()
             if (self.selection[0] != sat or self.satellite_requests() != requests or

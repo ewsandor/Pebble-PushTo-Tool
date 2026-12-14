@@ -82,7 +82,9 @@ static double prv_nonnegative(double value) {
  *  - satellite element age: astro_satellite_element_error_deg(age, range) (below);
  *  - location: tilt of the local vertical, acc/R_earth rad, plus parallax acc/distance rad;
  *  - refraction (elevation only): 10% of the Saemundsson value plus 0.003 deg;
- *  - time: ASTRO_CLOCK_ERROR_S times the axis rate.
+ *  - time: ASTRO_CLOCK_ERROR_S times the axis rate. For a satellite the term is split:
+ *    ASTRO_SAT_CLOCK_ERROR_S (the watch clock) times the axis rate, plus ASTRO_DUT1_ERROR_S times
+ *    ASTRO_EARTH_ROTATION_DEG_S as a sky-angle term (DUT1 turns only the Earth-fixed frame).
  * Sky-angle terms go into elevation as they are and into azimuth divided by cos(El), with the
  * divisor floored at cos(89 deg) so the zenith stays finite. */
 void astro_error_estimate(const AstroErrorInput *in, AstroError *out) {
@@ -94,7 +96,8 @@ void astro_error_estimate(const AstroErrorInput *in, AstroError *out) {
     double age = prv_nonnegative(in->element_age_days);
     sky += ASTRO_ELEMENT_DRIFT_DEG_PER_DAY2 * age * age;
   } else if (in->path == ASTRO_PATH_SATELLITE) {
-    sky += astro_satellite_element_error_deg(in->element_age_days, in->distance_au * AU_KM);
+    sky += astro_satellite_element_error_deg(in->element_age_days, in->distance_au * AU_KM) +
+           ASTRO_DUT1_ERROR_S * ASTRO_EARTH_ROTATION_DEG_S;
   }
   double location_rad = location_m / EARTH_RADIUS_M;
   if (in->distance_au > 0) {
@@ -103,11 +106,12 @@ void astro_error_estimate(const AstroErrorInput *in, AstroError *out) {
   sky += location_rad / ASTRO_DEG;
   double cos_el = astro_fmax(astro_cos(in->elevation_deg * ASTRO_DEG),
                              astro_cos(ZENITH_LIMIT_DEG * ASTRO_DEG));
-  out->el_deg = sky + ASTRO_CLOCK_ERROR_S * prv_nonnegative(in->rate_el_deg_s);
+  double clock_s = in->path == ASTRO_PATH_SATELLITE ? ASTRO_SAT_CLOCK_ERROR_S : ASTRO_CLOCK_ERROR_S;
+  out->el_deg = sky + clock_s * prv_nonnegative(in->rate_el_deg_s);
   if (in->refraction) {
     out->el_deg += 0.1 * prv_refraction_deg(in->elevation_deg) + 0.003;
   }
-  out->az_deg = sky / cos_el + ASTRO_CLOCK_ERROR_S * prv_nonnegative(in->rate_az_deg_s);
+  out->az_deg = sky / cos_el + clock_s * prv_nonnegative(in->rate_az_deg_s);
 }
 
 /* SGP4 element-age error (issue #106). Method: CelesTrak serves only current elements, so the
@@ -128,6 +132,25 @@ double astro_satellite_element_error_deg(double age_days, double range_km) {
   double e_km = ASTRO_SAT_ERROR_E0_KM + ASTRO_SAT_ERROR_A_KM_PER_DAY * age +
                 ASTRO_SAT_ERROR_B_KM_PER_DAY2 * age * age;
   return astro_atan2(e_km, range) / ASTRO_DEG;
+}
+
+double astro_satellite_perigee_km(double mean_motion_rad_min, double eccentricity) {
+  const double mu = 398600.8, radius = 6378.135;  // WGS-72, as in sgp4.c
+  double n = mean_motion_rad_min / 60.0;
+  if (!(n > 0) || !(eccentricity >= 0 && eccentricity < 1)) return ASTRO_SAT_MIN_RANGE_KM;
+  double a = astro_exp(astro_log(mu / (n * n)) / 3.0);  // cube root
+  double height = a * (1.0 - eccentricity) - radius;
+  return height >= ASTRO_SAT_MIN_RANGE_KM ? height : ASTRO_SAT_MIN_RANGE_KM;
+}
+
+/* Solves E0 + A x + B x^2 = tan(limit) * perigee for x > 0. The target exceeds E0 for any
+ * perigee of at least ASTRO_SAT_MIN_RANGE_KM (tan(1 deg) * 100 km = 1.75 km). */
+double astro_satellite_age_limit_days(double perigee_km) {
+  double perigee = perigee_km >= ASTRO_SAT_MIN_RANGE_KM ? perigee_km : ASTRO_SAT_MIN_RANGE_KM;
+  double target_km = astro_tan(ASTRO_SAT_AGE_LIMIT_DEG * ASTRO_DEG) * perigee;
+  double room_km = astro_fmax(target_km - ASTRO_SAT_ERROR_E0_KM, 0.0);
+  double a = ASTRO_SAT_ERROR_A_KM_PER_DAY, b = ASTRO_SAT_ERROR_B_KM_PER_DAY2;
+  return (astro_sqrt(a * a + 4.0 * b * room_km) - a) / (2.0 * b);
 }
 
 /* Rounds an error bound up to a fixed 1-2.5-5 series so the shown value is still an upper bound
