@@ -1680,11 +1680,17 @@ hold()
             if self.pass_searches(mark):
                 raise AssertionError(f"The AOS started a new search: {self.pass_searches(mark)}")
             shot("los")
-            # Between one and two hours ahead: an h:mm countdown.
-            mark = len(self.logs())
-            self.set_clock(aos - 5400)
-            kind, a, _, window, text, now = self.pass_footer_after(mark)
-            if kind != 3 or not 3600 <= a - now <= 7200:
+            # Between one and two hours ahead: an h:mm countdown. An ISS orbit takes about 92
+            # minutes, so 90 minutes before the AOS can fall inside the previous pass (the search
+            # then says "above"). The previous pass ends at least 80 minutes before this AOS, so
+            # just over an hour ahead is clear of it; the other leads are fallbacks.
+            for lead in (3700, 4300, 6900):
+                mark = len(self.logs())
+                self.set_clock(aos - lead)
+                kind, a, _, window, text, now = self.pass_footer_after(mark)
+                if kind == 3 and 3600 <= a - now <= 7200:
+                    break
+            else:
                 raise AssertionError(f"Expected a pass one to two hours ahead, got {kind}, {a - now} s")
             self.check_countdown(text, a, now, "AOS", tolerance=60)
             if not PASS_COUNTDOWN.match(text) or "h" not in text:
