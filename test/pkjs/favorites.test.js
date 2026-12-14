@@ -455,8 +455,16 @@ function addChoices() {
   assert.deepEqual(choices.map(c => c.title), ['Test catalog', 'Another', 'Solar System']);
   assert.deepEqual(choices[0].objects, ['M1 Zeta', 'M2 alpha', 'M3']);
   assert.deepEqual(choices[2].objects, ['Sun', 'Moon']);
-  // Favorites itself is not a source: the real index lacks it.
-  const real = require('../../resources/generated/catalog_index.json');
+  // Favorites itself is not a source: the real index lacks it. Built here: CI runs these tests
+  // without a pebble build, so resources/generated may be absent.
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'pushto-index-'));
+  const indexPath = path.join(dir, 'catalog_index.json');
+  require('node:child_process').execFileSync('python3', [
+    path.join(__dirname, '../../tools/build_catalog_index.py'), '--output', indexPath
+  ], {stdio: 'pipe'});
+  const real = JSON.parse(fs.readFileSync(indexPath, 'utf8'));
+  fs.rmSync(dir, {recursive: true, force: true});
+  assert.ok(real.catalogs.length >= 6);
   assert.ok(!real.catalogs.some(c => c.slug === 'favorites'));
 }
 
