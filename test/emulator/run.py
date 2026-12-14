@@ -1257,8 +1257,8 @@ hold()
     def geosynchronous_omm(self, now):
         """A geosynchronous satellite (NORAD 43700, 1.0027 rev/day): the phone marks it deep
         space and sends the flag and the mean motion, no elements."""
-        # Named to sort after "Hubble": the phone sorts the catalog by name.
-        omm = dict(self.satellite_omms(now)[0], NORAD_CAT_ID=43700, OBJECT_NAME="TEST GEO",
+        # Named to sort before "ISS" (the phone sorts by name), so the ISS keeps index 1.
+        omm = dict(self.satellite_omms(now)[0], NORAD_CAT_ID=43700, OBJECT_NAME="AAA GEO",
                    MEAN_MOTION=1.0027, ECCENTRICITY=0.0003, INCLINATION=0.05)
         return omm
 
@@ -1296,22 +1296,23 @@ hold()
         if self.details[7]:
             raise AssertionError(f"A satellite position with a reason: {self.details}")
 
-    def reopen_satellites(self, objects):
+    def reopen_satellites(self, objects, index=0):
         """After the phone changed the satellite list: cycle around to the Satellites catalog
-        again; its blob 0 is stale, so the watch fetches it (after the hold time) and opens it at
-        its first satellite."""
+        again; its blob 0 is stale, so the watch fetches it (after the hold time), forgets the
+        saved object and opens it at the catalog's default object `index` (the ISS when listed,
+        else the first satellite)."""
         sat = len(objects)
         self.select_quickly(sat + 1)
         deadline = time.monotonic() + 40
         while time.monotonic() < deadline:
             time.sleep(1)
             _, (catalog, obj, _), _ = self.capture()
-            if catalog == sat and obj == 0:
+            if catalog == sat and obj == index:
                 break
         time.sleep(2)
         _, (catalog, obj, _), _ = self.capture()
-        if (catalog, obj) != (sat, 0):
-            raise AssertionError(f"The Satellites catalog did not reopen: {(catalog, obj)}")
+        if (catalog, obj) != (sat, index):
+            raise AssertionError(f"The Satellites catalog did not reopen at {index}: {(catalog, obj)}")
 
     def satellite_object_change(self):
         """Down then up: the same satellite again, read afresh from the catalog (a new request
@@ -1413,16 +1414,16 @@ hold()
 
             # (b2) Elements 10 days old, delivered while the phone answers: the watch asks once the
             # satellite stayed selected, gets them and refuses a position: `---.-°`, "Elements too
-            # old". The catalog is sorted by name, so Hubble (20580) is first and current, then
-            # ISS; the object is read afresh, as the list changed.
+            # old". The catalog is sorted by name (Hubble, ISS) and opens at its default object,
+            # the ISS (index 1), after the list change.
             now = self.app_now()
             old = self.satellite_omms(now, age_hours=240.0)
             self.set_satellites(old)
-            self.reopen_satellites(objects)
+            self.reopen_satellites(objects, index=1)
             screen = self.satellite_view(reason="Elements too old", timeout=60)
             self.check_no_position(screen, "Elements too old")
             self.run("screenshot", "--scale", 1, "--no-open", self.output / "satellite-too-old.png")
-            if debug and not re.search(r"SAT 20580 age=24\d\.\dh req=[01] el=- az=-", self.logs()):
+            if debug and not re.search(r"SAT 25544 age=24\d\.\dh req=[01] el=- az=-", self.logs()):
                 raise AssertionError("No SAT line without a position for the too old elements")
             # (e) The phone is out of reach and has newer elements: the request ends by timeout,
             # nothing is written and the old elements keep giving `---.-°`. While it waits the
@@ -1455,7 +1456,7 @@ hold()
                 if not lines:
                     raise AssertionError("No SAT line after the elements should have arrived")
                 norad, age, requested, elevation, azimuth = lines[-1]
-                if (norad != "20580" or requested != "1" or not -90 <= float(elevation) <= 90 or
+                if (norad != "25544" or requested != "1" or not -90 <= float(elevation) <= 90 or
                         not 0 <= float(azimuth) < 360):
                     raise AssertionError(f"Implausible SAT line: {lines[-1]}")
                 print(f"{self.platform}: SAT req 2 x1, SAT {' '.join(lines[-1][:1])} age={age}h "
@@ -1482,20 +1483,21 @@ hold()
             if self.details[5]:
                 raise AssertionError(f"A satellite shows a rise/set line: {self.details[5]!r}")
             self.capture({"CFG_SHOW_EVENT": 0})
-            # (f) A geosynchronous satellite, after Hubble so that the blob that holds its flag
-            # arrives while Hubble is current: it shows "Geosynchronous" and asks for nothing.
+            # (f) A geosynchronous satellite, listed with the ISS so that the blob that holds its
+            # flag arrives while the ISS is current (index 1 in both lists): it shows
+            # "Geosynchronous" and asks for nothing.
             geo = self.geosynchronous_omm(self.app_now())
-            hubble_again = self.satellite_omms(self.app_now())[1]
+            iss_again = self.satellite_omms(self.app_now())[0]
             mark = len(self.logs())
-            self.set_satellites([hubble_again, geo])
+            self.set_satellites([iss_again, geo])
             self.satellite_view(positioned=True, timeout=60)
-            time.sleep(10)  # the new list makes blob 1 due: it is requested while Hubble is current
+            time.sleep(10)  # the new list makes blob 1 due: it is requested while the ISS is current
             self.capture()
             if debug and self.logs()[mark:].count("SAT req 2") != 1:
                 raise AssertionError("Expected one blob 1 request for the new list, got "
                                      f"{self.logs()[mark:].count('SAT req 2')}")
-            self.reopen_satellites(objects)  # blob 0 has the new list too
-            self.quick_interactions([("click", "down", 0.1)])
+            self.reopen_satellites(objects, index=1)  # blob 0 has the new list: at the ISS
+            self.quick_interactions([("click", "up", 0.1)])  # the geosynchronous one, index 0
             screen = self.satellite_view(reason="Geosynchronous", timeout=30)
             self.check_no_position(screen, "Geosynchronous")
             self.run("screenshot", "--scale", 1, "--no-open", self.output / "satellite-geosynchronous.png")
@@ -1505,7 +1507,7 @@ hold()
             self.check_no_position(screen, "Geosynchronous")
             if self.persist_writes() != written or (debug and self.logs()[mark:].count("SAT req 2")):
                 raise AssertionError("A geosynchronous satellite caused a request or cache writes")
-            self.quick_interactions([("click", "up", 0.1)])
+            self.quick_interactions([("click", "down", 0.1)])
             self.satellite_view(positioned=True, timeout=30)
             # (d) After an app restart the elements are there with no new request or write.
             requests, shown = self.satellite_requests(), len(SAT_LINE.findall(self.logs()))
@@ -1520,7 +1522,7 @@ hold()
                 while time.monotonic() < deadline and len(SAT_LINE.findall(self.logs())) == shown:
                     time.sleep(1)
                 lines = SAT_LINE.findall(self.logs())
-                if len(lines) == shown or lines[-1][0] != "20580" or lines[-1][2] != "0":
+                if len(lines) == shown or lines[-1][0] != "25544" or lines[-1][2] != "0":
                     raise AssertionError(f"No SAT line without a request after the restart: {lines[shown:]}")
                 print(f"{self.platform}: after restart SAT {lines[-1][0]} age={lines[-1][1]}h "
                       f"req={lines[-1][2]} el={lines[-1][3]} az={lines[-1][4]}", flush=True)

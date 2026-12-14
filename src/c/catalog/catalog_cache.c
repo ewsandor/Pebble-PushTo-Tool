@@ -3,6 +3,7 @@
 #include "../astro/astro.h"
 #include "../logging.h"
 #include "../services/persist_keys.h"
+#include "../services/selection.h"
 
 #include <string.h>
 
@@ -293,6 +294,9 @@ CatalogStatus catalog_cache_begin(uint16_t id, uint8_t blob, uint32_t length,
       chunks_of(s.entry.length[0]) + chunks_of(s.entry.length[1]) > CATALOG_CACHE_CHUNKS) {
     return CATALOG_ERR_TOO_LARGE;
   }
+  // A complete blob 0 about to be replaced by different data: the saved object index may not fit.
+  bool list_changed = slot != NO_SLOT && blob == 0 && (s.slot[slot].complete & 1u) &&
+                      s.slot[slot].checksum[0] != checksum;
   if (slot == NO_SLOT) {
     // A free slot, else the least recently used.
     slot = 0;
@@ -322,6 +326,8 @@ CatalogStatus catalog_cache_begin(uint16_t id, uint8_t blob, uint32_t length,
     memset(&s.slot[slot], 0, sizeof(s.slot[slot]));
     return CATALOG_ERR_WRITE;
   }
+  // The old list is gone from here on, even if this transfer is cut off.
+  if (list_changed) selection_forget(id);
   s.write.active = true;
   s.write.id = id;
   s.write.slot = slot;

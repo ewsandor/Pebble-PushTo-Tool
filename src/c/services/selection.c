@@ -47,9 +47,39 @@ bool selection_active(uint16_t *catalog_id) {
   return true;
 }
 
+/* Catalogs forgotten since they were last opened (RAM, most recent four). The open catalog keeps
+ * showing its object, but its index belongs to the old list: saving it would undo the forget. */
+static uint16_t s_stale[4];
+static uint8_t s_stale_next;
+
+static bool is_stale(uint16_t catalog_id) {
+  for (uint32_t i = 0; i < ARRAY_LENGTH(s_stale); ++i) {
+    if (s_stale[i] == catalog_id) return true;
+  }
+  return false;
+}
+
+void selection_resume(uint16_t catalog_id) {
+  for (uint32_t i = 0; i < ARRAY_LENGTH(s_stale); ++i) {
+    if (s_stale[i] == catalog_id) s_stale[i] = 0;
+  }
+}
+
+void selection_forget(uint16_t catalog_id) {
+  uint32_t key = SELECTION_KEY + catalog_id;
+  if (persist_exists(key)) persist_delete(key);
+  if (!is_stale(catalog_id)) {
+    s_stale[s_stale_next] = catalog_id;
+    s_stale_next = (uint8_t)((s_stale_next + 1) % ARRAY_LENGTH(s_stale));
+  }
+}
+
 bool selection_object(uint16_t catalog_id, int32_t *object_index) {
   uint32_t key = SELECTION_KEY + catalog_id;
-  if (!persist_exists(key)) return false;
+  if (!persist_exists(key)) {
+    selection_resume(catalog_id);  // opened again: it starts from the default
+    return false;
+  }
   *object_index = persist_read_int(key);
   return true;
 }
@@ -61,6 +91,7 @@ static bool save_changed(uint32_t key, int32_t value) {
 }
 
 bool selection_save(uint16_t catalog_id, uint16_t object_index) {
+  // A forgotten catalog is still the active one; only its old index is not written back.
   return save_changed(ACTIVE_ID_KEY, catalog_id) &&
-         save_changed(SELECTION_KEY + catalog_id, object_index);
+         (is_stale(catalog_id) || save_changed(SELECTION_KEY + catalog_id, object_index));
 }

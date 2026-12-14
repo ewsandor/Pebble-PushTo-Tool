@@ -140,6 +140,9 @@ static bool decode_header(Catalog *catalog) {
   catalog->records_offset = bytes_u32(header + 4);
   catalog->strings_offset = bytes_u32(header + 8);
   catalog->hidden_types = bytes_u16(header + 16);
+  uint16_t default_object = bytes_u16(header + 18);
+  catalog->default_index = default_object && default_object <= catalog->count ?
+                           (uint16_t)(default_object - 1) : 0;
   if (catalog->provider == CATALOG_FAVORITES) {
     // No records: the count is the list's, and may be 0.
     catalog->count = favorites_count();

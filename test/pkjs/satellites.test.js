@@ -249,7 +249,7 @@ function encodingTests() {
   // "\0Satellites\0" (offset 1), "25544\0" (offset 12), "ISS\0" (offset 18).
   const blob0 = sat.encodeCatalogBlob([{id: 25544, name: 'ISS'}]);
   assert.equal(hex(blob0),
-    '0100' + '0800' + '14000000' + '1c000000' + '0100' + '0100' + '0000' + '0000' +   // header
+    '0100' + '0800' + '14000000' + '1c000000' + '0100' + '0100' + '0000' + '0100' +   // header (default_object 1: the ISS)
     '0c00' + '1200' + '0000' + '00' + '00' +                                            // record
     '00' + Buffer.from('Satellites').toString('hex') + '00' + Buffer.from('25544').toString('hex') + '00' +
     Buffer.from('ISS').toString('hex') + '00');
@@ -260,6 +260,13 @@ function encodingTests() {
   assert.deepEqual(two.slice(20, 28), [12, 0, 0, 0, 0, 0, 0, 0]);
   assert.deepEqual(two.slice(28, 36), [18, 0, 23, 0, 1, 0, 0, 0]);
   assert.deepEqual(two.slice(36, 44), [28, 0, 23, 0, 2, 0, 0, 0]);
+
+  // default_object (header +18) is the ISS's index + 1 in the given order; 0 without the ISS.
+  const defaultObject = rows => { const b = sat.encodeCatalogBlob(rows); return b[18] | (b[19] << 8); };
+  assert.equal(defaultObject([{id: 20580, name: 'Hubble'}, {id: 25544, name: 'ISS'}, {id: 7530, name: 'AO-7'}]), 2);
+  assert.equal(defaultObject([{id: 25544, name: ''}, {id: 7530, name: 'AO-7'}]), 1);
+  assert.equal(defaultObject([{id: 20580, name: 'Hubble'}, {id: 7530, name: 'AO-7'}]), 0);
+  assert.equal(two[18] | (two[19] << 8), 1, 'the ISS is the first of three rows');
 
   // Blob 1 hand-computed (exact decimal arithmetic) for the ISS and Hubble fixtures.
   const rows = [

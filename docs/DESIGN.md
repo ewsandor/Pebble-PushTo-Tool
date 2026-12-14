@@ -1437,8 +1437,12 @@ CatalogDirEntry  { uint32 offset; uint32 length; uint8 provider; uint8 flags; ui
 Catalog blob (at offset):
   CatalogHeader  { uint16 count; uint16 record_size; uint32 records_off; uint32 strings_off;
                    uint16 title_str; uint16 short_title_str;
-                   uint16 hidden_types; uint16 reserved = 0; }  (20 bytes)
+                   uint16 hidden_types; uint16 default_object; }  (20 bytes)
   hidden_types   bit n set: the label of object type n is not printed (`# hide_types:`, §8.2)
+  default_object 0 = none, else object index + 1: where the catalog opens when no selection is
+                 saved (§8.7). Built-in catalogs and CSV phone catalogs write 0; the satellite
+                 catalog points it at the ISS (NORAD 25544) when the list has it (§8.8). A value
+                 above `count` is ignored. Older watches ignore the field (it was `reserved`).
   Records        record_size × count
   String table   UTF-8, NUL-terminated; referenced by uint16 offsets; no source-credit string
 
@@ -1464,7 +1468,7 @@ BodyRecord (16 bytes)             — provider = SOLAR_SYSTEM
 
 **SatelliteRecord** (provider 2, 8 bytes, little-endian; built on the phone, never in the pack),
 blob 0 of the satellite catalog (§8.8) as for other phone catalogs (record_size 8,
-`hidden_types` 0):
+`hidden_types` 0, `default_object` the ISS's index + 1 or 0):
 
 | Offset | Type | Field |
 |---|---|---|
@@ -1652,6 +1656,18 @@ catalog, also after catalogs are added or reordered. At launch the app opens the
 catalog wherever it now is in the pack; if the pack no longer has it, the first catalog opens.
 A saved object index outside the catalog is ignored.
 
+**Default object.** With no valid saved index, `select_catalog` starts at the catalog's
+`default_index` (header `default_object` − 1, 0 when absent or out of range). With the filters on
+(`filter_new`), the search for the first match starts there instead of at 0. The satellite catalog
+bypasses the filters, so it opens at the ISS.
+
+**Forgetting.** When blob 0 of a phone catalog is replaced by different data (§8.8),
+`selection_forget(id)` deletes that catalog's object key (only if it exists) so the next open uses
+the default. The active-catalog key is kept. The open catalog is not moved, but its saves are
+ignored (a RAM list of four IDs in `selection.c`) until the user moves in it
+(`selection_resume`) or it is opened again, so the old index is not written back at exit or when
+leaving. A blob 0 with the same checksum forgets nothing.
+
 **Hidden catalogs.** Select, and long-press Select while the banner is open, step to the next
 shown catalog in pack order, wrapping, using `catalog_entry()` (the directory entry only, not
 `catalog_open`). `src/c/services/visibility.c` keeps at most 16 hidden catalog IDs in RAM. The list
@@ -1668,8 +1684,8 @@ is persisted under key 13 (§10.3), apart from `Settings`, and is replaced by th
 A received list must be an even number of bytes, at most 32. A list that would hide every catalog
 in the pack is ignored with a warning (nothing hidden). A catalog hidden while it is on screen
 stays on screen until the next Select. If the saved active catalog is hidden at launch, the next
-shown catalog opens. Selection keys are never deleted, so a catalog shown again returns to its last
-object.
+shown catalog opens. Hiding a catalog never deletes its selection key, so a catalog shown again
+returns to its last object (only `selection_forget` deletes one, above).
 
 Pack format 1 (v0.6.1 and earlier) keyed both by catalog position. At every launch,
 `selection_migrate()` moves any such keys to the IDs of the catalogs at those positions in the
@@ -1767,6 +1783,12 @@ directory on ready and when it changes, and runs the transfers through the send 
 `index.js`. A settings-page response holding `{"phoneCatalogs": [{"id", "csv"}], "mute": bool}`
 replaces the stored catalogs (test hook; the settings page never produces one; `mute` makes the
 phone ignore requests). Nothing in the app lets a user add a CSV phone catalog yet.
+
+**List changes and the default object.** `catalog_cache_begin` for blob 0 of a slot whose blob 0 is
+complete and whose checksum differs from the new one calls `selection_forget(id)` once the new
+header is written: from that point the old list is gone even if the transfer is cut off. A first
+fetch, a repeat of the same checksum and a transfer after an incomplete copy forget nothing (there
+is no old list to compare). `test/astro/test_catalog_cache.c` covers it.
 
 **Satellite elements (phone, #106).** `src/pkjs/satellites.js` owns the satellite catalog `0xFFF0`
 (provider 2, flags 7: `BYPASS_FILTERS | FAST_MOVER | HIDDEN_BY_DEFAULT`) and installs it in
@@ -1893,8 +1915,8 @@ faster than the hold time requests nothing and writes nothing, and staying on it
 with no elements request; (e) with the phone muted, staying on a satellite sends exactly one `SAT
 req 2`, the request times out and writes nothing, and the app keeps running; (c) with the phone
 answering again, a single further `SAT req 2` follows an object change plus the 1 s hold, the
-elements arrive, and a `SAT 20580` line (Hubble, first by name) with a plausible elevation and azimuth is logged and the
-elements are written; (d) after an app restart the `SAT 20580` line reappears with `req=0`, no new
+elements arrive, and a `SAT 25544` line (the ISS, the catalog's default object) with a plausible elevation and azimuth is logged and the
+elements are written; (d) after an app restart the `SAT 25544` line reappears with `req=0`, no new
 request is sent and `TEST_PERSIST` shows 0 writes. The release build runs only (a) and the opening
 of the catalog (no SAT stub there). On flint (and basalt, chalk, diorite) the hook is accepted and
 ignored: no directory arrives, Select cycles the built-ins only and `TEST_PERSIST` never appears.
@@ -2551,7 +2573,7 @@ features.
 | 13 `HIDDEN_CATALOGS` | Hidden catalog count and up to 16 IDs (34 bytes, fixed size) | Separate from `Settings` (no version bump). Missing: see §8.7. Invalid or hiding every catalog: nothing hidden |
 | 11 `FILTER_NOTICE_ACK` | Whether the filter notice (§8.6) was acknowledged | |
 | 12 `ACTIVE_CATALOG_ID` | Catalog ID (§8.3) of the active catalog | Written with the selection |
-| 0x10000 + catalog ID `SELECTION` | Last object index in that catalog | Debounced write after selection change and flush on exit |
+| 0x10000 + catalog ID `SELECTION` | Last object index in that catalog | Debounced write after selection change and flush on exit; deleted when a phone catalog's blob 0 changes (§8.7, §8.8) |
 | 0x20000 | Phone catalog directory: entry count (emery and gabbro only) | Written only when it changes (§8.8) |
 | 0x20001 + i | Directory entry i (44 bytes) | Written only when it differs |
 | 0x20100 + slot × 0x400 | Cache slot header (28 bytes) | Then chunk keys `header + 1 + blob × 0x200 + i`, 128 bytes each (§8.8) |
@@ -2563,7 +2585,8 @@ features.
 **Rule: write persist storage only when a value changes; debounce writes caused by user input.**
 `selection_save()` reads the stored value and writes the active catalog ID and object index only
 if they differ, `show_filter_banner()` clears `FILTER_NOTICE_ACK` only when a notice is pending,
-the phone-catalog cache writes nothing for a directory or catalog whose checksum matches, and
+the phone-catalog cache writes nothing for a directory or catalog whose checksum matches
+(`selection_forget` deletes a key only if it exists), and
 Favorites writes keys 14 and 15 only when a received list differs from the stored one (compared
 by a checksum kept in RAM) and key 16 once at exit.
 (`location.c` still writes the fix on each update and is left as it is.)

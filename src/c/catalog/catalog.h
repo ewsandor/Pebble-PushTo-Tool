@@ -39,6 +39,9 @@ typedef struct {
   uint16_t id;
   // Bit n set: the banner and label do not print the type label of object type n.
   uint16_t hidden_types;
+  // Object index a catalog opens at when nothing is saved (header default_object - 1); 0 if the
+  // header has none or it is out of range.
+  uint16_t default_index;
   uint8_t flags;
   uint8_t source;
   CatalogProvider provider;

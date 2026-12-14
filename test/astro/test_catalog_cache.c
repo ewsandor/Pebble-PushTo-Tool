@@ -1,6 +1,7 @@
 /* Phone catalogs in the persist cache (DESIGN §8.8): the directory, the transfer, the reader and
  * the decoder in catalog.c working on top of it, against a RAM persist store. */
 #include "../../src/c/catalog/catalog.h"
+#include "../../src/c/services/selection.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -718,6 +719,51 @@ int main(void) {
           !catalog_satellite_elements(&catalog, 0, 25544 + 0, &elements), "only a satellite catalog has elements");
   } else {
     check(catalog_dir_apply(s_message, length) < 0, "satellites are refused here");
+  }
+
+  {
+    // default_object (DESIGN §8.3, §8.7): the opening index, and the saved index of a catalog
+    // forgotten when its blob 0 changes.
+    const uint16_t id = FIRST + 9;
+    Blob mine = list, changed = other, bad_default = list, none = list;
+    Catalog catalog;
+    int32_t saved;
+    put16(mine.bytes + 18, 4);  // object index 3
+    mine.checksum = catalog_checksum(CATALOG_CHECKSUM_START, mine.bytes, mine.length);
+    put16(bad_default.bytes + 18, OBJECTS + 1);  // one past the last object
+    bad_default.checksum = catalog_checksum(CATALOG_CHECKSUM_START, bad_default.bytes,
+                                            bad_default.length);
+    none.checksum = catalog_checksum(CATALOG_CHECKSUM_START, none.bytes, none.length);
+    Spec spec = {id, 0, &mine, NULL, "Phone"};
+    catalog_dir_apply(s_message, make_directory(&spec, 1));
+    check(transfer(id, 0, &mine, -1) == CATALOG_OK && catalog_open(index_of(id), &catalog) &&
+          catalog.default_index == 3, "default_object 4 opens at index 3");
+    spec.blob = &bad_default;
+    catalog_dir_apply(s_message, make_directory(&spec, 1));
+    check(transfer(id, 0, &bad_default, -1) == CATALOG_OK && catalog_open(index_of(id), &catalog) &&
+          catalog.default_index == 0, "an out-of-range default_object is ignored");
+    spec.blob = &none;
+    catalog_dir_apply(s_message, make_directory(&spec, 1));
+    check(transfer(id, 0, &none, -1) == CATALOG_OK && catalog_open(index_of(id), &catalog) &&
+          catalog.default_index == 0, "default_object 0 means none");
+
+    selection_object(id, &saved);  // opened again: a forgotten catalog may save
+    selection_save(id, 7);
+    check(transfer(id, 0, &none, -1) == CATALOG_OK && selection_object(id, &saved) && saved == 7,
+          "a repeated, identical blob 0 keeps the saved selection");
+    catalog_dir_apply(s_message, make_directory(&spec, 1));
+    check(catalog_dir_apply(s_message, make_directory(&spec, 1)) == 0 &&
+          selection_object(id, &saved) && saved == 7, "an unchanged directory keeps it");
+    spec.blob = &changed;
+    catalog_dir_apply(s_message, make_directory(&spec, 1));
+    check(selection_object(id, &saved) && saved == 7, "a new directory alone forgets nothing yet");
+    check(transfer(id, 0, &changed, 0) == CATALOG_OK && !selection_object(id, &saved),
+          "a changed blob 0 forgets the saved selection");
+    check(transfer(id, 0, &changed, -1) == CATALOG_OK, "the transfer completes");
+    selection_object(id, &saved);
+    selection_save(id, 2);
+    check(transfer(id, 0, &changed, -1) == CATALOG_OK && selection_object(id, &saved) && saved == 2,
+          "and the next identical one keeps the new selection");
   }
 
   (void)s_unused;

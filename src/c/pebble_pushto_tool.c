@@ -1147,9 +1147,10 @@ static SearchStatus select_catalog(uint8_t catalog_index, bool filter_new,
     index = 0;
     saved = false;
   }
+  if (!saved) index = next.default_index;
   memset(&s_search, 0, sizeof(s_search));
   if (filter_new && !saved) {
-    SearchStatus status = find_object(&next, 0, 1, true, &s_search);
+    SearchStatus status = find_object(&next, index, 1, true, &s_search);
     if (status != SEARCH_MATCH) return status;
   } else {
     s_search.index = index;
@@ -1204,6 +1205,7 @@ static bool cycle_object(int direction, bool animate) {
   // With one visible object, the search wraps around to the current one.
   bool moved = s_search.index != s_object_index || left;
   activate_object(&s_search);
+  selection_resume(s_catalog.id);
   save_selection_later();
   if (animate && moved) ui_slide_next_update(direction > 0 ? UI_SLIDE_UP : UI_SLIDE_DOWN);
   else if (animate) ui_bump_next_update(direction > 0 ? UI_SLIDE_UP : UI_SLIDE_DOWN);

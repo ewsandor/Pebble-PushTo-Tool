@@ -111,6 +111,7 @@ $(OUT)/test_format: test_format.c $(ROOT)/src/c/util/format.c $(ROOT)/src/c/util
 	$(CC) $(CFLAGS) $(filter %.c,$^) $(LDLIBS) -o $@
 
 CATALOG_SOURCES := $(ROOT)/src/c/catalog/catalog.c $(ROOT)/src/c/catalog/catalog_cache.c \
+                   $(ROOT)/src/c/services/selection.c \
                    $(SOURCE)/astro.c $(SOURCE)/astro_math.c $(SOURCE)/ephemeris.c \
                    $(SOURCE)/accuracy.c $(SOURCE)/sgp4.c
 # The catalog tests that do not test Favorites link an empty one.

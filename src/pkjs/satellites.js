@@ -192,6 +192,8 @@ function parseResponse(httpStatus, text, norad) {
   }};
 }
 
+var ISS_ID = 25544;
+
 /* Blob 0: the catalog (version 3 layout, DESIGN.md 8.3). rows: [{id, name}], name '' for none. */
 function encodeCatalogBlob(rows) {
   var strings = [0], offsets = {'': 0};
@@ -204,6 +206,11 @@ function encodeCatalogBlob(rows) {
   }
   var title = intern(CATALOG_TITLE);
   var records = [];
+  // Header default_object: the ISS's index + 1, so the catalog opens there (DESIGN 8.3); 0 = none.
+  var defaultObject = 0;
+  rows.forEach(function(row, index) {
+    if (row.id === ISS_ID && !defaultObject) defaultObject = index + 1;
+  });
   rows.forEach(function(row, index) {
     var idOffset = intern(String(row.id));
     var nameOffset = intern(row.name);
@@ -211,7 +218,7 @@ function encodeCatalogBlob(rows) {
   });
   var header = [].concat(le(rows.length, 2), le(NAME_RECORD_SIZE, 2), le(CATALOG_HEADER_SIZE, 4),
                          le(CATALOG_HEADER_SIZE + records.length, 4), le(title, 2), le(title, 2),
-                         le(0, 2), le(0, 2));
+                         le(0, 2), le(defaultObject, 2));
   return header.concat(records, strings);
 }
 
