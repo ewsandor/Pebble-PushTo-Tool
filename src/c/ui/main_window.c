@@ -319,6 +319,45 @@ static void update_icons(const ScreenState *state, const ScreenState *outgoing) 
   }
 }
 
+#if defined(ASTRO_SATELLITES)
+/* The event text that fits `room` pixels: the full text, else its shorter forms in turn (only the
+ * satellite pass footer has them, DESIGN section 9.6), else the shortest, which is then clipped. */
+static const char *fit_event(const Layout *item, int room) {
+  const char *chosen = s_screen->event;
+  if (text_width(chosen, item->footer_font) <= room) return chosen;
+  for (unsigned i = 0; i < sizeof(s_screen->event_alt) / sizeof(s_screen->event_alt[0]); ++i) {
+    if (!s_screen->event_alt[i][0]) break;
+    chosen = s_screen->event_alt[i];
+    if (text_width(chosen, item->footer_font) <= room) break;
+  }
+  return chosen;
+}
+
+// The one footer line of a round screen without magnitude: where the circle is still wide.
+static void draw_round_event(GContext *context, GRect bounds, const Layout *item) {
+  int width = bounds.size.w;
+  int room = width - 120;  // the circle is narrow here: keep clear of its edge
+  int y = item->footer_y + (bounds.size.h - item->footer_y - FOOTER_TEXT_INK_H) / 2 -
+          GOTHIC_18_INK_TOP;
+  draw_text(context, fit_event(item, room), item->footer_font,
+            GRect((width - room) / 2, y, room, 22), GTextAlignmentCenter);
+}
+#endif
+
+// The right-hand footer text: "Magnitude 1.2", or "Max elevation 67°" for a satellite pass's
+// maximum elevation (DESIGN section 9.4); the short form is "mag 1.2" or "Max EL 67°".
+static void right_text(char *buffer, size_t size, bool long_form) {
+#if defined(ASTRO_SATELLITES)
+  if (s_screen->magnitude_is_max) {
+    snprintf(buffer, size, "%s %s", l10n(long_form ? STR_MAX : STR_MAX_SHORT),
+             s_screen->magnitude);
+    return;
+  }
+#endif
+  snprintf(buffer, size, "%s %s", l10n(long_form ? STR_MAGNITUDE : STR_MAG_SHORT),
+           s_screen->magnitude);
+}
+
 static void draw_footer(GContext *context, GRect bounds, const Layout *item) {
   if (!item->footer_font) {
     return;
@@ -337,6 +376,11 @@ static void draw_footer(GContext *context, GRect bounds, const Layout *item) {
       draw_text(context, s_screen->reason, item->footer_font,
                 GRect(4, text_y, width - 8, 24), GTextAlignmentCenter);
     }
+#if defined(ASTRO_SATELLITES)
+    else if (s_screen->event[0]) {
+      draw_round_event(context, bounds, item);  // a deep-space satellite says why, beside its icon
+    }
+#endif
     return;
   }
   // Static scratch: drawing is not reentrant, and the app stack is only 2 KB (issue #66).
@@ -347,35 +391,60 @@ static void draw_footer(GContext *context, GRect bounds, const Layout *item) {
     int line_h = 18;
     int magnitude_w = width - 80;
     int event_w = width - 110;
-    int block_h = FOOTER_TEXT_INK_H;
-    if (s_screen->magnitude[0] && s_screen->event[0]) block_h += line_h;
-    int y = footer_y + (bounds.size.h - footer_y - block_h) / 2 - GOTHIC_18_INK_TOP;
     if (s_screen->magnitude[0]) {
-      snprintf(magnitude, sizeof(magnitude), "%s %s", l10n(STR_MAGNITUDE), s_screen->magnitude);
+      right_text(magnitude, sizeof(magnitude), true);
       if (text_width(magnitude, item->footer_font) > magnitude_w) {
-        snprintf(magnitude, sizeof(magnitude), "%s %s", l10n(STR_MAG_SHORT), s_screen->magnitude);
+        right_text(magnitude, sizeof(magnitude), false);
+#if defined(ASTRO_SATELLITES)
+        // A maximum elevation that does not fit is left out; the event then has the line.
+        if (s_screen->magnitude_is_max &&
+            text_width(magnitude, item->footer_font) > magnitude_w) {
+          magnitude[0] = '\0';
+        }
+#endif
       }
+    }
+    int block_h = FOOTER_TEXT_INK_H;
+    if (magnitude[0] && s_screen->event[0]) block_h += line_h;
+    int y = footer_y + (bounds.size.h - footer_y - block_h) / 2 - GOTHIC_18_INK_TOP;
+    if (magnitude[0]) {
       draw_text(context, magnitude, item->footer_font,
                 GRect((width - magnitude_w) / 2, y, magnitude_w, line_h + 4),
                 GTextAlignmentCenter);
       y += line_h;
     }
-    draw_text(context, s_screen->event, item->footer_font,
+#if defined(ASTRO_SATELLITES)
+    if (!magnitude[0]) {
+      draw_round_event(context, bounds, item);
+      return;
+    }
+    const char *round_event = s_screen->magnitude_is_max ? fit_event(item, event_w) : s_screen->event;
+#else
+    const char *round_event = s_screen->event;
+#endif
+    draw_text(context, round_event, item->footer_font,
               GRect((width - event_w) / 2, y, event_w, line_h + 4), GTextAlignmentCenter);
     return;
   }
+  // The event is never truncated for the right-hand text: a satellite's event takes the shorter
+  // forms it has before the maximum elevation goes, which is dropped (or shortened) first.
+#if defined(ASTRO_SATELLITES)
+  const char *event = s_screen->magnitude[0] && !s_screen->magnitude_is_max ?
+                      s_screen->event : fit_event(item, width - 8);
+#else
+  const char *event = s_screen->event;
+#endif
   if (s_screen->magnitude[0]) {
-    snprintf(magnitude, sizeof(magnitude), "%s %s", l10n(STR_MAGNITUDE), s_screen->magnitude);
-    // The event and a gap, then the magnitude in its long form, its short form or not at all.
-    int room = width - 8 - text_width(s_screen->event, item->footer_font) -
-               (s_screen->event[0] ? 12 : 0);
+    right_text(magnitude, sizeof(magnitude), true);
+    // The event and a gap, then the right-hand text in its long form, its short form or not at all.
+    int room = width - 8 - text_width(event, item->footer_font) - (event[0] ? 12 : 0);
     if (text_width(magnitude, item->footer_font) > room) {
-      snprintf(magnitude, sizeof(magnitude), "%s %s", l10n(STR_MAG_SHORT), s_screen->magnitude);
+      right_text(magnitude, sizeof(magnitude), false);
     }
     if (text_width(magnitude, item->footer_font) > room) magnitude[0] = '\0';
   }
-  draw_text(context, s_screen->event, item->footer_font,
-            GRect(4, text_y, width - 8, 24), GTextAlignmentLeft);
+  draw_text(context, event, item->footer_font, GRect(4, text_y, width - 8, 24),
+            GTextAlignmentLeft);
   draw_text(context, magnitude, item->footer_font,
             GRect(4, text_y, width - 8, 24), GTextAlignmentRight);
 }
@@ -813,6 +882,12 @@ void ui_deinit(void) {
   s_shown = false;
   s_pending_slide = s_pending_bump = UI_SLIDE_NONE;
 }
+
+#if defined(ASTRO_SATELLITES)
+bool ui_main_window_is_top(void) {
+  return s_window && window_stack_get_top_window() == s_window;
+}
+#endif
 
 void ui_set_click_config_provider(ClickConfigProvider click_provider) {
   if (s_window) window_set_click_config_provider(s_window, click_provider);

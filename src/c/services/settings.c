@@ -34,6 +34,7 @@ static Settings defaults(void) {
     .flashlight_minutes = 5,
     .animations = true,
     .filter_lists = false,
+    .pass_alerts = true,
   };
   return settings;
 }
@@ -48,6 +49,7 @@ static bool valid(const Settings *settings) {
     settings->max_magnitude >= -2 && settings->max_magnitude <= 15 &&
     settings->refraction <= 1 && settings->red_tint <= 1 &&
     settings->flashlight_enabled <= 1 && settings->animations <= 1 && settings->filter_lists <= 1 &&
+    settings->pass_alerts <= 1 &&
     (settings->flashlight_minutes == 1 || settings->flashlight_minutes == 2 ||
      settings->flashlight_minutes == 5 || settings->flashlight_minutes == 10);
 }
@@ -63,9 +65,10 @@ void settings_load(Settings *settings) {
   }
   Settings saved = defaults();
   int read = persist_read_data(SETTINGS_KEY, &saved, sizeof(saved));
-  // Settings saved before animations or filter_lists existed keep the defaults for them.
+  // Settings saved before animations, filter_lists or pass_alerts existed keep the defaults for them.
   if ((read != (int)sizeof(saved) && read != (int)offsetof(Settings, animations) &&
-       read != (int)offsetof(Settings, filter_lists)) ||
+       read != (int)offsetof(Settings, filter_lists) &&
+       read != (int)offsetof(Settings, pass_alerts)) ||
       !valid(&saved)) {
     ASTRO_LOG(APP_LOG_LEVEL_WARNING, "Invalid saved settings; using defaults");
     return;
@@ -106,6 +109,7 @@ bool settings_apply(Settings *settings, DictionaryIterator *iterator) {
   APPLY(CFG_FLASHLIGHT_MIN, flashlight_minutes, 1, 10);
   APPLY(CFG_ANIMATIONS, animations, 0, 1);
   APPLY(CFG_FILTER_LISTS, filter_lists, 0, 1);
+  APPLY(CFG_PASS_ALERTS, pass_alerts, 0, 1);
 #undef APPLY
   if (!present) {
     return false;

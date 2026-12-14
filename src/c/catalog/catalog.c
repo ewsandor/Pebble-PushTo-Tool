@@ -405,12 +405,27 @@ __attribute__((noinline)) bool catalog_satellite_position(const Catalog *catalog
   return true;
 }
 
+bool catalog_satellite_propagator(const AstroSgp4State **state, const AstroSatElements **elements,
+                                  double *age_limit_days) {
+  if (!s_record_known || !s_record_ok) return false;
+  *state = &s_sgp4;
+  *elements = &s_elements;
+  *age_limit_days = s_age_limit_days;
+  return true;
+}
+
 CatalogSatelliteState catalog_satellite_state(const Catalog *catalog, const CatalogObject *object,
                                               double jd_utc, double *age_days) {
   return catalog && object ? satellite_load(catalog, object, jd_utc, age_days) :
                              CATALOG_SAT_NO_ELEMENTS;
 }
 #else
+bool catalog_satellite_propagator(const AstroSgp4State **state, const AstroSatElements **elements,
+                                  double *age_limit_days) {
+  (void)state; (void)elements; (void)age_limit_days;
+  return false;
+}
+
 CatalogSatelliteState catalog_satellite_state(const Catalog *catalog, const CatalogObject *object,
                                               double jd_utc, double *age_days) {
   (void)catalog; (void)object; (void)jd_utc; (void)age_days;

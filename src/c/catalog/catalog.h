@@ -140,6 +140,13 @@ typedef enum {
  * elements (OK, TOO_OLD). CATALOG_SAT_NO_ELEMENTS where satellites are not supported. */
 CatalogSatelliteState catalog_satellite_state(const Catalog *catalog, const CatalogObject *object,
                                               double jd_utc, double *age_days);
+/* The propagator of the satellite that catalog_satellite_state last prepared, for the pass search
+ * (DESIGN section 7.12): the static state (not a copy), its elements and its age limit in days.
+ * Call it right after catalog_satellite_state returned CATALOG_SAT_OK for the object: any later
+ * call for another satellite replaces the state, and a search must then restart. False where there
+ * is no usable state, and where satellites are not supported. */
+bool catalog_satellite_propagator(const AstroSgp4State **state, const AstroSatElements **elements,
+                                  double *age_limit_days);
 /* The conversion alone: one 40-byte ElementRecord to elements. False if VALID is not set or a
  * value is out of range. */
 bool catalog_satellite_decode(const uint8_t record[40], AstroSatElements *out);

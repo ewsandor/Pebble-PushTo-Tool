@@ -4,6 +4,7 @@
 #include "astro/astro.h"
 #include "astro/ephemeris.h"
 #include "astro/events.h"
+#include "astro/passes.h"
 #include "catalog/catalog.h"
 #include "catalog/catalog_sync.h"
 #include "catalog/favorites.h"
@@ -17,6 +18,7 @@
 #include "test_sgp4.h"
 #include "ui/main_window.h"
 #include "util/format.h"
+#include "util/pass_alert.h"
 #include "util/timer.h"
 
 #include <locale.h>
@@ -42,6 +44,14 @@
 #define EVENT_START_MS 300
 #define EVENT_START_NO_ANIMATION_MS 20
 #define UI_IDLE_RETRY_MS 40
+// Satellite pass search (DESIGN section 7.12): evaluations per timer slice, chosen so that a slice
+// takes about 20 ms on the emery emulator (about 130 us per evaluation), and the pause between slices.
+#define PASS_EVALUATIONS_PER_SLICE 150
+#define PASS_SLICE_GAP_MS 1
+// A pass search is repeated this often (as the rise/set search is), in seconds.
+#define PASS_REPEAT_S 600
+// Slack added to a countdown timer so that it fires just after the second or minute boundary.
+#define COUNTDOWN_SLACK_MS 15
 // Idle neighbour prefetch: wait while the app is busy, and yield between computations.
 #define PREFETCH_RETRY_MS UI_IDLE_RETRY_MS
 #define PREFETCH_NEXT_MS 1
@@ -138,6 +148,23 @@ static bool s_error_valid;
 static uint32_t s_error_refresh_ms = 60000;
 static uint32_t s_refresh_interval_ms = 60000;
 static EventJob s_event_job;
+// The next-pass search of the current satellite (DESIGN section 7.12): the running search, its
+// result and when it was requested. The footer shows the result for as long as it is valid.
+#if defined(ASTRO_SATELLITES)
+typedef struct {
+  ASTRO_LOG_TIMER_FIELDS
+  time_t requested;
+  uint32_t slices;
+} PassJob;
+static AstroPassSearch s_pass_search;
+static AstroPass s_pass;
+static PassJob s_pass_job;
+static bool s_pass_valid;
+static time_t s_pass_calculated;
+static double s_pass_start_jd;
+static AppTimer *s_pass_timer;
+static PassAlert s_pass_alert;
+#endif
 static AppTimer *s_banner_timer;
 static AppTimer *s_flashlight_timer;
 static AppTimer *s_save_timer;
@@ -203,14 +230,7 @@ static double temperature_c(time_t now) {
 }
 
 static void format_time(char *buffer, size_t size, time_t value) {
-  struct tm *local = localtime(&value);
-  if (!local || !strftime(buffer, size, clock_is_24h_style() ? "%H:%M" : "%I:%M %p", local)) {
-    snprintf(buffer, size, "--:--");
-    return;
-  }
-  if (!clock_is_24h_style() && buffer[0] == '0') {
-    memmove(buffer, buffer + 1, strlen(buffer));
-  }
+  format_clock(buffer, size, localtime(&value), clock_is_24h_style());
 }
 
 static void format_angle(char *buffer, size_t size, double angle, bool azimuth) {
@@ -493,6 +513,280 @@ static bool defer_while_animating(AppTimer **timer, AppTimerCallback callback) {
   return false;
 }
 
+#if defined(ASTRO_SATELLITES)
+static void pass_callback(void *context);
+
+static bool pass_busy(void) {
+  return s_pass_timer != NULL;
+}
+
+static void pass_cancel(void) {
+  cancel_timer(&s_pass_timer);
+  s_pass_valid = false;
+  pass_alert_reset(&s_pass_alert);
+}
+
+static FormatPassText pass_text(void) {
+  return (FormatPassText){
+    .aos = l10n(STR_AOS), .los = l10n(STR_LOS), .in = l10n(STR_IN),
+    .no_pass = l10n(STR_NO_PASS), .within_next = l10n(STR_WITHIN_NEXT), .days = l10n(STR_DAYS),
+    .day_short = l10n(STR_DAY_SHORT), .hour_short = l10n(STR_HOUR_SHORT),
+  };
+}
+
+/* The event the footer counts down to at `jd_now`: the LOS while the satellite is above the horizon
+ * (a pass under way at the search, or the AOS has passed since), else the AOS. False when there is
+ * no countdown to show. A search finished before the AOS needs no new search at the AOS: the LOS
+ * it found is the next event. */
+static bool pass_target(double jd_now, bool *above, double *target_jd) {
+  if (!s_pass_valid || (s_pass.kind != ASTRO_PASS_ABOVE && s_pass.kind != ASTRO_PASS_NEXT) ||
+      jd_now >= s_pass.los_jd_utc) {
+    return false;
+  }
+  *above = s_pass.kind == ASTRO_PASS_ABOVE || jd_now >= s_pass.aos_jd_utc;
+  *target_jd = *above ? s_pass.los_jd_utc : s_pass.aos_jd_utc;
+  return true;
+}
+
+static double pass_unix(double jd) {
+  return (jd - 2440587.5) * 86400.0;
+}
+
+/* The footer's next-pass text and its shorter forms for the fit the main window decides on (DESIGN
+ * section 9.4). Not inlined: the two local times stay off the stack of update_display. */
+static NOINLINE void pass_footer(time_t now) {
+  if (!s_pass_valid) return;
+  FormatPassText text = pass_text();
+  char *event = s_screen.event;
+  char (*alt)[sizeof(s_screen.event_alt[0])] = s_screen.event_alt;
+  switch (s_pass.kind) {
+    case ASTRO_PASS_NEVER_RISES:
+      snprintf(event, sizeof(s_screen.event), "%s", l10n(STR_NEVER_RISES));
+      return;
+    case ASTRO_PASS_NONE:
+      format_pass_none(event, sizeof(s_screen.event), &text, s_pass.window_days, 0);
+      format_pass_none(alt[0], sizeof(s_screen.event_alt[0]), &text, s_pass.window_days, 1);
+      format_pass_none(alt[1], sizeof(s_screen.event_alt[1]), &text, s_pass.window_days, 2);
+      return;
+    case ASTRO_PASS_FAILED:
+      return;
+    case ASTRO_PASS_ABOVE:
+    case ASTRO_PASS_NEXT:
+      break;
+  }
+  bool above;
+  double target_jd;
+  if (!pass_target(astro_julian_day(now), &above, &target_jd)) return;
+  double target = pass_unix(target_jd);
+  long remaining = (long)astro_floor(target - (double)now);
+  // The clock form rounds to the nearest minute, as the rise/set times do.
+  time_t event_time = (time_t)astro_floor(target + 30.0);
+  struct tm now_tm, event_tm;
+  struct tm *local = localtime(&now);
+  if (!local) return;
+  now_tm = *local;
+  local = localtime(&event_time);
+  if (!local) return;
+  event_tm = *local;
+  bool is_24h = clock_is_24h_style();
+  format_pass(event, sizeof(s_screen.event), &text, above, remaining, &now_tm, &event_tm, is_24h, 0);
+  format_pass(alt[0], sizeof(s_screen.event_alt[0]), &text, above, remaining, &now_tm, &event_tm,
+              is_24h, 1);
+  if (!strcmp(event, alt[0])) alt[0][0] = '\0';  // no shorter form (a clock time)
+  // The pass's maximum elevation goes on the right until the LOS, unless the peak is behind.
+  if (!s_pass.peak_passed) {
+    format_pass_max(s_screen.magnitude, sizeof(s_screen.magnitude),
+                    s_pass.max_elevation / ASTRO_DEG);
+    s_screen.magnitude_is_max = true;
+  }
+}
+
+/* Milliseconds until the footer's countdown changes by itself, or 0 if it shows none. It also
+ * wakes every second in the last hour before the peak, which the alert checks (a pass may last
+ * longer than the hour of LOS countdown that is counted by the second). */
+static uint32_t pass_change_ms(void) {
+  time_t seconds;
+  uint16_t milliseconds;
+  time_ms(&seconds, &milliseconds);
+  bool above;
+  double target_jd;
+  if (!s_settings.show_event || !pass_target(astro_julian_day(seconds), &above, &target_jd)) {
+    return 0;
+  }
+  long remaining = (long)astro_floor(pass_unix(target_jd) - (double)seconds);
+  uint32_t delay = format_pass_change_ms(above, remaining, milliseconds) + COUNTDOWN_SLACK_MS;
+  if (!s_pass.peak_passed) {
+    long to_peak = (long)astro_floor(pass_unix(s_pass.peak_jd_utc) - (double)seconds);
+    if (to_peak >= 0 && to_peak < 3600) {
+      uint32_t peak_delay = format_pass_change_ms(true, to_peak, milliseconds) + COUNTDOWN_SLACK_MS;
+      if (peak_delay < delay) delay = peak_delay;
+    }
+  }
+  return delay;
+}
+
+/* Starts a search from `now` for the current satellite, without touching the result on show: a
+ * search that repeats an earlier one replaces it when it is done. No search without usable elements
+ * or a location. */
+static NOINLINE void pass_start(time_t now) {
+  const AstroSgp4State *state;
+  const AstroSatElements *elements;
+  double limit_days, jd = astro_julian_day(now);
+  AstroObserver observer;
+  cancel_timer(&s_pass_timer);
+  if (catalog_satellite_state(&s_catalog, &s_object, jd, NULL) != CATALOG_SAT_OK ||
+      !catalog_satellite_propagator(&state, &elements, &limit_days) ||
+      !location_observer(&observer)) {
+    s_pass_valid = false;
+    return;
+  }
+  astro_pass_begin(&s_pass_search, state, elements, limit_days, &observer, jd);
+  s_pass_job.requested = now;
+  s_pass_job.slices = 0;
+  ASTRO_LOG_TIMER_START_FIELDS(&s_pass_job.started_seconds, &s_pass_job.started_ms);
+  s_pass_timer = app_timer_register(
+      s_settings.animations ? EVENT_START_MS : EVENT_START_NO_ANIMATION_MS, pass_callback, NULL);
+  if (!s_pass_timer) {
+    s_pass_valid = false;
+    ASTRO_LOG(APP_LOG_LEVEL_ERROR, "Could not schedule pass search");
+  }
+}
+
+/* One slice of the search. The slices are timer callbacks like the rise/set samples, so buttons and
+ * the refresh run between them; a transition or a banner holds the search back. */
+static NOINLINE void pass_callback(void *context) {
+  (void)context;
+  s_pass_timer = NULL;
+  if (s_banner_active) {
+    s_event_deferred = true;  // restarted when the banner closes (schedule_event)
+    ASTRO_LOG(APP_LOG_LEVEL_DEBUG, "Pass search held by banner (slice %u)",
+              (unsigned)s_pass_job.slices);
+    return;
+  }
+  if (defer_while_animating(&s_pass_timer, pass_callback)) return;
+  // The propagator is shared with every position calculation: it must still be this satellite's.
+  const AstroSgp4State *state;
+  const AstroSatElements *elements;
+  double limit_days;
+  if (catalog_satellite_state(&s_catalog, &s_object, astro_julian_day(time(NULL)), NULL) !=
+          CATALOG_SAT_OK ||
+      !catalog_satellite_propagator(&state, &elements, &limit_days) ||
+      state != s_pass_search.sgp4) {
+    s_pass_valid = false;
+    ASTRO_LOG(APP_LOG_LEVEL_DEBUG, "Pass search dropped: the elements changed");
+    return;
+  }
+  ASTRO_LOG_TIMER_START();
+  bool done = astro_pass_step(&s_pass_search, PASS_EVALUATIONS_PER_SLICE);
+  ASTRO_LOG_TIMER_END(end_seconds, end_ms);
+  s_pass_job.slices++;
+  ASTRO_LOG(APP_LOG_LEVEL_DEBUG, "Pass slice: %ld ms",
+            (long)ASTRO_LOG_TIMER_ELAPSED(end_seconds, start_seconds, end_ms, start_ms));
+  if (!done) {
+    s_pass_timer = app_timer_register(PASS_SLICE_GAP_MS, pass_callback, NULL);
+    if (!s_pass_timer) {
+      s_pass_valid = false;
+      ASTRO_LOG(APP_LOG_LEVEL_ERROR, "Could not schedule next pass slice");
+    }
+    return;
+  }
+  s_pass = *astro_pass_result(&s_pass_search);
+  s_pass_valid = true;
+  s_pass_calculated = s_pass_job.requested;
+  s_pass_start_jd = s_pass_search.start_jd_utc;
+  ASTRO_LOG_TIMER_END(finished_seconds, finished_ms);
+  ASTRO_LOG(APP_LOG_LEVEL_DEBUG,
+            "Pass: kind %d, %lu evals, %lu slices, %ld ms, aos %ld los %ld win %ld",
+            (int)s_pass.kind, (unsigned long)astro_pass_evaluations(&s_pass_search),
+            (unsigned long)s_pass_job.slices,
+            (long)ASTRO_LOG_TIMER_ELAPSED(finished_seconds, s_pass_job.started_seconds,
+                                          finished_ms, s_pass_job.started_ms),
+            (long)pass_unix(s_pass.aos_jd_utc), (long)pass_unix(s_pass.los_jd_utc),
+            (long)(s_pass.window_days * 86400.0));
+  // A second line: one log message is cut at about 90 characters.
+  ASTRO_LOG(APP_LOG_LEVEL_DEBUG, "Pass peak: %ld, max %ld",
+            s_pass.peak_passed ? 0L : (long)pass_unix(s_pass.peak_jd_utc),
+            s_pass.peak_passed ? -1L : (long)astro_lround(s_pass.max_elevation / ASTRO_DEG * 100.0));
+  schedule_refresh();
+  update_display();
+}
+
+/* Repeats the search when it is due, while the satellite stays current: as soon as the LOS has
+ * passed, when a window with no pass has ended, and every PASS_REPEAT_S like rise/set. The shown
+ * result stays until the new one is done, except after the LOS (no stale countdown). */
+static void pass_maintain(time_t now) {
+  if (s_pass_timer || s_event_deferred) return;
+  if (!s_settings.show_event || !s_object_valid || !clock_valid(now) ||
+      s_satellite_state != CATALOG_SAT_OK) {
+    s_pass_valid = false;
+    return;
+  }
+  bool due = !s_pass_valid;
+  if (s_pass_valid) {
+    double jd = astro_julian_day(now);
+    bool over = (s_pass.kind == ASTRO_PASS_ABOVE || s_pass.kind == ASTRO_PASS_NEXT) &&
+                jd >= s_pass.los_jd_utc;
+    bool window_end = s_pass.kind == ASTRO_PASS_NONE && jd >= s_pass_start_jd + s_pass.window_days;
+    bool periodic = s_pass.kind != ASTRO_PASS_NEVER_RISES &&
+                    (now < s_pass_calculated || now - s_pass_calculated >= PASS_REPEAT_S);
+    if (over) s_pass_valid = false;
+    due = over || window_end || periodic;
+  }
+  if (due) pass_start(now);
+}
+
+/* Vibrates when the AOS countdown of the shown satellite's pass crosses 5 minutes, 1 minute and 0,
+ * and at the peak of the pass (DESIGN section 7.12). Called at every refresh and minute tick, which
+ * come every second in the last hour before the AOS and the peak (pass_change_ms). It tracks the
+ * pass only while it is the one on the main screen; otherwise the next check starts again, so that
+ * coming back to it, a new search or a clock change does not fire a late alert (util/pass_alert.h).
+ * A pass under way at its search (ABOVE) has no AOS; a peak behind has no alert. */
+static NOINLINE void pass_alert_poll(time_t now) {
+  bool next = s_pass_valid && s_pass.kind == ASTRO_PASS_NEXT;
+  bool above = s_pass_valid && s_pass.kind == ASTRO_PASS_ABOVE;
+  bool peak = (next || above) && !s_pass.peak_passed;
+  if (!s_settings.show_event || !(next || peak) || !s_object_valid ||
+      !is_satellite(s_catalog.provider) || !clock_valid(now) || !ui_main_window_is_top()) {
+    pass_alert_reset(&s_pass_alert);
+    return;
+  }
+  double aos_unix = pass_unix(s_pass.aos_jd_utc), peak_unix = pass_unix(s_pass.peak_jd_utc);
+  int threshold = pass_alert_check(&s_pass_alert, now, next ? &aos_unix : NULL,
+                                   peak ? &peak_unix : NULL);
+  if (threshold == PASS_ALERT_NONE) return;
+  if (threshold == PASS_ALERT_PEAK) {
+    if (!s_settings.pass_alerts) {
+      ASTRO_LOG(APP_LOG_LEVEL_INFO, "Pass alert peak skipped: setting off");
+    } else if (quiet_time_is_active()) {
+      ASTRO_LOG(APP_LOG_LEVEL_INFO, "Pass alert peak skipped: Quiet Time");
+    } else {
+      ASTRO_LOG(APP_LOG_LEVEL_INFO, "Pass alert: peak");
+      // A subtle double pulse: on, off, on.
+      static const uint32_t s_peak_pulse[] = {80, 120, 80};
+      vibes_enqueue_custom_pattern(
+          (VibePattern){.durations = s_peak_pulse, .num_segments = ARRAY_LENGTH(s_peak_pulse)});
+    }
+    return;
+  }
+  if (!s_settings.pass_alerts) {
+    ASTRO_LOG(APP_LOG_LEVEL_INFO, "Pass alert %d s skipped: setting off", threshold);
+  } else if (quiet_time_is_active()) {
+    ASTRO_LOG(APP_LOG_LEVEL_INFO, "Pass alert %d s skipped: Quiet Time", threshold);
+  } else {
+    ASTRO_LOG(APP_LOG_LEVEL_INFO, "Pass alert: %d s", threshold);
+    if (threshold > 0) vibes_short_pulse(); else vibes_long_pulse();
+  }
+}
+#else
+static inline bool pass_busy(void) { return false; }
+static inline void pass_cancel(void) {}
+static inline void pass_start(time_t now) { (void)now; }
+static inline void pass_maintain(time_t now) { (void)now; }
+static inline void pass_footer(time_t now) { (void)now; }
+static inline void pass_alert_poll(time_t now) { (void)now; }
+static inline uint32_t pass_change_ms(void) { return 0; }
+#endif
+
 static void event_callback(void *context) {
   (void)context;
   s_event_timer = NULL;
@@ -552,16 +846,19 @@ static void event_callback(void *context) {
 static void schedule_event(void) {
   cancel_timer(&s_event_timer);
   s_event_valid = false;
+  pass_cancel();
   // Rise/set samples block between held steps, so wait until navigation stops. Only
   // the main screen shows rise/set, so wait for any banner to close too (#94).
   s_event_deferred = s_repeat_direction != 0 || s_banner_active;
   if (s_event_deferred) return;
   time_t now = time(NULL);
   if (!s_settings.show_event || !s_object_valid || !clock_valid(now)) return;
-  // The rise/set search treats a satellite as a fixed star at its current geocentric place,
-  // which is meaningless (it would print "Circumpolar" or a false time). The next-pass footer is a
-  // later change (#107b).
-  if (s_catalog.provider == CATALOG_SATELLITE) return;
+  // The rise/set search would treat a satellite as a fixed star at its current geocentric place
+  // (meaningless): a satellite gets the next-pass search instead (DESIGN section 7.12).
+  if (is_satellite(s_catalog.provider)) {
+    pass_start(now);
+    return;
+  }
   AstroObserver observer;
   if (!location_observer(&observer)) return;
   s_event_job = (EventJob){
@@ -689,7 +986,17 @@ static void update_display(void) {
       format_angle_placeholder(s_screen.elevation, sizeof(s_screen.elevation));
     }
   }
-  if (main_text && !s_screen.no_coordinates && s_settings.show_event && s_event_valid) {
+  if (main_text && s_object_valid && is_satellite(s_catalog.provider)) {
+    const char *deep_space = satellite_reason();
+    if (deep_space && (s_satellite_state == CATALOG_SAT_DEEP_SPACE ||
+                       s_satellite_state == CATALOG_SAT_GEOSYNCHRONOUS)) {
+      // The reason doubles as the footer, so that a round screen, which shows an icon only, says
+      // why there is no position (DESIGN section 9.7).
+      snprintf(s_screen.event, sizeof(s_screen.event), "%s", deep_space);
+    } else if (!s_screen.no_coordinates && s_settings.show_event) {
+      pass_footer(now);
+    }
+  } else if (main_text && !s_screen.no_coordinates && s_settings.show_event && s_event_valid) {
     if (s_event.kind == ASTRO_EVENT_RISE || s_event.kind == ASTRO_EVENT_SET) {
       time_t event_time = (time_t)astro_floor((s_event.jd_utc - 2440587.5) * 86400.0 + 30.0);
       char formatted[20];
@@ -991,7 +1298,7 @@ static void prefetch_callback(void *context) {
   (void)context;
   s_prefetch_timer = NULL;
   bool busy = ui_transition_active() || s_event_timer || s_step_timer || s_repeat_direction ||
-              s_working;
+              s_working || pass_busy();
   if (!busy && !prefetch_neighbour()) return;
   s_prefetch_timer = app_timer_register(busy ? PREFETCH_RETRY_MS : PREFETCH_NEXT_MS,
                                         prefetch_callback, NULL);
@@ -1086,6 +1393,8 @@ static void schedule_elements(void) {
 static void elements_ended(CatalogStatus status) {
   s_elements_busy = false;
   calculate_position(false);
+  // New elements: the old pass times are void, search again.
+  if (is_satellite(s_catalog.provider)) schedule_event();
   update_display();
 #if defined(ASTRO_DEBUG)
   if (status == CATALOG_OK) debug_log_satellite();
@@ -1119,6 +1428,7 @@ static void activate_empty(void) {
   s_current.valid = false;
   s_event_valid = false;
   cancel_timer(&s_event_timer);
+  pass_cancel();
   cancel_timer(&s_prefetch_timer);
   reset_label_history();
   calculate_position(false);
@@ -1408,7 +1718,11 @@ static void favorites_changed(void) {
 static void up_long(ClickRecognizerRef recognizer, void *context) {
   (void)recognizer; (void)context;
   vibes_short_pulse();
-  if (!s_object_valid || !favorites_can_reference(s_object.source_id, s_object.source_index)) {
+  if (!s_object_valid) return;
+  if (!favorites_can_reference(s_object.source_id, s_object.source_index)) {
+    // Favorites holds built-in objects only (DESIGN section 8.9): say so rather than buzz alone.
+    start_banner(l10n(is_satellite(s_catalog.provider) ? STR_FAV_SATELLITE : STR_FAV_UNSUPPORTED),
+                 false);
     return;
   }
   FavoritesChange change = favorites_toggle(
@@ -1596,6 +1910,9 @@ static void refresh_callback(void *context) {
   s_refresh_timer = NULL;
   if (defer_while_animating(&s_refresh_timer, refresh_callback)) return;
   calculate_position(false);
+  time_t now = time(NULL);
+  pass_maintain(now);
+  pass_alert_poll(now);
   update_display();
 }
 
@@ -1604,6 +1921,12 @@ static void refresh_callback(void *context) {
 static void schedule_refresh(void) {
   cancel_timer(&s_refresh_timer);
   uint32_t interval_ms = s_horizontal_valid && s_error_valid ? s_error_refresh_ms : REFRESH_MAX_MS;
+  if (is_satellite(s_catalog.provider) && s_horizontal_valid) {
+    // A pass countdown changes every second (m:ss) or at the minute boundary (h:mm): redraw then,
+    // not only at the position's refresh or the minute tick.
+    uint32_t countdown_ms = pass_change_ms();
+    if (countdown_ms && countdown_ms < interval_ms) interval_ms = countdown_ms;
+  }
   s_refresh_interval_ms = interval_ms;
   s_refresh_timer = app_timer_register(interval_ms, refresh_callback, NULL);
   if (!s_refresh_timer) ASTRO_LOG(APP_LOG_LEVEL_ERROR, "Could not schedule refresh");
@@ -1619,10 +1942,13 @@ static void tick(struct tm *tick_time, TimeUnits units) {
     ASTRO_LOG(APP_LOG_LEVEL_INFO, "Weather reading expired");
   }
   calculate_position(false);
+  bool satellite = is_satellite(s_catalog.provider);
+  if (satellite) pass_maintain(now);
+  pass_alert_poll(now);
   bool event_passed = s_event_valid &&
     (s_event.kind == ASTRO_EVENT_RISE || s_event.kind == ASTRO_EVENT_SET) &&
     astro_julian_day(now) >= s_event.jd_utc;
-  if (s_settings.show_event && !s_event_timer && clock_valid(now) &&
+  if (!satellite && s_settings.show_event && !s_event_timer && clock_valid(now) &&
       (event_passed || !s_event_calculated || now < s_event_calculated ||
        now - s_event_calculated >= 600)) {
     schedule_event();
@@ -1790,6 +2116,7 @@ static void deinit(void) {
     catalog_sync_cancel();
   }
   cancel_timer(&s_event_timer);
+  pass_cancel();
   cancel_timer(&s_prefetch_timer);
   cancel_timer(&s_repeat_timer);
   cancel_timer(&s_step_timer);

@@ -83,7 +83,8 @@
       "FAV_RESULT",
       "FAV_REQUEST",
       "FAV_LIST",
-      "CFG_FILTER_LISTS"
+      "CFG_FILTER_LISTS",
+      "CFG_PASS_ALERTS"
     ],
     "resources": {
       "media": [

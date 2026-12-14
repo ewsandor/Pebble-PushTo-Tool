@@ -44,6 +44,14 @@ typedef struct {
       // The estimated error, such as "(±0.025)", when it exceeds half the last digit; else empty.
       char az_marker[12], el_marker[12];
       char event[32];
+#if defined(ASTRO_SATELLITES)
+      // Shorter forms of `event`, longest first, for when it does not fit; empty for none (the
+      // satellite pass footer: drop " in", or "No pass in 2 d" and "No pass").
+      char event_alt[2][16];
+      // True when `magnitude` holds a satellite pass's maximum elevation ("67°"): the right-hand
+      // text is then "max 67°", not "Mag ..." (satellites have no magnitude).
+      bool magnitude_is_max;
+#endif
       char magnitude[16];
     };
     union {  // banner (banner true)
@@ -84,4 +92,8 @@ void ui_bump_next_update(UiSlide direction);
 // True while a screen transition animation is running. Callers keep heavy work
 // off these frames.
 bool ui_transition_active(void);
+#if defined(ASTRO_SATELLITES)
+// True while the main window is the top window of the app (no other window above it).
+bool ui_main_window_is_top(void);
+#endif
 void ui_capture_next_frame(uint32_t request);
