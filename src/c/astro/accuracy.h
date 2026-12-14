@@ -34,8 +34,19 @@ typedef struct {
   double az_deg, el_deg;  // Static error, excluding the refresh delay.
 } AstroError;
 
-// Watch clock (1 s) plus neglected DUT1 (0.9 s).
+// Watch clock (1 s) plus neglected DUT1 (0.9 s): the time error of every path except satellites.
 #define ASTRO_CLOCK_ERROR_S 1.9
+// Satellite time terms, which are split because a satellite moves much faster than the sky.
+// Watch clock offset: a starting value, since the Pebble SDK does not document how accurately the
+// watch clock follows the phone's; it multiplies the satellite's own axis rate.
+#define ASTRO_SAT_CLOCK_ERROR_S 0.5
+// Neglected DUT1 (UT1 - UTC, at most 0.9 s). It moves only the Earth-fixed frame, so it acts at
+// the Earth's rotation rate, not at the satellite's.
+#define ASTRO_DUT1_ERROR_S 0.9
+// Earth rotation rate, 360 / 86164.1 = 0.004178 deg/s, rounded up to a simple bound. It is applied
+// to elevation as it is (a conservative bound: the true effect is that times cos(latitude) times
+// sin(azimuth)) and to azimuth divided by the floored cos(El), like every sky-angle term.
+#define ASTRO_EARTH_ROTATION_DEG_S 0.0042
 // Minor-planet element drift: error_deg = ASTRO_ELEMENT_DRIFT_DEG_PER_DAY2 * age_days^2.
 #define ASTRO_ELEMENT_DRIFT_DEG_PER_DAY2 6.1e-7
 // Satellite (SGP4) element age, issue #106: position error bound
@@ -43,6 +54,9 @@ typedef struct {
 #define ASTRO_SAT_ERROR_E0_KM 1.0
 #define ASTRO_SAT_ERROR_A_KM_PER_DAY 1.0
 #define ASTRO_SAT_ERROR_B_KM_PER_DAY2 0.3
+// Age at which the element error seen from the perigee height reaches this angle: a satellite
+// whose elements are older has no position (the "Elements too old" rule, DESIGN section 7.9).
+#define ASTRO_SAT_AGE_LIMIT_DEG 1.0
 // Range used when it is unknown (<= 0 or NaN) or smaller: below any satellite SGP4 handles.
 #define ASTRO_SAT_MIN_RANGE_KM 100.0
 
@@ -55,6 +69,16 @@ void astro_error_estimate(const AstroErrorInput *in, AstroError *out);
 // published element sets; tools/measure_satellite_age_error.py, test/astro/data/satellites);
 // every measured point is at most 0.67 of the bound. NaN for a NaN age.
 double astro_satellite_element_error_deg(double age_days, double range_km);
+// Height of the perigee above the equatorial radius in km from the Kozai mean motion (rad/min) and
+// the eccentricity: a(1 - e) - Re with a = (mu / n^2)^(1/3) and the WGS-72 constants of sgp4.c
+// (mu = 398600.8 km^3/s^2, Re = 6378.135 km; Vallado et al., AIAA 2006-6753). The mean motion is
+// not un-Kozai'd, which is within 0.1% in a. At least ASTRO_SAT_MIN_RANGE_KM; NaN input gives that.
+double astro_satellite_perigee_km(double mean_motion_rad_min, double eccentricity);
+// The |age| in days at which astro_satellite_element_error_deg(age, perigee_km) reaches
+// ASTRO_SAT_AGE_LIMIT_DEG: the positive root of E0 + A age + B age^2 = tan(limit) * perigee_km.
+// About 3.2 days for the ISS (perigee 415 km) and 3.8 days for HST (520 km). The perigee, not the
+// current range, is used so that the limit does not change during a pass.
+double astro_satellite_age_limit_days(double perigee_km);
 // Refresh interval in ms for the displayed resolution res (0.01 or 0.1 degree): the shown value may
 // drift by d = max(res / 2 - static, static / 2), so T = 2 d / rate, clamped to 1..60 s and floored
 // to whole seconds; 60 s for a rate of zero.

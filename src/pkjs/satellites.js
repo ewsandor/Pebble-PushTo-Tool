@@ -19,6 +19,7 @@ var ELEMENT_VERSION = 1;
 var ELEMENT_HEADER_SIZE = 8;
 var ELEMENT_RECORD_SIZE = 40;
 var ELEMENT_VALID = 1;
+var ELEMENT_DEEP_SPACE = 2;               /* flags bit 1: period of 225 minutes or more */
 var URL_BASE = 'https://celestrak.org/NORAD/elements/gp.php?CATNR=';
 var PERMISSION_NAME = 'Internet/celestrak.org';
 var STALE_MS = 24 * 3600 * 1000;
@@ -149,7 +150,9 @@ function shortName(text) {
 
 /* Checks one CelesTrak answer. Returns {status: 'ok', name, elements}, or {status, reason, name?}
  * with status 'not_found', 'deep_space' or 'invalid'. elements holds the OMM numbers
- * (degrees, rev/day), the epoch as {epoch: UTC seconds, epochMs}. */
+ * (degrees, rev/day), the epoch as {epoch: UTC seconds, epochMs}. A 'deep_space' answer also has
+ * deepSpace: {meanMotion (rev/day), eccentricity}, which the watch uses to tell a geosynchronous
+ * orbit from other deep-space ones. */
 function parseResponse(httpStatus, text, norad) {
   var body = typeof text === 'string' ? text : '';
   if (httpStatus === 404 || /^\s*No GP data found/i.test(body)) {
@@ -178,7 +181,8 @@ function parseResponse(httpStatus, text, norad) {
   if (omm.ECCENTRICITY < 0 || omm.ECCENTRICITY >= 1) return {status: 'invalid', reason: 'eccentricity out of range'};
   if (omm.MEAN_MOTION <= 0) return {status: 'invalid', reason: 'mean motion out of range'};
   if (omm.INCLINATION < 0 || omm.INCLINATION > 180) return {status: 'invalid', reason: 'inclination out of range'};
-  if (1440 / omm.MEAN_MOTION >= DEEP_SPACE_MINUTES) return {status: 'deep_space', reason: 'period of 225 minutes or more', name: name};
+  if (1440 / omm.MEAN_MOTION >= DEEP_SPACE_MINUTES) return {status: 'deep_space', reason: 'period of 225 minutes or more', name: name,
+                                                              deepSpace: {meanMotion: omm.MEAN_MOTION, eccentricity: omm.ECCENTRICITY}};
   if (omm.MEAN_MOTION > MAX_MEAN_MOTION) return {status: 'invalid', reason: 'mean motion out of range'};
   if (Math.abs(omm.BSTAR) >= 3e38) return {status: 'invalid', reason: 'BSTAR out of range'};
   return {status: 'ok', name: name, elements: {
@@ -187,6 +191,8 @@ function parseResponse(httpStatus, text, norad) {
     eccentricity: omm.ECCENTRICITY, meanMotion: omm.MEAN_MOTION, bstar: omm.BSTAR
   }};
 }
+
+var ISS_ID = 25544;
 
 /* Blob 0: the catalog (version 3 layout, DESIGN.md 8.3). rows: [{id, name}], name '' for none. */
 function encodeCatalogBlob(rows) {
@@ -200,6 +206,11 @@ function encodeCatalogBlob(rows) {
   }
   var title = intern(CATALOG_TITLE);
   var records = [];
+  // Header default_object: the ISS's index + 1, so the catalog opens there (DESIGN 8.3); 0 = none.
+  var defaultObject = 0;
+  rows.forEach(function(row, index) {
+    if (row.id === ISS_ID && !defaultObject) defaultObject = index + 1;
+  });
   rows.forEach(function(row, index) {
     var idOffset = intern(String(row.id));
     var nameOffset = intern(row.name);
@@ -207,17 +218,39 @@ function encodeCatalogBlob(rows) {
   });
   var header = [].concat(le(rows.length, 2), le(NAME_RECORD_SIZE, 2), le(CATALOG_HEADER_SIZE, 4),
                          le(CATALOG_HEADER_SIZE + records.length, 4), le(title, 2), le(title, 2),
-                         le(0, 2), le(0, 2));
+                         le(0, 2), le(defaultObject, 2));
   return header.concat(records, strings);
 }
 
+/* The catalog order: by name, case-insensitive, then by NORAD number; rows without a name yet
+ * (a satellite outside the defaults before its first fetch) go last, by NORAD number. Blob 0 and
+ * blob 1 are encoded from the same sorted rows, so each record's element_index stays its row.
+ * Plain code-unit comparison, not localeCompare, so every phone sorts the same way. */
+function sortRows(rows) {
+  function key(row) { return row.name ? row.name.toUpperCase() : ''; }
+  return rows.slice().sort(function(a, b) {
+    var ka = key(a), kb = key(b);
+    if (!ka !== !kb) return ka ? -1 : 1;
+    if (ka !== kb) return ka < kb ? -1 : 1;
+    return a.id - b.id;
+  });
+}
+
 /* Blob 1: the elements, one 40-byte record per row, or null when no row has any. rows:
- * [{id, elements|null}]. */
+ * [{id, elements|null, deepSpace|null}]. A deep-space row has flags bit 1 (DEEP_SPACE), VALID
+ * clear and only the mean motion (rev/day * 1e8) and eccentricity (* 1e9) filled, so the watch
+ * can tell it from "not fetched" and see whether it is geosynchronous (DESIGN.md 8.3). */
 function encodeElementsBlob(rows) {
-  if (!rows.some(function(row) { return row.elements; })) return null;
+  if (!rows.some(function(row) { return row.elements || row.deepSpace; })) return null;
   var out = [ELEMENT_MAGIC, ELEMENT_VERSION, ELEMENT_RECORD_SIZE, 0].concat(le(rows.length, 2), le(0, 2));
   rows.forEach(function(row) {
     var e = row.elements;
+    if (!e && row.deepSpace) {
+      out = out.concat(le(row.id, 4), le(0, 4), le(0, 2), [ELEMENT_DEEP_SPACE, 0], le(0, 16),
+                       le(roundHalfEven(row.deepSpace.eccentricity * 1e9), 4),
+                       le(roundHalfEven(row.deepSpace.meanMotion * 1e8), 4), le(0, 4));
+      return;
+    }
     if (!e) {
       out = out.concat(le(row.id, 4), le(0, 36));
       return;
@@ -268,10 +301,12 @@ function createSatellites(services) {
   }
 
   function rows() {
-    return ids.map(function(id) {
+    return sortRows(ids.map(function(id) {
       var saved = item(id);
-      return {id: id, name: nameOf(id), elements: saved && saved.elements ? saved.elements : null};
-    });
+      var deep = saved && saved.status === 'deep_space' && saved.deepSpace ? saved.deepSpace : null;
+      return {id: id, name: nameOf(id), deepSpace: deep,
+              elements: !deep && saved && saved.elements ? saved.elements : null};
+    }));
   }
 
   /* The catalog entry for catalog_phone.js. */
@@ -291,6 +326,9 @@ function createSatellites(services) {
     if (!saved) return true;
     var now = services.now();
     if (saved.attemptAt && saved.attemptAt <= now && now - saved.attemptAt <= RETRY_MS) return false;
+    if (saved.status === 'deep_space' && saved.deepSpace && saved.fetchedAt) {
+      return now - saved.fetchedAt > STALE_MS;
+    }
     return !saved.elements || !saved.fetchedAt || now - saved.fetchedAt > STALE_MS;
   }
 
@@ -336,6 +374,11 @@ function createSatellites(services) {
       if (older) services.log('Satellite ' + id + ': older epoch ignored');
       else saved.elements = result.elements;
       saved.fetchedAt = services.now();
+      delete saved.deepSpace;
+    } else if (result.status === 'deep_space') {
+      saved.deepSpace = result.deepSpace;
+      saved.fetchedAt = services.now();
+      services.log('Satellite ' + id + ': ' + result.status + ' (' + result.reason + ')');
     } else {
       services.log('Satellite ' + id + ': ' + result.status + ' (' + result.reason + ')');
     }
@@ -459,6 +502,12 @@ function createSatellites(services) {
         return;
       }
       var result = parseResponse(200, JSON.stringify([omm]), id);
+      if (result.status === 'deep_space') {
+        accepted.push(id);
+        items[id] = {name: result.name, status: 'deep_space', deepSpace: result.deepSpace,
+                     fetchedAt: services.now(), attemptAt: services.now()};
+        return;
+      }
       if (result.status !== 'ok') {
         services.log('Satellite test seed ' + id + ' refused: ' + result.reason);
         return;
@@ -481,7 +530,7 @@ function createSatellites(services) {
 
 module.exports = {
   createSatellites: createSatellites, parseResponse: parseResponse, parseEpoch: parseEpoch,
-  encodeCatalogBlob: encodeCatalogBlob, encodeElementsBlob: encodeElementsBlob,
+  encodeCatalogBlob: encodeCatalogBlob, encodeElementsBlob: encodeElementsBlob, sortRows: sortRows,
   float32Bytes: float32Bytes, parseIdList: parseIdList, validIdList: validIdList,
   defaultIds: defaultIds, CATALOG_ID: CATALOG_ID, STORE_KEY: STORE_KEY,
   SPACING_MS: SPACING_MS, TIMEOUT_MS: TIMEOUT_MS, RETRY_MS: RETRY_MS, STALE_MS: STALE_MS

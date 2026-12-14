@@ -16,7 +16,7 @@ PACK_HEADER = struct.Struct("<4sBBH")
 # offset, length, provider, flags, catalog ID
 DIRECTORY_ENTRY = struct.Struct("<IIBBH")
 # count, record size, records offset, strings offset, title, short title,
-# hidden type mask, reserved (0)
+# hidden type mask, default_object (0)
 CATALOG_HEADER = struct.Struct("<HHIIHHHH")
 FIXED_RECORD = struct.Struct("<iihhhBBHH")
 # kind, index, ID offset, name offset, object type

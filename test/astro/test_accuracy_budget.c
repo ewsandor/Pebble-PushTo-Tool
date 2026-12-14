@@ -356,9 +356,60 @@ static void test_satellite(void) {
   in.elevation_deg = 30;
   AstroError out = estimate(&in);
   double sky = astro_error_algorithm_deg(ASTRO_PATH_SATELLITE) +
-               astro_satellite_element_error_deg(2, 500);
+               astro_satellite_element_error_deg(2, 500) +
+               ASTRO_DUT1_ERROR_S * ASTRO_EARTH_ROTATION_DEG_S;
   near(out.el_deg, sky, 1e-12, "satellite estimate in elevation");
   near(out.az_deg, sky / cos(30 * ASTRO_PI / 180), 1e-9, "satellite estimate in azimuth");
+
+  // Clock term: 0.5 s times the axis rate for a satellite (and 1.9 s for any other path); DUT1
+  // enters as Earth rotation only, so a moving satellite adds nothing for DUT1 beyond that.
+  in.rate_el_deg_s = 1.0;
+  in.rate_az_deg_s = 2.0;
+  AstroError moving = estimate(&in);
+  near(moving.el_deg - out.el_deg, ASTRO_SAT_CLOCK_ERROR_S * 1.0, 1e-12,
+       "satellite clock term in elevation");
+  near(moving.az_deg - out.az_deg, ASTRO_SAT_CLOCK_ERROR_S * 2.0, 1e-12,
+       "satellite clock term in azimuth");
+  near(ASTRO_SAT_CLOCK_ERROR_S, 0.5, 0, "satellite watch clock offset");
+  near(ASTRO_DUT1_ERROR_S * ASTRO_EARTH_ROTATION_DEG_S, 0.00378, 1e-9, "DUT1 sky term");
+  // A stationary satellite's time term is the DUT1 Earth-rotation bound alone (about 0.004 deg).
+  AstroErrorInput still = input(ASTRO_PATH_SATELLITE);
+  still.distance_au = 500.0 / 149597870.7;
+  still.elevation_deg = 0;
+  AstroError at_epoch = estimate(&still);
+  near(at_epoch.el_deg, astro_error_algorithm_deg(ASTRO_PATH_SATELLITE) +
+       astro_satellite_element_error_deg(0, 500) + 0.00378, 1e-12, "stationary satellite");
+  // The other paths keep the 1.9 s term.
+  AstroErrorInput star = input(ASTRO_PATH_FIXED);
+  star.rate_el_deg_s = 0.001;
+  star.elevation_deg = 0;
+  near(estimate(&star).el_deg - astro_error_algorithm_deg(ASTRO_PATH_FIXED), 1.9 * 0.001, 1e-12, "other paths keep 1.9 s");
+}
+
+// Age limit: the |age| at which the element error seen at the perigee height reaches 1 degree.
+static void test_age_limit(void) {
+  // ISS perigee about 415 km, HST about 520 km: 3.2 d and 3.8 d (issue #107).
+  double iss = astro_satellite_age_limit_days(415);
+  double hst = astro_satellite_age_limit_days(520);
+  near(iss, 3.19, 0.02, "ISS age limit about 3.2 d");
+  near(hst, 3.77, 0.03, "HST age limit about 3.8 d");
+  // The definition: the error at the limit is 1 degree at the perigee height.
+  for (double perigee = 100; perigee <= 3000; perigee += 130) {
+    double limit = astro_satellite_age_limit_days(perigee);
+    near(astro_satellite_element_error_deg(limit, perigee), 1.0, 1e-9, "error at the limit is 1 degree");
+    check(astro_satellite_element_error_deg(limit * 0.99, perigee) < 1.0, "below the limit");
+    check(astro_satellite_element_error_deg(limit * 1.01, perigee) > 1.0, "above the limit");
+  }
+  near(astro_satellite_age_limit_days(0), astro_satellite_age_limit_days(100), 1e-12,
+       "low perigee clamps to the minimum range");
+  near(astro_satellite_age_limit_days(NAN), astro_satellite_age_limit_days(100), 1e-12,
+       "NaN perigee clamps to the minimum range");
+  // Perigee from the mean motion: ISS 15.49835282 rev/day, e 0.0007181 -> about 414 km.
+  near(astro_satellite_perigee_km(15.49835282 * 2 * ASTRO_PI / 1440, 0.0007181), 414, 3,
+       "ISS perigee height");
+  near(astro_satellite_perigee_km(0.0, 0.1), 100, 0, "no mean motion clamps");
+  near(astro_satellite_perigee_km(1.0, 0.0), 100, 0, "a decayed orbit clamps");
+  near(astro_satellite_perigee_km(NAN, 0.1), 100, 0, "NaN clamps");
 }
 
 static void test_error_text(void) {
@@ -394,6 +445,7 @@ int main(void) {
   test_star_at_precise();
   test_error_text();
   test_satellite();
+  test_age_limit();
   if (failures) {
     printf("%d accuracy budget checks failed\n", failures);
     return 1;

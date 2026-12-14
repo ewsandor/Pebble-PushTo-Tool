@@ -112,6 +112,9 @@ static bool s_elements_busy;
 #if defined(ASTRO_DEBUG)
 static bool s_elements_requested;  // a request was sent since the object changed
 #endif
+// What the current satellite shows (catalog.h), kept by calculate_position_now; CATALOG_SAT_OK
+// for any other object.
+static CatalogSatelliteState s_satellite_state;
 static bool s_loading_banner;
 static uint16_t s_object_index;
 static bool s_object_valid;
@@ -249,8 +252,17 @@ static void append_banner_magnitude(char *buffer, size_t size, double magnitude)
   snprintf(buffer + length, size - length, "  MAG %s", formatted);
 }
 
+/* Whether a provider is the satellite catalog's. Constant false where satellites are not
+ * supported, so the compiler drops the satellite code of the 64 KB platforms. */
+static bool is_satellite(uint8_t provider) {
+  return astro_satellites_supported() && provider == CATALOG_SATELLITE;
+}
+
 // Objects read through Favorites keep their source catalog's provider (CatalogObject.provider).
 static unsigned position_validity(const CatalogObject *object) {
+  // Satellites move too fast to reuse a position: every refresh calculates one (SGP4 takes about
+  // 85 us), so there is no cache.
+  if (is_satellite(object->provider)) return 0;
   if (object->provider == CATALOG_FIXED) return 3600;
   return object->body_kind == ASTRO_MOON ? 10 : 60;
 }
@@ -271,6 +283,16 @@ static bool solar_cached(const PositionCache *cache, const CatalogObject *object
          now - cache->calculated < (time_t)position_validity(object);
 }
 
+/* The UTC Julian date a position is calculated for. A satellite crosses the sky at up to a degree
+ * a second, so its time has milliseconds; everything else uses whole seconds. */
+static double position_jd(const CatalogObject *object, time_t now) {
+  if (!is_satellite(object->provider)) return astro_julian_day(now);
+  time_t seconds;
+  uint16_t milliseconds;
+  time_ms(&seconds, &milliseconds);
+  return astro_julian_day(seconds) + milliseconds / 86400000.0;
+}
+
 static bool apparent_for(const Catalog *catalog, const CatalogObject *object,
                          uint16_t index, time_t now, AstroBodyPosition *result) {
   if (!clock_valid(now)) return false;
@@ -282,8 +304,8 @@ static bool apparent_for(const Catalog *catalog, const CatalogObject *object,
   time_t start_s, end_s;
   uint16_t start_ms, end_ms;
   time_ms(&start_s, &start_ms);
-  if (!catalog_apparent(catalog, object, ephemeris(),
-                        astro_julian_tt(astro_julian_day(now)), result)) {
+  if (!catalog_apparent(catalog, object, ephemeris(), astro_julian_tt(position_jd(object, now)),
+                        result)) {
     return false;
   }
   if (cache) {
@@ -297,12 +319,55 @@ static bool apparent_for(const Catalog *catalog, const CatalogObject *object,
 static void calculate_horizontal(time_t now);
 static void calculate_error(void);
 
+/* A satellite's position and rates, in one function of its own so that none of its locals sit
+ * under the ephemeris reads of the other objects (the stack, DESIGN §12.2). No position cache: SGP4
+ * runs at every refresh, at the time with milliseconds (position_jd). The rate comes from the
+ * position a second later, since a satellite moves among the stars. */
+static NOINLINE void calculate_satellite(time_t now) {
+  AstroBodyPosition position;
+  AstroObserver observer;
+  AstroHorizontal later;
+  double jd_utc = position_jd(&s_object, now);
+  s_satellite_state = catalog_satellite_state(&s_catalog, &s_object, jd_utc, NULL);
+  s_current.valid = false;
+  if (s_satellite_state != CATALOG_SAT_OK) return;  // not an error: the screen says why
+  if (!catalog_satellite_position(&s_catalog, &s_object, astro_julian_tt(jd_utc), &position)) {
+    if (!s_had_position_error) {
+      ASTRO_LOG(APP_LOG_LEVEL_ERROR, "Could not compute satellite %s", s_object.id);
+      s_had_position_error = true;
+    }
+    return;
+  }
+  s_had_position_error = false;
+  s_current = (PositionCache){.valid = true, .calculated = now, .position = position};
+  if (!location_observer(&observer)) return;
+  s_horizontal_valid = astro_horizontal(jd_utc, &observer, &position.equatorial,
+                                        s_settings.refraction, temperature_c(now), &s_horizontal);
+  if (!s_horizontal_valid) {
+    ASTRO_LOG(APP_LOG_LEVEL_ERROR, "Could not compute satellite horizontal coordinates");
+    return;
+  }
+  double next_jd = jd_utc + 1.0 / 86400.0;
+  if (catalog_satellite_position(&s_catalog, &s_object, astro_julian_tt(next_jd), &position) &&
+      astro_horizontal(next_jd, &observer, &position.equatorial, s_settings.refraction,
+                       temperature_c(now), &later)) {
+    double daz = astro_fabs(later.azimuth_deg - s_horizontal.azimuth_deg);
+    s_rate_az_deg_s = daz > 180 ? 360 - daz : daz;
+    s_rate_el_deg_s = astro_fabs(later.elevation_deg - s_horizontal.elevation_deg);
+  }
+}
+
 static void calculate_position_now(bool force) {
   time_t now = time(NULL);
   s_horizontal_valid = false;
   s_rate_az_deg_s = 0;
   s_rate_el_deg_s = 0;
+  s_satellite_state = CATALOG_SAT_OK;
   if (!s_object_valid || !clock_valid(now)) return;
+  if (is_satellite(s_catalog.provider)) {
+    calculate_satellite(now);
+    return;
+  }
   unsigned interval = position_validity(&s_object);
   if (force || !s_current.valid || now < s_current.calculated ||
       now - s_current.calculated >= (time_t)interval) {
@@ -310,9 +375,7 @@ static void calculate_position_now(bool force) {
     if (!apparent_for(&s_catalog, &s_object, s_object_index, now, &result)) {
       s_current.valid = false;
       if (!s_had_position_error) {
-        // A satellite without elements is expected, not an error.
-        ASTRO_LOG(s_catalog.provider == CATALOG_SATELLITE ? APP_LOG_LEVEL_INFO : APP_LOG_LEVEL_ERROR,
-                  "Could not compute %s", s_object.id);
+        ASTRO_LOG(APP_LOG_LEVEL_ERROR, "Could not compute %s", s_object.id);
         s_had_position_error = true;
       }
       return;
@@ -366,6 +429,9 @@ static NOINLINE void calculate_error(void) {
   };
   if (s_object.provider == CATALOG_FIXED) {
     input.path = ASTRO_PATH_FIXED;
+  } else if (is_satellite(s_object.provider)) {
+    input.path = ASTRO_PATH_SATELLITE;
+    input.element_age_days = s_current.position.element_age_days;
   } else {
     switch (s_object.body_kind) {
       case ASTRO_SUN: input.path = ASTRO_PATH_SUN; break;
@@ -493,7 +559,8 @@ static void schedule_event(void) {
   time_t now = time(NULL);
   if (!s_settings.show_event || !s_object_valid || !clock_valid(now)) return;
   // The rise/set search treats a satellite as a fixed star at its current geocentric place,
-  // which is meaningless (it would print "Circumpolar" or a false time). Next passes are #107.
+  // which is meaningless (it would print "Circumpolar" or a false time). The next-pass footer is a
+  // later change (#107b).
   if (s_catalog.provider == CATALOG_SATELLITE) return;
   AstroObserver observer;
   if (!location_observer(&observer)) return;
@@ -517,6 +584,23 @@ static void schedule_event(void) {
 // Label of the current object's type, or "" if the record or its source catalog hides it.
 static const char *object_type_label(void) {
   return s_object.type_hidden ? "" : l10n_object_type(s_object.type);
+}
+
+/* Why the current satellite has no position (DESIGN §9.7), or NULL if that is not the reason.
+ * "Orbital elements need refresh" is 171 px in Gothic 18, which fits the 192 px reason line of
+ * the widest rectangular screen with satellites (emery); the round screens draw an icon only. */
+static const char *satellite_reason(void) {
+  if (!is_satellite(s_catalog.provider)) return NULL;
+  switch (s_satellite_state) {
+    case CATALOG_SAT_OK: return NULL;
+    case CATALOG_SAT_DEEP_SPACE: return l10n(STR_DEEP_SPACE);
+    case CATALOG_SAT_GEOSYNCHRONOUS: return l10n(STR_GEOSYNCHRONOUS);
+    case CATALOG_SAT_TOO_OLD:
+      return s_elements_busy ? l10n(STR_LOADING_ELEMENTS) : l10n(STR_ELEMENTS_TOO_OLD);
+    case CATALOG_SAT_NO_ELEMENTS:
+      return s_elements_busy ? l10n(STR_LOADING_ELEMENTS) : l10n(STR_ELEMENTS_NEED_REFRESH);
+  }
+  return NULL;
 }
 
 static void update_display(void) {
@@ -577,7 +661,8 @@ static void update_display(void) {
     s_screen.reason = l10n(STR_CLOCK_UNSET);
   } else if (!s_catalogs_ready || !s_object_valid || (has_location && !s_current.valid)) {
     s_screen.icon = STATUS_ICON_WARNING;
-    s_screen.reason = l10n(STR_POSITION_UNAVAILABLE);
+    const char *sat_reason = s_object_valid ? satellite_reason() : NULL;
+    s_screen.reason = sat_reason ? sat_reason : l10n(STR_POSITION_UNAVAILABLE);
   } else if (location == LOCATION_WARNING) {
     s_screen.icon = STATUS_ICON_WARNING;
   } else if (location == LOCATION_ACQUIRING || location == LOCATION_MISSING) {
@@ -640,7 +725,14 @@ static void update_display(void) {
       s_screen.banner_type = s_object.name[0] ? type_label : "";
       s_screen.banner_index = s_object_index + 1;
       s_screen.banner_count = s_catalog.count;
-      if (!s_screen.no_coordinates && !s_working) {
+      const char *sat_reason = s_object_valid ? satellite_reason() : NULL;
+      if (sat_reason && !s_working) {
+        // No position to preview: say what the satellite needs. Missing or too old elements
+        // are refreshed once the satellite stays selected (schedule_elements).
+        snprintf(s_screen.banner_coordinates, sizeof(s_screen.banner_coordinates), "%s",
+                 s_satellite_state == CATALOG_SAT_NO_ELEMENTS || s_satellite_state == CATALOG_SAT_TOO_OLD ?
+                 l10n(STR_ELEMENTS_NEED_REFRESH) : sat_reason);
+      } else if (!s_screen.no_coordinates && !s_working) {
         format_banner_coordinates(s_screen.banner_coordinates,
                                   sizeof(s_screen.banner_coordinates), &s_horizontal);
         if (s_settings.show_magnitude && s_current.valid &&
@@ -921,23 +1013,22 @@ static void format_centideg(char *out, size_t size, double degrees) {
   snprintf(out, size, "%s%d.%02d", centi < 0 ? "-" : "", abs(centi) / 100, abs(centi) % 100);
 }
 
-/* Debug stub for #106: proves that the elements arrived and decode, with one propagation at the
- * current time. The SGP4 state is static (in catalog.c), not on the stack. */
+/* One SAT line for the emulator acceptance case (ui-satellite-elements): the element age, whether
+ * a request was sent since the object changed and the satellite's place, from the same
+ * catalog_apparent the main screen uses. */
 static NOINLINE void debug_log_satellite(void) {
-  AstroSatElements elements;
   AstroObserver observer;
   AstroBodyPosition position;
   AstroHorizontal horizontal;
   time_t now = time(NULL);
-  if (!clock_valid(now) || !s_object_valid || s_catalog.provider != CATALOG_SATELLITE ||
-      !catalog_satellite_elements(&s_catalog, s_object.element_index, s_object.norad,
-                                  &elements)) {
-    return;
-  }
+  double age_days = 0;
   double jd_utc = astro_julian_day(now);
+  if (!clock_valid(now) || !s_object_valid || s_catalog.provider != CATALOG_SATELLITE) return;
+  CatalogSatelliteState state = catalog_satellite_state(&s_catalog, &s_object, jd_utc, &age_days);
+  if (state != CATALOG_SAT_OK && state != CATALOG_SAT_TOO_OLD) return;
   char age[16], elevation[24], azimuth[24] = "-";
-  int tenths = (int)((jd_utc - elements.epoch_jd_utc) * 240.0 + 0.5);
-  snprintf(age, sizeof(age), "%d.%d", tenths / 10, abs(tenths) % 10);
+  int tenths = (int)(age_days * 240.0 + (age_days < 0 ? -0.5 : 0.5));
+  snprintf(age, sizeof(age), "%s%d.%d", tenths < 0 ? "-" : "", abs(tenths) / 10, abs(tenths) % 10);
   snprintf(elevation, sizeof(elevation), "-");
   if (location_observer(&observer) &&
       catalog_apparent(&s_catalog, &s_object, NULL, astro_julian_tt(jd_utc), &position) &&
@@ -952,8 +1043,8 @@ static NOINLINE void debug_log_satellite(void) {
 #endif
 
 // The current satellite stayed current for LOAD_HOLD_MS: ask for blob 1 if it is missing or
-// changed. One request at a time; a failed one is retried only after the next object or
-// directory change (schedule_elements).
+// changed. One request at a time; a failed one is retried only after the next object, directory
+// or connection change (schedule_elements). A deep-space entry has nothing to ask for.
 static NOINLINE void elements_hold_done(void *context) {
   (void)context;
   s_elements_timer = NULL;
@@ -961,16 +1052,27 @@ static NOINLINE void elements_hold_done(void *context) {
       s_load_timer || catalog_sync_active()) {
     return;
   }
-  if (catalog_sync_elements(s_catalog_index)) {
+  CatalogSatelliteState state = catalog_satellite_state(&s_catalog, &s_object,
+                                                        position_jd(&s_object, time(NULL)), NULL);
+  if (state != CATALOG_SAT_DEEP_SPACE && state != CATALOG_SAT_GEOSYNCHRONOUS &&
+      catalog_sync_elements(s_catalog_index)) {
     s_elements_busy = true;
 #if defined(ASTRO_DEBUG)
     s_elements_requested = true;
     APP_LOG(APP_LOG_LEVEL_INFO, "SAT req %d", 0x02);
 #endif
+    update_display();  // "Loading elements"
   }
 #if defined(ASTRO_DEBUG)
   debug_log_satellite();
 #endif
+}
+
+/* Whether the current satellite's elements are missing or too old, as of the last position.
+ * Only then does a returning phone connection ask again (a deep-space entry never does). */
+static bool satellite_needs_elements(void) {
+  return s_object_valid && s_catalog.provider == CATALOG_SATELLITE &&
+         (s_satellite_state == CATALOG_SAT_NO_ELEMENTS || s_satellite_state == CATALOG_SAT_TOO_OLD);
 }
 
 static void schedule_elements(void) {
@@ -980,9 +1082,11 @@ static void schedule_elements(void) {
   s_elements_timer = app_timer_register(LOAD_HOLD_MS, elements_hold_done, NULL);
 }
 
-// A blob-1 transfer ended (it was not a catalog load).
+// A blob-1 transfer ended (it was not a catalog load): new elements give a position at once.
 static void elements_ended(CatalogStatus status) {
   s_elements_busy = false;
+  calculate_position(false);
+  update_display();
 #if defined(ASTRO_DEBUG)
   if (status == CATALOG_OK) debug_log_satellite();
 #else
@@ -1043,9 +1147,10 @@ static SearchStatus select_catalog(uint8_t catalog_index, bool filter_new,
     index = 0;
     saved = false;
   }
+  if (!saved) index = next.default_index;
   memset(&s_search, 0, sizeof(s_search));
   if (filter_new && !saved) {
-    SearchStatus status = find_object(&next, 0, 1, true, &s_search);
+    SearchStatus status = find_object(&next, index, 1, true, &s_search);
     if (status != SEARCH_MATCH) return status;
   } else {
     s_search.index = index;
@@ -1100,6 +1205,7 @@ static bool cycle_object(int direction, bool animate) {
   // With one visible object, the search wraps around to the current one.
   bool moved = s_search.index != s_object_index || left;
   activate_object(&s_search);
+  selection_resume(s_catalog.id);
   save_selection_later();
   if (animate && moved) ui_slide_next_update(direction > 0 ? UI_SLIDE_UP : UI_SLIDE_DOWN);
   else if (animate) ui_bump_next_update(direction > 0 ? UI_SLIDE_UP : UI_SLIDE_DOWN);
@@ -1170,7 +1276,10 @@ static void cancel_load(void) {
   cancel_timer(&s_load_timer);
   cancel_timer(&s_elements_timer);
   catalog_sync_cancel();
-  s_elements_busy = false;
+  if (s_elements_busy) {
+    s_elements_busy = false;
+    update_display();
+  }
   hide_loading_banner();
 }
 
@@ -1474,7 +1583,11 @@ static void location_changed(bool new_fix) {
 
 static void connection_changed(bool connected) {
   location_connection_changed(connected);
-  if (connected) favorites_resend();
+  if (connected) {
+    favorites_resend();
+    // The phone is back: ask again for elements a satellite lacks or has outgrown.
+    if (satellite_needs_elements()) schedule_elements();
+  }
   update_display();
 }
 

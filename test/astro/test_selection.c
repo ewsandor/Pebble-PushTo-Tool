@@ -122,6 +122,24 @@ int main(void) {
   s_fail_writes = false;
   check(selection_save(MESSIER, 42) && object_is(MESSIER, 42), "and retried by the next save");
 
+  // A catalog whose list changed forgets its object; only that key is deleted, and nothing is
+  // written when there was none.
+  s_writes = 0;
+  selection_forget(MESSIER);
+  check(!selection_object(MESSIER, &index) && active_is(MESSIER) && s_writes == 0,
+        "forgetting deletes the object key and keeps the active catalog");
+  selection_forget(MESSIER);
+  check(s_writes == 0 && object_is(CONSTELLATIONS, 13), "forgetting nothing writes nothing");
+  check(selection_save(CONSTELLATIONS, 13) && active_is(CONSTELLATIONS), "another catalog active");
+  check(selection_save(MESSIER, 5) && !object_is(MESSIER, 5) && active_is(MESSIER),
+        "the open forgotten catalog is saved as active but does not write its old index back");
+  check(!selection_object(MESSIER, &index) &&
+        selection_save(MESSIER, 5) && object_is(MESSIER, 5),
+        "reopening it (nothing saved) lets it save again");
+  selection_forget(MESSIER);
+  selection_resume(MESSIER);
+  check(selection_save(MESSIER, 6) && object_is(MESSIER, 6), "a move in it lets it save again");
+
   // A selection already saved by ID wins over a stale legacy key.
   reset();
   persist_write_int(0x10000 + MESSIER, 5);

@@ -161,7 +161,10 @@ function parserTests() {
     epoch: 1796991925, epochMs: 71, inclination: 51.6304, raan: 142.4578, argPerigee: 118.3226,
     meanAnomaly: 241.8488, eccentricity: 0.0007181, meanMotion: 15.49835282, bstar: 0.00013783});
   assert.equal(sat.parseResponse(200, HST, 20580).status, 'ok');
-  assert.equal(sat.parseResponse(200, GPS, 48859).status, 'deep_space');
+  const gps = sat.parseResponse(200, GPS, 48859);
+  assert.equal(gps.status, 'deep_space');
+  const gpsOmm = JSON.parse(GPS)[0];
+  assert.deepEqual(gps.deepSpace, {meanMotion: gpsOmm.MEAN_MOTION, eccentricity: gpsOmm.ECCENTRICITY});
   assert.equal(sat.parseResponse(404, NOT_FOUND, 99999999).status, 'not_found');
   assert.equal(sat.parseResponse(200, NOT_FOUND, 99999999).status, 'not_found');
   assert.equal(sat.parseResponse(200, '[]', 25544).status, 'not_found');
@@ -246,7 +249,7 @@ function encodingTests() {
   // "\0Satellites\0" (offset 1), "25544\0" (offset 12), "ISS\0" (offset 18).
   const blob0 = sat.encodeCatalogBlob([{id: 25544, name: 'ISS'}]);
   assert.equal(hex(blob0),
-    '0100' + '0800' + '14000000' + '1c000000' + '0100' + '0100' + '0000' + '0000' +   // header
+    '0100' + '0800' + '14000000' + '1c000000' + '0100' + '0100' + '0000' + '0100' +   // header (default_object 1: the ISS)
     '0c00' + '1200' + '0000' + '00' + '00' +                                            // record
     '00' + Buffer.from('Satellites').toString('hex') + '00' + Buffer.from('25544').toString('hex') + '00' +
     Buffer.from('ISS').toString('hex') + '00');
@@ -257,6 +260,13 @@ function encodingTests() {
   assert.deepEqual(two.slice(20, 28), [12, 0, 0, 0, 0, 0, 0, 0]);
   assert.deepEqual(two.slice(28, 36), [18, 0, 23, 0, 1, 0, 0, 0]);
   assert.deepEqual(two.slice(36, 44), [28, 0, 23, 0, 2, 0, 0, 0]);
+
+  // default_object (header +18) is the ISS's index + 1 in the given order; 0 without the ISS.
+  const defaultObject = rows => { const b = sat.encodeCatalogBlob(rows); return b[18] | (b[19] << 8); };
+  assert.equal(defaultObject([{id: 20580, name: 'Hubble'}, {id: 25544, name: 'ISS'}, {id: 7530, name: 'AO-7'}]), 2);
+  assert.equal(defaultObject([{id: 25544, name: ''}, {id: 7530, name: 'AO-7'}]), 1);
+  assert.equal(defaultObject([{id: 20580, name: 'Hubble'}, {id: 7530, name: 'AO-7'}]), 0);
+  assert.equal(two[18] | (two[19] << 8), 1, 'the ISS is the first of three rows');
 
   // Blob 1 hand-computed (exact decimal arithmetic) for the ISS and Hubble fixtures.
   const rows = [
@@ -275,6 +285,22 @@ function encodingTests() {
     'e58e595b' + '58e83d39');
   assert.equal(hex(blob1.slice(88, 128)), '9f860100' + '00'.repeat(36));
   assert.equal(sat.encodeElementsBlob([{id: 1, elements: null}]), null);
+  assert.equal(sat.encodeElementsBlob([{id: 1, elements: null, deepSpace: null}]), null);
+
+  // A deep-space row: flags bit 1 (DEEP_SPACE), VALID clear, eccentricity and mean motion set,
+  // the rest 0; and it makes the blob exist even when no row has elements.
+  const deep = sat.encodeElementsBlob([{id: 43700, elements: null,
+    deepSpace: {meanMotion: 1.0027, eccentricity: 0.0003}}]);
+  assert.equal(deep.length, 8 + 40);
+  assert.equal(hex(deep.slice(8, 48)),
+    'b4aa0000' + '00000000' + '0000' + '0200' + '00'.repeat(16) + 'e0930400' + 'b0fff905' + '00000000');
+  assert.equal(decodeElements(deep, 43700), null, 'deep space has no usable elements');
+  const mixed = Buffer.from(sat.encodeElementsBlob([...rows, {id: 43700, elements: null,
+    deepSpace: {meanMotion: 1.0027, eccentricity: 0.0003}}]));
+  assert.equal(mixed.readUInt16LE(4), 4);
+  assert.equal(mixed[8 + 10], 1);
+  assert.equal(mixed[8 + 3 * 40 + 10], 2);
+  assert.equal(mixed.readUInt32LE(8 + 3 * 40 + 32), 100270000);
 
   // Fixed-point round trip, decoded as the watch does: angles within 1e-7 degrees, e within 1e-9,
   // mean motion within 1e-8 rev/day, epoch within a millisecond, bstar as a float.
@@ -510,7 +536,13 @@ async function refreshTests() {
   const names = receive(h, 0);
   assert.ok(Buffer.from(names).includes('NAVSTAR 81 (USA 319)'));
   assert.equal(entryOf(h).length[1], 8 + 2 * 40);
-  assert.equal(decodeElements(receive(h, 1), 48859), null, 'deep space has no elements');
+  assert.equal(decodeElements(receive(h, 1), 48859), null, 'deep space has no usable elements');
+  const deepRecord = Buffer.from(receive(h, 1)).subarray(8 + 40, 8 + 80);
+  assert.equal(deepRecord.readUInt32LE(0), 48859);
+  assert.equal(deepRecord[10], 2, 'DEEP_SPACE flag set, VALID clear');
+  const gpsDeep = JSON.parse(GPS)[0];
+  assert.equal(deepRecord.readUInt32LE(32), Math.round(gpsDeep.MEAN_MOTION * 1e8));
+  assert.equal(deepRecord.readUInt32LE(28), Math.round(gpsDeep.ECCENTRICITY * 1e9));
   h.sats.configure(true, [20580]);
   assert.deepEqual(Object.keys(JSON.parse(h.storage[sat.STORE_KEY]).items), []);
   await h.settle();
@@ -574,8 +606,39 @@ async function refreshTests() {
   assert.equal(h.requests.length, idle);
 }
 
+function sortTests() {
+  const sorted = sat.sortRows([
+    {id: 99001, name: ''}, {id: 25544, name: 'ISS'}, {id: 7530, name: 'AO-7'},
+    {id: 43013, name: 'NOAA 20'}, {id: 20580, name: 'Hubble'}, {id: 99000, name: ''},
+    {id: 50000, name: 'hubble'}, {id: 43017, name: 'AO-91'}
+  ]);
+  assert.deepEqual(sorted.map(row => row.id), [7530, 43017, 20580, 50000, 25544, 43013, 99000, 99001]);
+  // The default list: blob 0 names come out in alphabetical order, and each record's
+  // element_index points at the blob-1 record of the same NORAD number.
+  const store = new Map();
+  const phone = sat.createSatellites({
+    storage: {getItem: key => store.get(key) ?? null, setItem: (key, value) => store.set(key, value)},
+    log: () => {}, now: () => 0
+  });
+  {
+    const blob0 = Buffer.from(phone.entry().blobs[0]);
+    const count = blob0.readUInt16LE(0);
+    const names = [];
+    for (let i = 0; i < count; ++i) {
+      const at = 20 + i * 8;
+      const nameOffset = blob0.readUInt16LE(at + 2);
+      assert.equal(blob0.readUInt16LE(at + 4), i);
+      const strings = blob0.subarray(blob0.readUInt32LE(8));
+      names.push(strings.subarray(nameOffset, strings.indexOf(0, nameOffset)).toString());
+    }
+    const upper = names.map(name => name.toUpperCase());
+    assert.deepEqual(upper, upper.slice().sort());
+  }
+}
+
 async function main() {
   parserTests();
+  sortTests();
   encodingTests();
   await refreshTests();
   console.log('Satellite tests passed');

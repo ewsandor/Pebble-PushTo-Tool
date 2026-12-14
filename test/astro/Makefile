@@ -26,6 +26,7 @@ test: $(OUT)/test_core $(OUT)/test_ephemeris $(OUT)/test_horizons $(OUT)/test_ho
       $(OUT)/test_selection $(OUT)/test_format $(OUT)/test_favorites_50 $(OUT)/test_favorites_100 $(OUT)/test_catalog_cache $(OUT)/test_catalog_cache_small $(OUT)/test_catalog_cache_off \
       $(OUT)/test_sgp4_full $(OUT)/test_sgp4_low $(OUT)/test_sgp4_off \
       $(OUT)/test_satellite_decode $(OUT)/test_satellite_decode_off \
+      $(OUT)/test_satellite_reference_full $(OUT)/test_satellite_reference_low \
       $(EPHEMERIS) $(FULL_EPHEMERIS) $(FULL_VSOP_EPHEMERIS)
 	$(OUT)/test_core
 	$(OUT)/test_ephemeris $(EPHEMERIS) $(FULL_EPHEMERIS)
@@ -52,6 +53,8 @@ test: $(OUT)/test_core $(OUT)/test_ephemeris $(OUT)/test_horizons $(OUT)/test_ho
 	$(OUT)/test_sgp4_off
 	$(OUT)/test_satellite_decode
 	$(OUT)/test_satellite_decode_off
+	$(OUT)/test_satellite_reference_full data/satellites
+	$(OUT)/test_satellite_reference_low data/satellites
 	python3 test_sgp4_sweep.py $(OUT)/test_sgp4_full
 	python3 test_sgp4_sweep.py $(OUT)/test_sgp4_low
 
@@ -108,7 +111,9 @@ $(OUT)/test_format: test_format.c $(ROOT)/src/c/util/format.c $(ROOT)/src/c/util
 	$(CC) $(CFLAGS) $(filter %.c,$^) $(LDLIBS) -o $@
 
 CATALOG_SOURCES := $(ROOT)/src/c/catalog/catalog.c $(ROOT)/src/c/catalog/catalog_cache.c \
-                   $(SOURCE)/astro.c $(SOURCE)/astro_math.c $(SOURCE)/ephemeris.c
+                   $(ROOT)/src/c/services/selection.c \
+                   $(SOURCE)/astro.c $(SOURCE)/astro_math.c $(SOURCE)/ephemeris.c \
+                   $(SOURCE)/accuracy.c $(SOURCE)/sgp4.c
 # The catalog tests that do not test Favorites link an empty one.
 CATALOG_STUB := stub/favorites_stub.c
 CATALOG_HEADERS := $(wildcard $(ROOT)/src/c/catalog/*.h) $(wildcard $(ROOT)/src/c/util/*.h) \
@@ -135,12 +140,14 @@ $(OUT)/test_favorites_100: test_favorites.c $(FAVORITES_SOURCES) $(CATALOG_SOURC
 	$(CC) $(CFLAGS) -Istub $(filter %.c,$^) $(LDLIBS) -o $@
 
 $(eval $(call full_low,test_sgp4,_full,test_sgp4.c,sgp4,-DASTRO_SATELLITES))
+# The watch pipeline against Skyfield (tools/generate_satellite_reference.py, committed data).
+$(eval $(call full_low,test_satellite_reference,_full,test_satellite_reference.c,sgp4 accuracy,-DASTRO_SATELLITES))
 # Flag off: sgp4.c compiles to nothing and astro_satellites_supported() is false.
 $(eval $(call astro_test,test_sgp4_off,test_sgp4_off.c,sgp4,))
 
 # The ElementRecord conversion in catalog.c, with and without the satellite code.
-$(OUT)/test_satellite_decode: test_satellite_decode.c $(CATALOG_SOURCES) $(CATALOG_STUB) $(SOURCE)/sgp4.c $(CATALOG_HEADERS) | $(OUT)
+$(OUT)/test_satellite_decode: test_satellite_decode.c $(CATALOG_SOURCES) $(CATALOG_STUB) $(CATALOG_HEADERS) | $(OUT)
 	$(CC) $(CFLAGS) -Istub -DCATALOG_PHONE -DASTRO_SATELLITES $(filter %.c,$^) $(LDLIBS) -o $@
 
-$(OUT)/test_satellite_decode_off: test_satellite_decode.c $(CATALOG_SOURCES) $(CATALOG_STUB) $(SOURCE)/sgp4.c $(CATALOG_HEADERS) | $(OUT)
+$(OUT)/test_satellite_decode_off: test_satellite_decode.c $(CATALOG_SOURCES) $(CATALOG_STUB) $(CATALOG_HEADERS) | $(OUT)
 	$(CC) $(CFLAGS) -Istub -DCATALOG_PHONE $(filter %.c,$^) $(LDLIBS) -o $@
