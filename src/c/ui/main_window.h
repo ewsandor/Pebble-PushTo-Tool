@@ -89,4 +89,8 @@ void ui_bump_next_update(UiSlide direction);
 // True while a screen transition animation is running. Callers keep heavy work
 // off these frames.
 bool ui_transition_active(void);
+#if defined(ASTRO_SATELLITES)
+// True while the main window is the top window of the app (no other window above it).
+bool ui_main_window_is_top(void);
+#endif
 void ui_capture_next_frame(uint32_t request);

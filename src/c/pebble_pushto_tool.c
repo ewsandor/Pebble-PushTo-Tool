@@ -18,6 +18,7 @@
 #include "test_sgp4.h"
 #include "ui/main_window.h"
 #include "util/format.h"
+#include "util/pass_alert.h"
 #include "util/timer.h"
 
 #include <locale.h>
@@ -162,6 +163,7 @@ static bool s_pass_valid;
 static time_t s_pass_calculated;
 static double s_pass_start_jd;
 static AppTimer *s_pass_timer;
+static PassAlert s_pass_alert;
 #endif
 static AppTimer *s_banner_timer;
 static AppTimer *s_flashlight_timer;
@@ -521,6 +523,7 @@ static bool pass_busy(void) {
 static void pass_cancel(void) {
   cancel_timer(&s_pass_timer);
   s_pass_valid = false;
+  pass_alert_reset(&s_pass_alert);
 }
 
 static FormatPassText pass_text(void) {
@@ -711,12 +714,37 @@ static void pass_maintain(time_t now) {
   }
   if (due) pass_start(now);
 }
+
+/* Vibrates when the AOS countdown of the shown satellite's pass crosses 5 minutes, 1 minute and 0
+ * (DESIGN section 7.12). Called at every refresh and minute tick, which come every second in the
+ * last hour before the AOS (pass_change_ms). It tracks the pass only while it is the one on the
+ * main screen; otherwise the next check starts again, so that coming back to it, a new search or a
+ * clock change does not fire a late alert (util/pass_alert.h). */
+static NOINLINE void pass_alert_poll(time_t now) {
+  if (!s_settings.show_event || !s_pass_valid || s_pass.kind != ASTRO_PASS_NEXT ||
+      !s_object_valid || !is_satellite(s_catalog.provider) || !clock_valid(now) ||
+      !ui_main_window_is_top()) {
+    pass_alert_reset(&s_pass_alert);
+    return;
+  }
+  int threshold = pass_alert_check(&s_pass_alert, now, pass_unix(s_pass.aos_jd_utc));
+  if (threshold < 0) return;
+  if (!s_settings.pass_alerts) {
+    ASTRO_LOG(APP_LOG_LEVEL_INFO, "Pass alert %d s skipped: setting off", threshold);
+  } else if (quiet_time_is_active()) {
+    ASTRO_LOG(APP_LOG_LEVEL_INFO, "Pass alert %d s skipped: Quiet Time", threshold);
+  } else {
+    ASTRO_LOG(APP_LOG_LEVEL_INFO, "Pass alert: %d s", threshold);
+    if (threshold > 0) vibes_short_pulse(); else vibes_long_pulse();
+  }
+}
 #else
 static inline bool pass_busy(void) { return false; }
 static inline void pass_cancel(void) {}
 static inline void pass_start(time_t now) { (void)now; }
 static inline void pass_maintain(time_t now) { (void)now; }
 static inline void pass_footer(time_t now) { (void)now; }
+static inline void pass_alert_poll(time_t now) { (void)now; }
 static inline uint32_t pass_change_ms(void) { return 0; }
 #endif
 
@@ -1839,7 +1867,9 @@ static void refresh_callback(void *context) {
   s_refresh_timer = NULL;
   if (defer_while_animating(&s_refresh_timer, refresh_callback)) return;
   calculate_position(false);
-  pass_maintain(time(NULL));
+  time_t now = time(NULL);
+  pass_maintain(now);
+  pass_alert_poll(now);
   update_display();
 }
 
@@ -1871,6 +1901,7 @@ static void tick(struct tm *tick_time, TimeUnits units) {
   calculate_position(false);
   bool satellite = is_satellite(s_catalog.provider);
   if (satellite) pass_maintain(now);
+  pass_alert_poll(now);
   bool event_passed = s_event_valid &&
     (s_event.kind == ASTRO_EVENT_RISE || s_event.kind == ASTRO_EVENT_SET) &&
     astro_julian_day(now) >= s_event.jd_utc;

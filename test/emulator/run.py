@@ -41,7 +41,7 @@ BASE_SETTINGS = {"CFG_LABEL_MODE": 0, "CFG_SHOW_TIME": 0, "CFG_SHOW_EVENT": 0,
                  "CFG_SHOW_MAG": 0, "CFG_USE_WEATHER": 0, "WX_CLEAR": 1,
                  "CFG_PRECISION": 0, "CFG_BANNER": 0, "CFG_INVERT": 0,
                  "CFG_MIN_ELEV_ENABLED": 0, "CFG_MAX_MAG_ENABLED": 0,
-                 "CFG_TINT": 0, "TEST_CATALOG_FLAGS": 0, "CFG_HIDDEN_CATALOGS": b"\x00\x00"}
+                 "CFG_TINT": 0, "CFG_PASS_ALERTS": 1, "TEST_CATALOG_FLAGS": 0, "CFG_HIDDEN_CATALOGS": b"\x00\x00"}
 INTERACTIONS = {
     "ui-banner": ("navigation", "sanity"),
     "ui-repeat": ("navigation", "sanity"),
@@ -1595,6 +1595,49 @@ hold()
         if abs(shown - (target - now)) > tolerance + (60 if match[4] else 0):
             raise AssertionError(f"{text!r} is not {target - now} s from now ({now})")
 
+    def wait_log_after(self, mark, pattern, timeout):
+        """Waits for `pattern` in the log written after `mark`; returns the match."""
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            match = re.search(pattern, self.logs()[mark:])
+            if match:
+                return match
+            time.sleep(0.25)
+        raise AssertionError(f"{self.platform}: no log line {pattern!r} within {timeout} s")
+
+    def check_pass_alerts(self, aos):
+        """Pass alerts (debug build, DESIGN section 7.12): the vibrations at 300, 60 and 0 s before
+        the AOS of the shown satellite, each on a real crossing of the running clock only."""
+        alert = r"Pass alert(?:: | )(\d+) s(?: skipped: [A-Za-z ]+)?"
+
+        def alerts(mark):
+            return [m[0] for m in re.finditer(alert, self.logs()[mark:])]
+
+        # A clock set inside the window is no crossing: no catch-up for the 300 s alert.
+        mark = len(self.logs())
+        self.set_clock(aos - 200)
+        time.sleep(3)
+        if alerts(mark):
+            raise AssertionError(f"A clock jump inside the window alerted: {alerts(mark)}")
+        # The setting off: the crossing is seen and skipped, with no vibration.
+        self.capture({"CFG_PASS_ALERTS": 0})
+        mark = len(self.logs())
+        self.set_clock(aos - 70)
+        self.wait_log_after(mark, r"Pass alert 60 s skipped: setting off", 25)
+        if re.search(r"Pass alert: ", self.logs()[mark:]):
+            raise AssertionError("A pass alert vibrated with the setting off")
+        self.capture({"CFG_PASS_ALERTS": 1})
+        # Each threshold in turn, a few seconds after the clock is set short of it.
+        for lead, expected in ((310, 300), (65, 60), (5, 0)):
+            mark = len(self.logs())
+            self.set_clock(aos - lead)
+            self.wait_log_after(mark, rf"Pass alert: {expected} s", 25)
+            found = alerts(mark)
+            if found != [f"Pass alert: {expected} s"]:
+                raise AssertionError(f"Expected only the {expected} s alert, got {found}")
+        print(f"{self.platform}: pass alerts at 300, 60 and 0 s, none on a jump or with the "
+              "setting off", flush=True)
+
     def check_satellite_passes(self, debug):
         """The satellite footer (#107b): AOS and LOS countdowns, the clock forms, "No pass" and
         "Never rises", with the setting off and on, in the 24 and 12 hour styles.
@@ -1671,6 +1714,7 @@ hold()
                 raise AssertionError(f"Expected an upcoming pass, search kind {kind}")
             self.check_countdown(text, aos, now, "AOS")
             shot("aos-countdown")
+            self.check_pass_alerts(aos)
             # At the AOS the footer switches to the LOS countdown with no new search.
             mark = len(self.logs())
             self.set_clock(aos + 30)

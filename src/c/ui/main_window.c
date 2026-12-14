@@ -855,6 +855,12 @@ void ui_deinit(void) {
   s_pending_slide = s_pending_bump = UI_SLIDE_NONE;
 }
 
+#if defined(ASTRO_SATELLITES)
+bool ui_main_window_is_top(void) {
+  return s_window && window_stack_get_top_window() == s_window;
+}
+#endif
+
 void ui_set_click_config_provider(ClickConfigProvider click_provider) {
   if (s_window) window_set_click_config_provider(s_window, click_provider);
 }

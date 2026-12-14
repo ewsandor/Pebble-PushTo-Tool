@@ -25,6 +25,8 @@ typedef struct {
   uint8_t animations;
   // Added with Favorites; saved settings may end before it.
   uint8_t filter_lists;
+  // Added with satellite pass alerts; saved settings may end before it.
+  uint8_t pass_alerts;
 } Settings;
 
 void settings_load(Settings *settings);

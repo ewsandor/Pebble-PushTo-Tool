@@ -22,7 +22,7 @@ var WATCH_KEYS = {
   maxMagnitudeEnabled: 'CFG_MAX_MAG_ENABLED', maxMagnitude: 'CFG_MAX_MAG',
   refraction: 'CFG_REFRACTION', redTint: 'CFG_TINT',
   flashlightEnabled: 'CFG_FLASHLIGHT_ENABLED', flashlightMinutes: 'CFG_FLASHLIGHT_MIN',
-  animations: 'CFG_ANIMATIONS', filterLists: 'CFG_FILTER_LISTS'
+  animations: 'CFG_ANIMATIONS', filterLists: 'CFG_FILTER_LISTS', passAlerts: 'CFG_PASS_ALERTS'
 };
 /* The page shows 'manual' inverted, as "Use phone GPS"; storage keeps 'manual'. */
 var PHONE_KEYS = {manual: 'USE_GPS', latitude: 'LATITUDE', longitude: 'LONGITUDE', elevation: 'ELEVATION',
@@ -43,7 +43,8 @@ var LOCATION_SETTINGS = ['latitude', 'longitude', 'elevation'];
 var BOOLEAN_SETTINGS = [
   'showTime', 'showEvent', 'showMagnitude', 'useWeather', 'precision', 'banner',
   'inverted', 'minElevationEnabled', 'maxMagnitudeEnabled', 'refraction', 'redTint',
-  'flashlightEnabled', 'manual', 'animations', 'advanced', 'filterLists', 'satellites'
+  'flashlightEnabled', 'manual', 'animations', 'advanced', 'filterLists', 'satellites',
+  'passAlerts'
 ];
 var ALLOWED = {
   labelMode: [0, 1, 2], favoritesSort: [0, 1, 2], flashlightMinutes: [1, 2, 5, 10]
@@ -74,7 +75,7 @@ function defaults() {
     precision: 0, banner: 1, inverted: 0,
     minElevationEnabled: 1, minElevation: 0, maxMagnitudeEnabled: 0, maxMagnitude: 8,
     refraction: 1, redTint: 1, flashlightEnabled: platform === 'emery' ? 1 : 0,
-    flashlightMinutes: 5, animations: 1, advanced: 0, filterLists: 0, favoritesSort: 0, satellites: 0,
+    flashlightMinutes: 5, animations: 1, advanced: 0, filterLists: 0, passAlerts: 1, favoritesSort: 0, satellites: 0,
     satelliteIds: satelliteModule.defaultIds(), catalogs: {}, manual: 0, latitude: 51.4778, longitude: -0.0015, elevation: 46
   };
 }
@@ -505,7 +506,7 @@ function settingsPageScript() {
     var REVEALED_BY = [
       {toggle: 'ADVANCED', ids: ['advanced-precision', 'advanced-refraction',
                                        'advanced-filter-lists']},
-      {toggle: 'SATELLITES', ids: ['satellite-ids', 'satellite-status']},
+      {toggle: 'SATELLITES', ids: ['satellite-ids', 'satellite-pass-alerts', 'satellite-status']},
       {toggle: 'CFG_MIN_ELEV_ENABLED', ids: ['min-elevation']},
       {toggle: 'CFG_MAX_MAG_ENABLED', ids: ['max-magnitude']},
       {toggle: 'CFG_FLASHLIGHT_ENABLED', ids: ['flashlight-duration']},

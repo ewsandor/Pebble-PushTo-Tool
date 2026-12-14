@@ -1403,6 +1403,27 @@ loss (LOS) of signal of the selected satellite, and `pebble_pushto_tool.c` shows
   location) and at the end of the window of a `NONE` result. A running search never replaces the
   shown result until it finishes, except after LOS. Static `s_pass_*` state in the coordinator is
   about 340 B.
+* **Pass alerts.** With the "Pass alerts" setting (`CFG_PASS_ALERTS`, default on) the watch vibrates
+  when the AOS countdown of the shown pass crosses 5 minutes and 1 minute (`vibes_short_pulse`)
+  and at the AOS (`vibes_long_pulse`); nothing at LOS. `pass_alert_poll` in the coordinator runs at
+  every refresh and minute tick. It tracks the pass only while the satellite is on the main screen:
+  the main window is the app's top window (`ui_main_window_is_top`; a banner over it does not
+  count), the current catalog is the satellite catalog, the pass result is valid and of kind `NEXT`
+  (so it is the pass searched for the shown object: a new object, location or setting calls
+  `pass_cancel`, which drops the tracking) and `show_event` is on. Otherwise the tracking is reset.
+  The decision is `pass_alert_check` (`util/pass_alert.[ch]`, no Pebble headers, tested by
+  `test/astro/test_pass_alert.c`): it keeps the clock and AOS of the previous check and fires a
+  threshold only when the remaining time to the AOS went from above it to at or below it between
+  two checks 1 to 3 s apart (`PASS_ALERT_MAX_GAP_S`) of the same pass (AOS within 30 s), once per
+  pass. So opening the app, selecting the satellite, a new search or a clock set (forward, backward
+  or by a few seconds, which also breaks the 1 to 3 s gap) never gives a catch-up vibration, and a
+  check that comes late (more than 3 s after the last) misses the alert rather than firing it late.
+  Quiet Time (`quiet_time_is_active()`, SDK 4.44) and the setting off suppress the vibration; the
+  crossing is still consumed and the debug build logs "Pass alert %d s skipped". No extra timer:
+  inside the last hour the footer's refresh (`pass_change_ms`) already wakes at every second
+  boundary, and the three thresholds are all inside that hour, so an alert is at most about 1 s
+  late (the clock is whole seconds: it fires at the first second at or after the threshold). Only
+  emery and gabbro compile it; the setting is stored on every platform and ignored elsewhere.
 
 ---
 
@@ -2569,6 +2590,7 @@ remain in `localStorage`; watch-relevant settings are also persisted by the C ap
 | **Catalogs** (first section) | Enabled catalogs: one checkbox per catalog, in pack order, labelled with its title. Unchecked catalogs are skipped by Select. At least one stays checked: the page script restores the last box and shows a note, PKJS ignores a submission that hides every catalog, and the watch ignores such a list. Phone key `CATALOGS` (an array of booleans, not a watch key) | checkbox group | per catalog: its `# default:` header (§8.2); RASC Finest NGC, Caldwell and IAU Constellations are off |
 | | Satellites (emery and gabbro only; phone-only key `SATELLITES`: "Downloads orbits from CelesTrak when on. The Pebble app asks for internet access the first time."; reveals the two items below) | toggle | **off** |
 | | Satellites (NORAD numbers) (phone-only key `SATELLITE_IDS`; comma-separated, up to 32; invalid entries are ignored and nothing valid restores the default list; hidden while off) | text | 25544, 48274, 20580, 7530, 24278, 27607, 39444, 44909, 43017, 43013, 54234, 57166 |
+| | Vibrate before satellite passes (5 min, 1 min, AOS) (`CFG_PASS_ALERTS`; emery and gabbro only; hidden while Satellites is off; the watch alerts only for the shown satellite and not in Quiet Time, §7.12) | toggle | **on** |
 | | (status, hidden while off) one line per satellite, `name (NORAD): ` then the element age (`5 h old` up to 48 h, then `2.3 days old`), "not found", "deep space, not supported", "not fetched yet" or "internet access off in the Pebble app" | text | — |
 | **Filters** | Skip objects below elevation | toggle + slider −10…60° (slider hidden while off) | **on, 0° (horizon)** |
 | | Faintest magnitude | toggle + slider −2…15 (slider hidden while off; its hint says larger magnitudes are dimmer) | off (8.0) |
@@ -2653,6 +2675,7 @@ button.
 | phone → watch | `FAV_RESULT` | byte array | `[ref(3), status(1)]`, one per change, in order: 0 not a favorite, 1 favorite, 2 full (not added), 3 invalid reference |
 | | `FAV_LIST` | byte array | `[count u8][count × ref(3)]`: the first 50 (64 KB platforms) or 100 entries; count 0 is a 1-byte array, because a phone may drop an empty one. Sent only in answer to `FAV_REQUEST` |
 | | `CFG_FILTER_LISTS` | uint8 | 0/1, "Apply filters to Favorites and lists" (§8.6) |
+| | `CFG_PASS_ALERTS` | uint8 | 0/1, "Vibrate before satellite passes (5 min, 1 min, AOS)" (§7.12); default 1 |
 
 The inbox and outbox are opened with 512 and 64 bytes, respectively.
 
@@ -2663,7 +2686,7 @@ features.
 
 | Key | Content | Notes |
 |---|---|---|
-| 1 `SETTINGS` | `Settings` struct with version 1 | Invalid size/version/value → log a warning and use defaults (per-platform flashlight default); no migration is implemented |
+| 1 `SETTINGS` | `Settings` struct with version 1 | Invalid size/version/value → log a warning and use defaults (per-platform flashlight default); no migration is implemented. Fields appended after the first release (`animations`, `filter_lists`, `pass_alerts`) are optional: a struct saved before one ends at its offset and keeps the defaults for it and the fields after it (`pass_alerts` default on) |
 | 2 `LOCATION` | lat/lon ×10⁶, alt, source, UTC timestamp of the fix | Used at launch (marked stale until refreshed) |
 | 13 `HIDDEN_CATALOGS` | Hidden catalog count and up to 16 IDs (34 bytes, fixed size) | Separate from `Settings` (no version bump). Missing: see §8.7. Invalid or hiding every catalog: nothing hidden |
 | 11 `FILTER_NOTICE_ACK` | Whether the filter notice (§8.6) was acknowledged | |

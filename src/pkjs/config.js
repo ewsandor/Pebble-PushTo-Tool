@@ -92,6 +92,9 @@ function buildConfig(page) {
       {type: 'input', id: 'satellite-ids', messageKey: 'SATELLITE_IDS',
        label: 'Satellites (NORAD numbers)',
        description: 'Separated by commas, up to 32. Empty or invalid entries restore the default list.'},
+      {type: 'toggle', id: 'satellite-pass-alerts', messageKey: 'CFG_PASS_ALERTS',
+       label: 'Vibrate before satellite passes (5 min, 1 min, AOS)',
+       description: 'Only while that satellite is shown on the main screen, and not in Quiet Time.'},
       {type: 'text', id: 'satellite-status', defaultValue:
        '<span class="description" style="padding:0">' +
        (page.satellites.status || []).map(escapeHtml).join('<br>') + '</span>'}
