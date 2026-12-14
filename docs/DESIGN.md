@@ -1808,17 +1808,32 @@ in `wscript`).
     changes it to), so PKJS maps them to entries through that
     view and applies them only if their count equals the list's, otherwise it logs and ignores them
     (the list changed while the page was open).
-  * **Add from catalog** (`FAVORITES_ADD_CATALOG`): "None" plus each built-in catalog (Favorites
-    is not in the index). One select per catalog (`FAVORITES_ADD_<id>`, element ID
-    `favorites-add-<id>`) lists its objects as "ID name" (name only for the Solar System), value
-    the object's index, first option "Choose an object". The page script hides all of them and
-    shows only the chosen catalog's. Adding is one object per save, appended to the list (a
-    duplicate is a no-op; at the limit it is ignored and logged). Nothing about the add controls is
-    kept: PKJS resets those values in Clay's saved settings whenever it opens the page (Clay would
-    otherwise restore every value it received), as it does for the checkboxes. When the list has
-    the watch's limit (100 or 50) the add controls are replaced by "Favorites is full (N). Uncheck
-    some to add more." The object lists add about 22 KB of JSON to the page configuration.
-  * On save PKJS applies the removals, then the add, then the new settings, and sends a `FAV_LIST`
+  * **Add from catalog** (a bulk editor, no round trip to the phone): a catalog select ("None" plus
+    each built-in catalog; Favorites is not in the index), one object select per catalog (element
+    ID `favorites-add-<id>`, "ID name" labels, name only for the Solar System, value the object's
+    index, first option "Choose an object"), then an **Add** button (`favorites-add-button`).
+    The add controls are always shown, also when the list is full, because unticking boxes frees
+    room. A Clay page can hand values to the phone only by closing, so Add *stages* the object in
+    the page and one Save applies everything. The page script (`settingsPageScript` in `index.js`,
+    public Clay API only) does this:
+    * Only the chosen catalog's object select is shown; Add is disabled until an object is chosen.
+    * Add appends `catalogId:index` to the hidden input `FAVORITES_ADD_LIST`
+      (`favorites-add-list`, always hidden, the only add control with a message key, so the only one
+      Save returns), resets the object select and keeps the catalog, so the next object of that
+      catalog is one tap. Labels come from the options already in the select (`item.config`).
+    * The text `favorites-added` shows "Added on save (n): label, ..." and **Undo last add**
+      (`favorites-add-undo`) removes the last staged entry; both are hidden while nothing is staged.
+    * An object that is a ticked favorite or already staged is not staged again: the note
+      `favorites-add-note` says "M31 is already a favorite." It also says "Favorites is full (N).
+      Uncheck some to add more." when ticked favorites plus staged entries would exceed the limit
+      (100 or 50, passed in `meta.userData` with each checkbox's `catalogId:index`). Unticking a
+      box frees room; ticking boxes back on drops the newest staged entries. The note clears on
+      the next successful add, Undo or catalog change.
+    * Nothing about the add controls is remembered: the controls have no message key, and PKJS
+      sets `FAVORITES_ADD_LIST` to '' (and all boxes to ticked) in Clay's saved settings when it
+      opens the page, because Clay restores every value it received.
+    * The object lists add about 22 KB of JSON to the page configuration.
+  * On save PKJS applies the removals, then each staged entry in order, then the new settings, and sends a `FAV_LIST`
     unasked if the view the watch would receive (its first `limit` entries) changed: this is the
     one case where the phone sends a list without a `FAV_REQUEST`. The watch handles it like any
     other list.

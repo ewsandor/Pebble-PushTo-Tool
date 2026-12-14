@@ -539,10 +539,61 @@ function settingsPageScript() {
       note.show();
     });
 
-    // Add a favorite: only the object list of the chosen catalog is shown.
-    var picker = clayConfig.getItemByMessageKey('FAVORITES_ADD_CATALOG');
-    if (picker) {
-      var addIds = clayConfig.meta.userData.favoritesAddIds || [];
+    // Add favorites: choose a catalog, choose an object, tap Add. Each addition is staged in the
+    // hidden FAVORITES_ADD_LIST input ("catalogId:index,..."), which Save returns to the phone.
+    var picker = clayConfig.getItemById('favorites-add-catalog');
+    var addButton = clayConfig.getItemById('favorites-add-button');
+    if (picker && addButton) {
+      var data = clayConfig.meta.userData;
+      var addIds = data.favoritesAddIds || [];
+      var shownKeys = data.favoritesKeys || [];
+      var limit = data.favoritesLimit || 0;
+      var list = clayConfig.getItemById('favorites-add-list');
+      var added = clayConfig.getItemById('favorites-added');
+      var undo = clayConfig.getItemById('favorites-add-undo');
+      var message = clayConfig.getItemById('favorites-add-note');
+      var boxes = clayConfig.getItemByMessageKey('FAVORITES');
+      var staged = [];
+      var escape = function(text) {
+        return String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      };
+      var wrap = function(text) {
+        return text ? '<span class="description" style="padding:0">' + escape(text) + '</span>' : '';
+      };
+      var chosen = function() {
+        return clayConfig.getItemById('favorites-add-' + picker.get());
+      };
+      var labelOf = function(item, value) {
+        var option = item.config.options[Number(value) + 1];
+        return option ? option.label : value;
+      };
+      var ticked = function() {
+        var keys = [];
+        var on = boxes ? boxes.get() : [];
+        shownKeys.forEach(function(key, i) { if (on[i]) keys.push(key); });
+        return keys;
+      };
+      var refresh = function() {
+        var item = chosen();
+        list.set(staged.map(function(entry) { return entry.key; }).join(','));
+        added.set(wrap(staged.length ? 'Added on save (' + staged.length + '): ' +
+                       staged.map(function(entry) { return entry.label; }).join(', ') : ''));
+        if (staged.length) {
+          added.show();
+          undo.show();
+        } else {
+          added.hide();
+          undo.hide();
+        }
+        if (item && item.get()) addButton.enable();
+        else addButton.disable();
+      };
+      var say = function(text) {
+        message.set(wrap(text));
+        if (text) message.show();
+        else message.hide();
+      };
+      var fullText = 'Favorites is full (' + limit + '). Uncheck some to add more.';
       var showChosen = function() {
         addIds.forEach(function(id) {
           var item = clayConfig.getItemById(id);
@@ -550,8 +601,51 @@ function settingsPageScript() {
           if (id === 'favorites-add-' + picker.get()) item.show();
           else item.hide();
         });
+        say('');
+        refresh();
       };
+      addIds.forEach(function(id) {
+        var item = clayConfig.getItemById(id);
+        if (item) item.on('change', refresh);
+      });
       picker.on('change', showChosen);
+      addButton.on('click', function() {
+        var item = chosen();
+        if (!item || !item.get()) return;
+        var key = picker.get() + ':' + item.get();
+        var label = labelOf(item, item.get());
+        var taken = staged.map(function(entry) { return entry.key; }).concat(ticked());
+        if (taken.indexOf(key) !== -1) {
+          say(label + ' is already a favorite.');
+        } else if (taken.length >= limit) {
+          say(fullText);
+        } else {
+          staged.push({key: key, label: label});
+          say('');
+        }
+        item.set('');
+        refresh();
+      });
+      undo.on('click', function() {
+        staged.pop();
+        say('');
+        refresh();
+      });
+      // Ticking boxes back on can leave too many: drop the newest staged entries.
+      if (boxes) {
+        boxes.on('change', function() {
+          var room = limit - ticked().length;
+          if (staged.length > Math.max(room, 0)) {
+            staged = staged.slice(0, Math.max(room, 0));
+            say(fullText);
+          } else {
+            say('');
+          }
+          refresh();
+        });
+      }
+      list.hide();
+      message.hide();
       showChosen();
     }
 
@@ -616,10 +710,11 @@ function showSettings() {
     // The page keeps no memory of what was ticked or chosen: Clay saves every value it gets back
     // and would restore it, so the list is all ticked and the add pickers are back on "None".
     stored.FAVORITES = favorites.pageItems().map(function() { return true; });
-    stored.FAVORITES_ADD_CATALOG = '';
-    addCatalogs.forEach(function(catalog) { stored['FAVORITES_ADD_' + catalog.id] = ''; });
+    stored.FAVORITES_ADD_LIST = '';
     clay.meta.userData = {
       lastFix: lastFix,
+      favoritesLimit: favoritesModule.limitFor(platform),
+      favoritesKeys: favorites.view().map(function(item) { return item.catalogId + ':' + item.index; }),
       favoritesAddIds: addCatalogs.map(function(catalog) { return 'favorites-add-' + catalog.id; })
     };
     clay.setSettings(stored);
@@ -674,14 +769,16 @@ function catalogChoicesFromPage(entry) {
   return changed ? choices : null;
 }
 
-/* The object chosen under "Add from catalog", if any: the catalog's ID, then the object's index
- * in that catalog's select. */
-function addFavoriteFromPage(values, limit) {
-  var catalog = values.FAVORITES_ADD_CATALOG && values.FAVORITES_ADD_CATALOG.value;
-  if (typeof catalog !== 'string' || !/^[0-9]+$/.test(catalog)) return;
-  var object = values['FAVORITES_ADD_' + catalog];
-  if (!object || typeof object.value !== 'string' || !/^[0-9]+$/.test(object.value)) return;
-  favorites.add(Number(catalog), Number(object.value), limit);
+/* The additions staged on the page: "catalogId:index,catalogId:index" in the order added. Parts
+ * that are not two numbers are ignored, and at most `limit` are read. */
+function stagedFavorites(value, limit) {
+  if (typeof value !== 'string') return [];
+  var found = [];
+  value.split(',').slice(0, limit).forEach(function(part) {
+    var match = /^([0-9]{1,5}):([0-9]{1,3})$/.exec(part);
+    if (match) found.push([Number(match[1]), Number(match[2])]);
+  });
+  return found;
 }
 
 function saveSettingsPage(response) {
@@ -710,7 +807,8 @@ function saveSettingsPage(response) {
   if (values.FAVORITES && !favorites.applyPage(values.FAVORITES.value)) {
     console.log('Ignoring favorites: the list changed while the page was open');
   }
-  addFavoriteFromPage(values, limit);
+  stagedFavorites(values.FAVORITES_ADD_LIST && values.FAVORITES_ADD_LIST.value, limit)
+    .forEach(function(entry) { favorites.add(entry[0], entry[1], limit); });
   applyChanges(changes);
   if (favorites.snapshot(limit) !== before) favorites.onRequest(limit);
 }

@@ -479,119 +479,222 @@ function pageAddLayout() {
   const items = (favorites, limit) => buildConfig({catalogCredits: CREDITS, platform: 'emery',
     favorites, favoritesLimit: limit, favoritesAdd: add}).filter(item => item.type === 'section')[1].items;
   const kinds = list => list.map(item => item.messageKey || item.id || item.type);
+  const controls = ['favorites-add-catalog', 'favorites-add-100', 'favorites-add-300', 'favorites-add-button',
+                    'favorites-added', 'favorites-add-undo', 'favorites-add-note', 'FAVORITES_ADD_LIST'];
   // Sort by first, then the list, then the add controls.
   const open = items(['A0 (Test)'], 100);
-  assert.deepEqual(kinds(open), ['heading', 'FAVORITES_SORT', 'FAVORITES', 'FAVORITES_ADD_CATALOG',
-                                 'FAVORITES_ADD_100', 'FAVORITES_ADD_300']);
+  assert.deepEqual(kinds(open), ['heading', 'FAVORITES_SORT', 'FAVORITES', ...controls]);
   assert.deepEqual(open[1].options, [{label: 'Order added', value: '0'}, {label: 'Catalog', value: '1'},
                                      {label: 'Name', value: '2'}]);
   assert.equal(open[3].label, 'Add from catalog');
   assert.deepEqual(open[3].options, [{label: 'None', value: ''}, {label: 'Test & catalog', value: '100'},
                                      {label: 'Another', value: '300'}]);
   assert.equal(open[3].defaultValue, '');
-  assert.equal(open[4].id, 'favorites-add-100');
   assert.equal(open[4].label, 'Test &amp; catalog');
   assert.deepEqual(open[4].options, [{label: 'Choose an object', value: ''},
                                      {label: 'A0', value: '0'}, {label: 'A1 Name & <one>', value: '1'}]);
-  // Empty: the note, then the add controls.
-  assert.deepEqual(kinds(items([], 100)).slice(0, 4), ['heading', 'FAVORITES_SORT', 'favorites-empty',
-                                                      'FAVORITES_ADD_CATALOG']);
-  // Full: a note instead of the add controls; over the limit also says what the watch shows.
+  // Only the staged list is returned to the phone: the pickers have no message key.
+  assert.equal(open.filter(item => item.messageKey === 'FAVORITES_ADD_LIST').length, 1);
+  assert.ok(!JSON.stringify(open).includes('FAVORITES_ADD_CATALOG'));
+  const button = open.find(item => item.id === 'favorites-add-button');
+  assert.deepEqual([button.type, button.defaultValue], ['button', 'Add']);
+  assert.equal(open.find(item => item.id === 'favorites-add-undo').defaultValue, 'Undo last add');
+  // Empty: the note, then the add controls. Full: the controls stay (unticking frees room).
+  assert.deepEqual(kinds(items([], 100)), ['heading', 'FAVORITES_SORT', 'favorites-empty', ...controls]);
   const full = items(Array.from({length: 50}, () => 'A0 (Test)'), 50);
-  assert.deepEqual(kinds(full), ['heading', 'FAVORITES_SORT', 'FAVORITES', 'favorites-full']);
-  assert.match(full[3].defaultValue, /Favorites is full \(50\)\. Uncheck some to add more\./);
+  assert.deepEqual(kinds(full), ['heading', 'FAVORITES_SORT', 'FAVORITES', ...controls]);
   const over = items(Array.from({length: 60}, () => 'A0 (Test)'), 50);
-  assert.deepEqual(kinds(over).slice(-2), ['favorites-full', 'favorites-limit-note']);
-  assert.ok(!JSON.stringify(open).includes('is full'));
+  assert.equal(kinds(over).at(-1), 'favorites-limit-note');
+  assert.ok(!JSON.stringify(full).includes('is full'));
 }
 
-/* The page script's handling of the add controls. */
-function pageScript(ids, chosen = '') {
+/* Stand-in for the Clay page: items with the public API the page script uses. */
+function pageScript(config, ticked = [], keys = [], limit = 100) {
   class Item {
-    constructor(value) { this.value = value; this.visible = true; this.handlers = {}; }
+    constructor(spec, value) {
+      this.config = spec || {}; this.value = value; this.visible = true; this.enabled = true;
+      this.handlers = {};
+    }
     get() { return this.value; }
     set(value) { this.value = value; (this.handlers.change || []).forEach(fn => fn()); }
     on(name, fn) { (this.handlers[name] = this.handlers[name] || []).push(fn); }
     show() { this.visible = true; }
     hide() { this.visible = false; }
-    disable() {}
+    enable() { this.enabled = true; }
+    disable() { this.enabled = false; }
+    click() { if (this.enabled) (this.handlers.click || []).forEach(fn => fn()); }
+    tick(index) { const next = this.value.slice(); next[index] = !next[index]; this.set(next); }
   }
-  const items = {FAVORITES_ADD_CATALOG: new Item(chosen), CATALOGS: new Item([true]),
-                 'catalogs-note': new Item(''), 'last-fix': new Item(null), 'last-fix-note': new Item(''),
-                 USE_GPS: new Item(true)};
-  ids.forEach(id => { items[id] = new Item(''); });
+  const items = {};
+  const byKey = {};
+  config.filter(item => item.type === 'section').forEach(section => section.items.forEach(spec => {
+    if (!spec.id && !spec.messageKey) return;
+    const item = new Item(spec, spec.defaultValue);
+    if (spec.id) items[spec.id] = item;
+    if (spec.messageKey) byKey[spec.messageKey] = item;
+  }));
+  if (byKey.FAVORITES) byKey.FAVORITES.value = ticked;
+  const ids = Object.keys(items).filter(id => /^favorites-add-\d+$/.test(id));
   let build;
-  const config = {EVENTS: {AFTER_BUILD: 'AFTER_BUILD'}, meta: {userData: {favoritesAddIds: ids, lastFix: null}},
-                  on(name, fn) { build = fn; },
-                  getItemById: id => items[id], getItemByMessageKey: key => items[key]};
-  return {items, config, build: () => build()};
+  const clayConfig = {EVENTS: {AFTER_BUILD: 'AFTER_BUILD'},
+    meta: {userData: {favoritesAddIds: ids, favoritesKeys: keys, favoritesLimit: limit, lastFix: null}},
+    on(name, fn) { build = fn; },
+    getItemById: id => items[id], getItemByMessageKey: key => byKey[key]};
+  const shown = list => list.map(item => item.visible);
+  return {items, byKey, clayConfig, ids, build: () => build(), shown};
+}
+
+const ADD_CHOICES = [{id: 100, title: 'Test catalog', objects: ['A0', 'A1 Name & <one>', 'A2']},
+                     {id: 300, title: 'Another', objects: ['B0', 'B1']}];
+async function pageButton() {
+  const c = companion({});
+  const shown = await c.open();
+  const run = (favorites, limit, ticked) => {
+    const config = buildConfig({catalogCredits: CREDITS, platform: 'emery', favorites, favoritesLimit: limit,
+                                favoritesAdd: ADD_CHOICES});
+    const page = pageScript(config, ticked || favorites.map(() => true), favorites.map((_, i) => '100:' + i), limit);
+    shown.customFn.call(page.clayConfig);
+    page.build();
+    return page;
+  };
+  // Nothing is shown until chosen; Add is disabled until an object is chosen.
+  let page = run(['A0 (Test)'], 100);
+  const it = page.items;
+  page.ids.forEach(id => assert.equal(it[id].visible, false, id));
+  assert.equal(it['favorites-add-button'].enabled, false);
+  assert.deepEqual(page.shown([it['favorites-added'], it['favorites-add-undo'], it['favorites-add-note'],
+                               it['favorites-add-list']]), [false, false, false, false]);
+  it['favorites-add-catalog'].set('100');
+  assert.deepEqual(page.shown([it['favorites-add-100'], it['favorites-add-300']]), [true, false]);
+  assert.equal(it['favorites-add-button'].enabled, false);
+  it['favorites-add-100'].set('2');
+  assert.equal(it['favorites-add-button'].enabled, true);
+  // Staging: the object select resets, the catalog stays, the list text and Undo appear.
+  it['favorites-add-button'].click();
+  assert.equal(it['favorites-add-list'].get(), '100:2');
+  assert.equal(it['favorites-add-100'].get(), '');
+  assert.equal(it['favorites-add-catalog'].get(), '100');
+  assert.equal(it['favorites-add-button'].enabled, false);
+  assert.match(it['favorites-added'].get(), /Added on save \(1\): A2</);
+  assert.equal(it['favorites-added'].visible, true);
+  assert.equal(it['favorites-add-undo'].visible, true);
+  it['favorites-add-100'].set('1');
+  it['favorites-add-button'].click();
+  it['favorites-add-catalog'].set('300');
+  assert.equal(it['favorites-add-note'].visible, false);
+  it['favorites-add-300'].set('0');
+  it['favorites-add-button'].click();
+  assert.equal(it['favorites-add-list'].get(), '100:2,100:1,300:0');
+  // Labels are escaped; the text lists them in order.
+  assert.match(it['favorites-added'].get(), /Added on save \(3\): A2, A1 Name &amp; &lt;one&gt;, B0</);
+  // Undo removes the last one and hides itself when nothing is left.
+  it['favorites-add-undo'].click();
+  assert.equal(it['favorites-add-list'].get(), '100:2,100:1');
+  it['favorites-add-undo'].click();
+  it['favorites-add-undo'].click();
+  assert.equal(it['favorites-add-list'].get(), '');
+  assert.deepEqual(page.shown([it['favorites-added'], it['favorites-add-undo']]), [false, false]);
+  it['favorites-add-undo'].visible = true;
+  it['favorites-add-undo'].click();  // nothing staged: harmless
+  assert.equal(it['favorites-add-list'].get(), '');
+
+  // Duplicates: an object already a favorite (ticked) or already staged is not staged again.
+  page = run(['A0 (Test)', 'A1 (Test)'], 100);
+  const d = page.items;
+  d['favorites-add-catalog'].set('100');
+  d['favorites-add-100'].set('0');
+  d['favorites-add-button'].click();
+  assert.equal(d['favorites-add-list'].get(), '');
+  assert.equal(d['favorites-add-note'].visible, true);
+  assert.match(d['favorites-add-note'].get(), /A0 is already a favorite\./);
+  d['favorites-add-100'].set('2');
+  d['favorites-add-button'].click();
+  assert.equal(d['favorites-add-note'].visible, false);
+  d['favorites-add-100'].set('2');
+  d['favorites-add-button'].click();
+  assert.equal(d['favorites-add-list'].get(), '100:2');
+  assert.equal(d['favorites-add-note'].visible, true);
+  d['favorites-add-catalog'].set('300');
+  assert.equal(d['favorites-add-note'].visible, false);
+  // An unticked favorite will be removed on save, so it can be added again.
+  page = run(['A0 (Test)'], 100, [false]);
+  page.items['favorites-add-catalog'].set('100');
+  page.items['favorites-add-100'].set('0');
+  page.items['favorites-add-button'].click();
+  assert.equal(page.items['favorites-add-list'].get(), '100:0');
+
+  // The limit counts ticked favorites and staged entries; unticking frees room.
+  page = run(['A0 (Test)', 'A1 (Test)'], 3);
+  const l = page.items;
+  l['favorites-add-catalog'].set('300');
+  l['favorites-add-300'].set('0');
+  l['favorites-add-button'].click();
+  assert.equal(l['favorites-add-list'].get(), '300:0');
+  l['favorites-add-300'].set('1');
+  l['favorites-add-button'].click();
+  assert.equal(l['favorites-add-list'].get(), '300:0');
+  assert.match(l['favorites-add-note'].get(), /Favorites is full \(3\)\. Uncheck some to add more\./);
+  assert.equal(l['favorites-add-note'].visible, true);
+  page.byKey.FAVORITES.tick(0);
+  assert.equal(l['favorites-add-note'].visible, false);
+  l['favorites-add-300'].set('1');
+  l['favorites-add-button'].click();
+  assert.equal(l['favorites-add-list'].get(), '300:0,300:1');
+  // Ticking the box back on leaves too many: the newest staged entry is dropped.
+  page.byKey.FAVORITES.tick(0);
+  assert.equal(l['favorites-add-list'].get(), '300:0');
+  assert.equal(l['favorites-add-note'].visible, true);
+  // Empty favorites: no checkbox group on the page.
+  page = run([], 2);
+  page.items['favorites-add-catalog'].set('100');
+  page.items['favorites-add-100'].set('1');
+  page.items['favorites-add-button'].click();
+  assert.equal(page.items['favorites-add-list'].get(), '100:1');
 }
 
 async function addWiring() {
   const c = companion({[KEY]: JSON.stringify([entry(100, 2)])}, 'emery');
   const shown = await c.open();
-  const ids = shown.meta.userData.favoritesAddIds;
-  assert.deepEqual(ids, ['favorites-add-100', 'favorites-add-300']);
-  // The page never starts with a remembered add choice, or with stale boxes.
-  assert.equal(shown.settings.FAVORITES_ADD_CATALOG, '');
-  assert.equal(shown.settings.FAVORITES_ADD_100, '');
-  assert.equal(shown.settings.FAVORITES_ADD_300, '');
-  // Page script: every object list is hidden until its catalog is chosen.
-  const page = pageScript(ids);
-  shown.customFn.call(page.config);
-  page.build();
-  ids.forEach(id => assert.equal(page.items[id].visible, false, id));
-  page.items.FAVORITES_ADD_CATALOG.set('100');
-  assert.deepEqual(ids.map(id => page.items[id].visible), [true, false]);
-  page.items.FAVORITES_ADD_CATALOG.set('300');
-  assert.deepEqual(ids.map(id => page.items[id].visible), [false, true]);
-  page.items.FAVORITES_ADD_CATALOG.set('');
-  ids.forEach(id => assert.equal(page.items[id].visible, false, id));
+  // What the page is given, and that nothing is remembered between visits.
+  assert.deepEqual(shown.meta.userData.favoritesAddIds, ['favorites-add-100', 'favorites-add-300']);
+  assert.deepEqual(shown.meta.userData.favoritesKeys, ['100:2']);
+  assert.equal(shown.meta.userData.favoritesLimit, 100);
+  assert.equal(shown.settings.FAVORITES_ADD_LIST, '');
+  c.page({FAVORITES: [true], FAVORITES_ADD_LIST: '100:2'});
+  // Reopening after a save that staged things puts the list back to ''.
+  assert.equal((await c.open()).settings.FAVORITES_ADD_LIST, '');
 
-  // Add at the end of the list; the watch gets the new list.
-  c.page({FAVORITES: [true], FAVORITES_ADD_CATALOG: '300', FAVORITES_ADD_100: '', FAVORITES_ADD_300: '4'});
-  assert.deepEqual(JSON.parse(c.storage[KEY]), [entry(100, 2), entry(300, 4)]);
-  assert.deepEqual(Array.from(c.only('FAV_LIST').at(-1).FAV_LIST),
-                   [2, ...encodeRef(100, 2), ...encodeRef(300, 4)]);
-  // Only the chosen catalog's object counts, and a duplicate or placeholder does nothing.
-  const sent = c.sent.length;
-  c.page({FAVORITES: [true, true], FAVORITES_ADD_CATALOG: '300', FAVORITES_ADD_100: '7', FAVORITES_ADD_300: '4'});
-  c.page({FAVORITES: [true, true], FAVORITES_ADD_CATALOG: '300', FAVORITES_ADD_300: ''});
-  c.page({FAVORITES: [true, true], FAVORITES_ADD_CATALOG: '', FAVORITES_ADD_300: '1'});
-  c.page({FAVORITES: [true, true], FAVORITES_ADD_CATALOG: '300', FAVORITES_ADD_300: 'x'});
-  assert.equal(c.sent.length, sent);
-  assert.equal(JSON.parse(c.storage[KEY]).length, 2);
-  // The other catalog's object is used when that catalog is chosen.
-  c.page({FAVORITES: [true, true], FAVORITES_ADD_CATALOG: '100', FAVORITES_ADD_100: '7', FAVORITES_ADD_300: '1'});
-  assert.deepEqual(JSON.parse(c.storage[KEY]).map(item => item.objectId), ['A2', 'B4', 'A7']);
-  // Add together with a removal in one save: one list, with both applied.
+  // Several staged adds, in order, with a removal in the same save; one list is sent.
   c.sent.length = 0;
-  c.page({FAVORITES: [false, true, true], FAVORITES_ADD_CATALOG: '300', FAVORITES_ADD_300: '2'});
-  assert.deepEqual(JSON.parse(c.storage[KEY]).map(item => item.objectId), ['B4', 'A7', 'B2']);
+  c.page({FAVORITES: [false], FAVORITES_ADD_LIST: '300:4,100:7,300:1'});
+  assert.deepEqual(JSON.parse(c.storage[KEY]).map(item => item.objectId), ['B4', 'A7', 'B1']);
   assert.equal(c.only('FAV_LIST').length, 1);
   assert.equal(c.only('FAV_LIST')[0].FAV_LIST[0], 3);
-  // A removal alone also sends the new list.
-  c.page({FAVORITES: [true, false, true]});
-  assert.equal(c.only('FAV_LIST').length, 2);
-  // An unknown catalog or index is ignored.
-  c.page({FAVORITES: [true, true], FAVORITES_ADD_CATALOG: '99', FAVORITES_ADD_99: '0'});
-  c.page({FAVORITES: [true, true], FAVORITES_ADD_CATALOG: '100', FAVORITES_ADD_100: '999'});
-  assert.equal(JSON.parse(c.storage[KEY]).length, 2);
-
-  // At the limit: no add controls, a note, and an add that arrives anyway is ignored and logged.
+  // Duplicates (stored or repeated), unknown catalogs and indexes are ignored; malformed parts too.
+  c.sent.length = 0;
+  c.page({FAVORITES: [true, true, true],
+          FAVORITES_ADD_LIST: '300:4,300:3,300:3,99:0,100:999,x,1:,:1,100:1:2,-1:0, 100:0,300:2e0,,100:5'});
+  assert.deepEqual(JSON.parse(c.storage[KEY]).map(item => item.objectId), ['B4', 'A7', 'B1', 'B3', 'A5']);
+  // Nothing new: nothing sent. A non-string value is ignored.
+  c.sent.length = 0;
+  c.page({FAVORITES: [true, true, true, true, true], FAVORITES_ADD_LIST: '300:3'});
+  c.page({FAVORITES: [true, true, true, true, true], FAVORITES_ADD_LIST: 7});
+  c.page({FAVORITES: [true, true, true, true, true]});
+  assert.equal(c.sent.length, 0);
+  // At most `limit` entries are read; adds over the limit are ignored and logged.
+  const flint = companion({[KEY]: JSON.stringify(Array.from({length: 48}, (_, i) => entry(100, i)))}, 'flint');
+  flint.page({FAVORITES: Array.from({length: 48}, () => true), FAVORITES_ADD_LIST: '300:0,300:1,300:2,300:3'});
+  assert.equal(JSON.parse(flint.storage[KEY]).length, 50);
+  assert.ok(flint.fakes.logs.some(text => /list is full/.test(text)));
+  const many = companion({}, 'flint');
+  many.page({FAVORITES_ADD_LIST: Array.from({length: 60}, (_, i) => '100:' + i).join(',')});
+  assert.equal(JSON.parse(many.storage[KEY]).length, 50);
+  // Unticking frees room for the staged adds of the same save (removals come first).
   const full = companion({[KEY]: JSON.stringify(Array.from({length: 50}, (_, i) => entry(100, i)))}, 'flint');
-  const fullPage = JSON.stringify((await full.open()).config);
-  assert.match(fullPage, /Favorites is full \(50\)\. Uncheck some to add more\./);
-  assert.doesNotMatch(fullPage, /FAVORITES_ADD_CATALOG/);
-  full.page({FAVORITES: Array.from({length: 50}, () => true), FAVORITES_ADD_CATALOG: '300', FAVORITES_ADD_300: '1'});
-  assert.equal(JSON.parse(full.storage[KEY]).length, 50);
-  assert.ok(full.fakes.logs.some(text => /list is full/.test(text)));
-  assert.equal(full.only('FAV_LIST').length, 0);
-  // 100 favorites fit on a full-list platform at 99.
-  const big = companion({[KEY]: JSON.stringify(Array.from({length: 99}, (_, i) => entry(100, i)))}, 'emery');
-  big.page({FAVORITES: Array.from({length: 99}, () => true), FAVORITES_ADD_CATALOG: '300', FAVORITES_ADD_300: '1'});
-  assert.equal(JSON.parse(big.storage[KEY]).length, 100);
-  assert.match(JSON.stringify((await big.open()).config), /Favorites is full \(100\)/);
+  full.page({FAVORITES: Array.from({length: 50}, (_, i) => i > 1), FAVORITES_ADD_LIST: '300:0,300:1'});
+  assert.deepEqual(JSON.parse(full.storage[KEY]).slice(-2).map(item => item.objectId), ['B0', 'B1']);
+  // The page of a full list still has the add controls.
+  assert.match(JSON.stringify((await full.open()).config), /favorites-add-button/);
 }
 
 async function filterLists() {
@@ -627,6 +730,7 @@ async function run() {
   await wiring();
   await clayPage();
   await sortedPage();
+  await pageButton();
   await addWiring();
   await filterLists();
   console.log('Favorites phone tests passed');

@@ -91,22 +91,18 @@ function buildConfig(page) {
   }
   // Clay escapes option labels itself (a select's label is raw HTML, so that one is escaped here).
   var addCatalogs = page.favoritesAdd || [];
-  if (addCatalogs.length && page.favoritesLimit && favorites.length >= page.favoritesLimit) {
-    favoritesItems.push(note('favorites-full', 'Favorites is full (' + page.favoritesLimit +
-                             '). Uncheck some to add more.'));
-  } else if (addCatalogs.length) {
-    // Only the catalog picker shows at first; the page script reveals the chosen catalog's list.
+  if (addCatalogs.length) {
+    // The add controls have ids and no message keys, so Clay does not return them; the page script
+    // stages each addition in the hidden FAVORITES_ADD_LIST input, which Save returns (index.js).
     favoritesItems.push({
-      type: 'select', messageKey: 'FAVORITES_ADD_CATALOG', label: 'Add from catalog',
-      defaultValue: '',
+      type: 'select', id: 'favorites-add-catalog', label: 'Add from catalog', defaultValue: '',
       options: [{label: 'None', value: ''}].concat(addCatalogs.map(function(catalog) {
         return {label: catalog.title, value: String(catalog.id)};
       }))
     });
     addCatalogs.forEach(function(catalog) {
       favoritesItems.push({
-        type: 'select', id: 'favorites-add-' + catalog.id,
-        messageKey: 'FAVORITES_ADD_' + catalog.id, label: escapeHtml(catalog.title),
+        type: 'select', id: 'favorites-add-' + catalog.id, label: escapeHtml(catalog.title),
         defaultValue: '',
         options: [{label: 'Choose an object', value: ''}].concat(
           catalog.objects.map(function(label, index) {
@@ -114,6 +110,13 @@ function buildConfig(page) {
           }))
       });
     });
+    favoritesItems.push(
+      {type: 'button', id: 'favorites-add-button', defaultValue: 'Add'},
+      note('favorites-added', ''),
+      {type: 'button', id: 'favorites-add-undo', defaultValue: 'Undo last add'},
+      note('favorites-add-note', ''),
+      {type: 'input', id: 'favorites-add-list', messageKey: 'FAVORITES_ADD_LIST', defaultValue: ''}
+    );
   }
   if (page.favoritesLimit && favorites.length > page.favoritesLimit) {
     favoritesItems.push(note('favorites-limit-note',

@@ -65,8 +65,9 @@ catalog (and it can be turned off under **Catalogs**). Empty, it shows
 Favorites refer to objects of the built-in catalogs only. The settings page has a
 **Favorites** section, after **Catalogs**: **Sort by** (order added, catalog or
 name; the watch gets the list in that order), the favorites to uncheck and remove,
-and **Add from catalog** to pick a built-in catalog and then an object (one per
-save; hidden when the list is full). See
+and **Add from catalog**: pick a catalog, pick an object and tap **Add** to stage
+it (as many as you like, with **Undo last add**); **Save** applies them all,
+because the settings page can only hand its values back when it closes. See
 [design §8.9](docs/DESIGN.md#89-favorites-issue-7).
 
 Open the app's settings from its gear icon in the Pebble mobile app. The first
