@@ -44,6 +44,11 @@ typedef struct {
       // The estimated error, such as "(±0.025)", when it exceeds half the last digit; else empty.
       char az_marker[12], el_marker[12];
       char event[32];
+#if defined(ASTRO_SATELLITES)
+      // Shorter forms of `event`, longest first, for when it does not fit; empty for none (the
+      // satellite pass footer: drop " in", or "No pass in 2 d" and "No pass").
+      char event_alt[2][16];
+#endif
       char magnitude[16];
     };
     union {  // banner (banner true)

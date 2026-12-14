@@ -319,6 +319,31 @@ static void update_icons(const ScreenState *state, const ScreenState *outgoing) 
   }
 }
 
+#if defined(ASTRO_SATELLITES)
+/* The event text that fits `room` pixels: the full text, else its shorter forms in turn (only the
+ * satellite pass footer has them, DESIGN section 9.6), else the shortest, which is then clipped. */
+static const char *fit_event(const Layout *item, int room) {
+  const char *chosen = s_screen->event;
+  if (text_width(chosen, item->footer_font) <= room) return chosen;
+  for (unsigned i = 0; i < sizeof(s_screen->event_alt) / sizeof(s_screen->event_alt[0]); ++i) {
+    if (!s_screen->event_alt[i][0]) break;
+    chosen = s_screen->event_alt[i];
+    if (text_width(chosen, item->footer_font) <= room) break;
+  }
+  return chosen;
+}
+
+// The one footer line of a round screen without magnitude: where the circle is still wide.
+static void draw_round_event(GContext *context, GRect bounds, const Layout *item) {
+  int width = bounds.size.w;
+  int room = width - 120;  // the circle is narrow here: keep clear of its edge
+  int y = item->footer_y + (bounds.size.h - item->footer_y - FOOTER_TEXT_INK_H) / 2 -
+          GOTHIC_18_INK_TOP;
+  draw_text(context, fit_event(item, room), item->footer_font,
+            GRect((width - room) / 2, y, room, 22), GTextAlignmentCenter);
+}
+#endif
+
 static void draw_footer(GContext *context, GRect bounds, const Layout *item) {
   if (!item->footer_font) {
     return;
@@ -337,6 +362,11 @@ static void draw_footer(GContext *context, GRect bounds, const Layout *item) {
       draw_text(context, s_screen->reason, item->footer_font,
                 GRect(4, text_y, width - 8, 24), GTextAlignmentCenter);
     }
+#if defined(ASTRO_SATELLITES)
+    else if (s_screen->event[0]) {
+      draw_round_event(context, bounds, item);  // a deep-space satellite says why, beside its icon
+    }
+#endif
     return;
   }
   // Static scratch: drawing is not reentrant, and the app stack is only 2 KB (issue #66).
@@ -360,6 +390,12 @@ static void draw_footer(GContext *context, GRect bounds, const Layout *item) {
                 GTextAlignmentCenter);
       y += line_h;
     }
+#if defined(ASTRO_SATELLITES)
+    if (!s_screen->magnitude[0]) {
+      draw_round_event(context, bounds, item);
+      return;
+    }
+#endif
     draw_text(context, s_screen->event, item->footer_font,
               GRect((width - event_w) / 2, y, event_w, line_h + 4), GTextAlignmentCenter);
     return;
@@ -374,8 +410,13 @@ static void draw_footer(GContext *context, GRect bounds, const Layout *item) {
     }
     if (text_width(magnitude, item->footer_font) > room) magnitude[0] = '\0';
   }
-  draw_text(context, s_screen->event, item->footer_font,
-            GRect(4, text_y, width - 8, 24), GTextAlignmentLeft);
+#if defined(ASTRO_SATELLITES)
+  const char *event = s_screen->magnitude[0] ? s_screen->event : fit_event(item, width - 8);
+#else
+  const char *event = s_screen->event;
+#endif
+  draw_text(context, event, item->footer_font, GRect(4, text_y, width - 8, 24),
+            GTextAlignmentLeft);
   draw_text(context, magnitude, item->footer_font,
             GRect(4, text_y, width - 8, 24), GTextAlignmentRight);
 }

@@ -40,6 +40,15 @@ typedef enum {
   STR_ELEMENTS_TOO_OLD,
   STR_GEOSYNCHRONOUS,
   STR_DEEP_SPACE,
+  // Next-pass footer words (format_pass in util/format.h).
+  STR_AOS,
+  STR_LOS,
+  STR_IN,
+  STR_NO_PASS,
+  STR_WITHIN_NEXT,
+  STR_DAYS,
+  STR_DAY_SHORT,
+  STR_HOUR_SHORT,
   // Object type labels in object type code order (tools/build_catalogs.py OBJECT_TYPES).
   STR_TYPE_STAR,
   STR_TYPE_GALAXY,

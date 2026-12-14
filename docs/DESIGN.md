@@ -585,6 +585,11 @@ Refresh interval (issues #16, #103):
   position and reschedules the timer, so nothing wakes every second. Selecting an object or
   changing settings also recomputes and reschedules immediately.
 * The legacy `refresh_seconds` settings byte is kept as reserved and ignored.
+* While a satellite footer shows a countdown (§9.6) the refresh interval is also capped at the time
+  to the next displayed change: every second while `m:ss` is shown, at the minute boundary
+  (plus 15 ms of slack) while `h:mm` is shown. The clock forms (`AOS 21:34`) change on the minute
+  tick. A satellite is redrawn every second anyway (§12.2), so this adds nothing there; it only
+  matters if the position refresh is longer (it never is for a satellite).
 * Satellites (#107) bypass the position cache (`position_validity` 0): every refresh runs SGP4
   (about 85 µs) on the time from `time_ms()`, whole seconds would put the position up to 7 km (a
   degree near the zenith) off, and the rate comes from a second propagation at `now + 1 s`, because
@@ -1329,6 +1334,76 @@ r_TEME --astro_satellite_equatorial--> RA, Dec of date, distance (AU) --astro_ho
   tick, propagates 100 times, logging ms per call and the alt/az for the current observer. Without
   the define, both hook calls compile to nothing.
 
+### 7.12 Satellite passes: AOS and LOS (issue #107)
+
+`src/c/astro/passes.[ch]` (emery and gabbro, `ASTRO_SATELLITES`) finds the next acquisition (AOS) and
+loss (LOS) of signal of the selected satellite, and `pebble_pushto_tool.c` shows them in the footer
+(§9.4, §9.6). No Pebble headers; tested on the host (`test/astro/test_passes.c`).
+
+* **Elevation.** The SGP4 position (TEME, km) is rotated about the z axis by GMST (Meeus ch. 12,
+  the polar motion and the equation of the equinoxes are far below 1 s of pass time) into the Earth
+  fixed frame and compared with the observer on the `astro.c` ellipsoid (a = 6378.14 km, b/a =
+  0.99664719): the sine of the elevation is `(r_sat - r_obs) . up / |r_sat - r_obs|`. The horizon
+  is the geometric 0 degrees (no refraction, no site horizon), the usual AOS/LOS definition and
+  the one Skyfield's `find_events(altitude_degrees=0)` uses. The search works on the sine, so no
+  trigonometry is needed per sample.
+* **Resumable.** `astro_pass_begin(search, sgp4, elements, age_limit_days, observer, start_jd_utc)`
+  and `astro_pass_step(search, max_evaluations)` (true when done). The state is one
+  `AstroPassSearch` (about 300 B) that points at the static `AstroSgp4State`; there is no heap
+  allocation. A step makes at least one evaluation, so the caller bounds the work per timer slice.
+  Phases: scan, peak refinement, AOS bisection, LOS scan, LOS bisection.
+* **Steps.** Samples are 60 s apart while the elevation is above -15 degrees. Below that the step
+  grows with the depth, 4 s per degree (continuous with 60 s at 15 degrees) capped at 600 s,
+  because a satellite cannot climb faster than about 0.25 degrees per second at the horizon
+  (and its elevation changes more slowly the lower it is). A local maximum of three samples above
+  -2 degrees is refined by a golden-section search (2 start points and 5 shrink steps) for a peak
+  above the horizon, which is how a short pass that falls between two 60 s samples is still found.
+  The AOS and LOS brackets are the sample interval ends (always below the horizon) and are bisected
+  to at most 1 s; the reported time is the middle of the last bracket. The LOS of a pass that is
+  already in progress is found by a 60 s scan. Missed-pass limit: by construction and by a Python
+  prototype with random sites and synthetic orbits (ISS-like and high-eccentricity, 48 h each), no
+  pass with a peak of 0.5 degrees or more is missed; passes that peak lower than 0.5 degrees may be
+  (the prototype without the peak refinement missed 8 at below 0.5 degrees, none above). The
+  reference test requires every pass of 0.5 degrees or more to be found.
+* **Result.** `AstroPass`: `ABOVE` (LOS only: the satellite is above the horizon now), `NEXT` (AOS
+  and LOS), `NONE` (no pass in the window) or `NEVER_RISES`, plus the window length searched.
+  `FAILED` marks propagation errors (decayed or invalid elements).
+* **Window.** 48 h (`ASTRO_PASS_WINDOW_DAYS`) from the start, cut at the element age limit (§7.9,
+  `epoch + limit`) so no time is predicted from elements that are too old; the cut length is
+  reported (`window_days`) and printed in the footer text for `NONE` ("No pass within next 30 h").
+  A pass that straddles the window end gets its LOS beyond the end. A full empty 48 h search
+  takes about 1,280 evaluations (each is one SGP4 propagation plus the rotation, about 130 us on
+  the emery emulator); a pass is usually found in 25 to 160.
+* **Never rises.** Before searching, `astro_pass_latitude_limit()` compares the observer's latitude
+  with the highest latitude from which the orbit can be seen: inclination i' (folded to at most 90
+  degrees, retrograde `180 - i`) plus `acos(support / r_apogee)` plus a 0.25 degree margin, where
+  `support = a * sqrt(cos^2(lat) + (b/a)^2 sin^2(lat))` and the apogee radius comes from the Kozai
+  mean motion (`a = (mu/n^2)^(1/3)`, via `exp`/`log` because libm is not linked) and the
+  eccentricity. The margin makes the check conservative, so a "Never rises" is always right and a
+  satellite near the limit is searched (and reports `NONE`): the Hubble Space Telescope (28.5
+  degrees, 540 km) reaches about 50.05 degrees north, the limit is 50.3.
+* **Accuracy against Skyfield.** `tools/generate_satellite_reference.py --passes-output` writes
+  `test/astro/data/satellites/skyfield_passes_2026-12-12.csv`: Skyfield AOS, LOS and peak times
+  for the ISS and Hubble over 48 h from the reference epoch at Kitt Peak, Greenwich and Sydney
+  (same elements and the same SGP4 as the app, so only the pass logic is compared). In both
+  builds `test_passes` finds all 128 events of passes peaking at 0.5 degrees or higher, with no
+  extras, the worst difference being 0.56 s (the tolerance is 2 s), with slices of 1, 7, 49 and 343
+  evaluations (resumability), and Hubble at Greenwich is `NEVER_RISES`. A mutation that uses
+  400 s steps without the peak refinement makes it fail.
+* **Coordinator.** The search runs from `pebble_pushto_tool.c` in timer slices of 150 evaluations
+  (`PASS_EVALUATIONS_PER_SLICE`, 19 to 23 ms each on the emery emulator, so a full search is nine
+  slices and 1,284 evaluations, with a 1 ms gap between them so buttons and animations are
+  served). The first slice waits 300 ms after the selection. It is deferred while a transition or
+  a banner covers the screen (the same rule as the rise/set sampling, §12.1), and restarted when
+  the object, the location, the element record or the settings change. The footer follows the
+  `show_event` setting, and there is no search while the elements are missing, loading or too old
+  (§9.7). Deep-space entries show "Geosynchronous" or "Deep space" instead. The result is kept
+  while the same orbit is shown: at AOS the footer changes to the stored LOS without a new search,
+  at LOS a new search starts, and the search is repeated every 10 minutes (new elements, a drifted
+  location) and at the end of the window of a `NONE` result. A running search never replaces the
+  shown result until it finishes, except after LOS. Static `s_pass_*` state in the coordinator is
+  about 340 B.
+
 ---
 
 ## 8. Catalog System
@@ -1877,9 +1952,9 @@ id 0xFFF0.
   `SAT <norad> age=<h.h>h req=<0|1> el=<deg.dd> az=<deg.dd>` once 1 s after an object change if
   blob 1 is present, and again after a blob-1 transfer ends OK (`req` = a request was sent since
   the object changed).
-* No rise/set line is shown for a satellite: `schedule_event` skips them, because the rise/set
-  search treats an object as a fixed star at its current geocentric place, which for a satellite
-  printed "Circumpolar" or a false time. Next passes and the AOS/LOS footer are #107b.
+* A satellite does not use the rise/set search (it treats an object as a fixed star at its current
+  geocentric place, which for a satellite printed "Circumpolar" or a false time): its event line is
+  the next-pass search of §7.12, shown as AOS or LOS (§9.6).
 
 **Persist overhead (basalt emulator).** Measured when the 4 KB platforms were still planned:
 filling persist with 128 B keys next to the app's own keys stopped after 42 to 43 keys; 1-byte
@@ -2279,6 +2354,10 @@ scene's label and coordinates on the main screen after the banner closes. Durati
   (and temperature on displays at least 200 px wide) above the object label. It displays the rise/set
   and magnitude footer only when they fit; it does not dynamically drop a sequence of fields as
   proposed. One icon is shown: the highest-priority status icon, otherwise the flashlight icon.
+* A satellite's footer shows the next AOS or LOS instead of rise/set (§9.6) and no magnitude. On
+  gabbro it is one centered line in a width of the screen width minus 120 px (the circle is
+  narrow at the footer); a deep-space satellite shows its reason ("Geosynchronous", "Deep space")
+  there, beside the warning icon.
 * **Basalt/diorite** use the flint layout. **Chalk** (180×180 round) uses the gabbro layout with
   LECO 38 Bold, no footer and no temperature.
 
@@ -2334,6 +2413,20 @@ does not touch the right-aligned digits); round layouts center the caption and l
   * 24-hour: `strftime("%H:%M")` → `21:34`, `09:47`.
   * 12-hour: `strftime("%I:%M %p")` with the leading zero removed → `9:34 PM`. The AM/PM suffix is
     kept on the rise/set time because it can be up to 48 h ahead.
+* Satellite passes (#107, §7.12) in the footer's event line (`format_pass`, `format_pass_none` in
+  `format.c`, tested by `test/astro/test_pass_format.c`; the words are in `l10n`):
+  * Above the horizon: `LOS in 4m12s` (`m:ss` under an hour, `LOS in 1h23m` under two).
+  * Not yet up: `AOS in 12m34s` under an hour, `AOS in 1h23m` from one to two hours, and beyond two
+    hours the clock time, `AOS 21:34`, with the weekday for a later local day (`AOS Tue 21:34`);
+    12-hour: `AOS 9:34 PM`. Countdowns are floored, so they reach `0m00s` as the event happens.
+  * No pass in the window: `No pass within next 2 days`, or `30 h` for a window cut by the element
+    age, then `No pass in 2 d`, then `No pass`; the first form that fits is used. A window below one
+    hour says `No pass`. A satellite that cannot rise says `Never rises` (`STR_NEVER_RISES`).
+  * The long form is replaced by the short forms that drop " in" (`AOS 12m34s`) or abbreviate
+    when the measured text width does not fit (the same rule as Magnitude/mag, `fit_event`): 32 bytes
+    in `ScreenState.event` plus two alternatives of 16 bytes (emery and gabbro only).
+  * Refresh: a redraw every second while `m:ss` is shown, at the minute boundary for `h:mm`, and on
+    the minute tick for the clock forms (§6.2).
 
 ### 9.7 Error and status presentation (DSP-4, LOC-3)
 
@@ -2375,8 +2468,10 @@ python3 tools/build_status_icons.py lib/iconography lib/cards-example/tools/svg2
   "Orbital elements need refresh" (no elements; on a 144 px screen the text is wrapped or
   truncated by the footer font fit), "Loading elements" (a blob-1 transfer is pending and the
   elements are missing or too old), "Elements too old" (the age limit of §7.9), "Geosynchronous"
-  and "Deep space" (no SGP4 for these). Round screens show the icon only. `---.-°` is never caused
-  by a satellite's motion.
+  and "Deep space" (no SGP4 for these). `---.-°` is never caused by a satellite's motion.
+  Round screens show the icon and, for a deep-space satellite, the reason in the footer (§9.4);
+  the other reasons are icon-only there. No pass search or AOS/LOS footer is shown while the
+  elements are missing, loading or too old (§7.12).
 
 ### 9.8 Theme and backlight
 
@@ -2626,6 +2721,7 @@ replace testing on physical watches.
 | Planet (Earth + planet VSOP87, light-time ×2) | 130 (Neptune) to 3,100 (Mars) terms | 30–40 ms | every 60 s or on change |
 | Moon (Ch. 47) | ~170 | ~8 ms | every 10 s |
 | Rise/set (moving body, iterative refinement or sampled fallback) | varies | not yet characterized on physical watches | on selection/location/settings change and at 10-minute intervals |
+| Satellite pass search (§7.12): SGP4 + rotation per evaluation | about 1,280 evaluations for an empty 48 h window, 25 to 160 when a pass is found | about 130 us per evaluation on the emery emulator, 0.17 s of compute for the full window in nine slices of 19 to 23 ms | on selection/location/settings change, every 10 minutes and at LOS |
 
 Moving-body fallback position sampling is split across AppTimer callbacks; the final interpolation
 and event search still run on the watch's event loop. Rise/set sampling and refreshes never run
@@ -2698,6 +2794,21 @@ chains are shorter: `astro_sgp4_init` 712 B from `main` (about 804 B with its `s
 `catalog_satellite_position` so it does not add to the ephemeris chain. A satellite redraws every
 second (the position changes with the 1 s minimum refresh), a small power cost for as long as one
 is selected.
+
+Satellite pass search (#107 part 2; release, LTO, SDK 4.44), text+data+bss in bytes, before and
+after: emery 73,343 + 604 + 4,056 to 79,061 + 636 + 4,428 (+6,122 in total; free heap 53,069 to
+46,947 B), gabbro 73,282 + 604 + 4,096 to 79,056 + 636 + 4,468 (free heap 53,090 to 46,912 B),
+flint 54,393 + 352 + 3,444 to 54,429 + 384 + 3,444 (+68 B, free heap 7,347 to 7,279 B, 4,111 B above
+the `tools/check_heap.py` threshold; the satellite-only state, such as the 32 B of footer
+alternatives in `ScreenState`, is compiled out of the 64 KB platforms), basalt and diorite free
+heap 7,455 to 7,387 B, chalk 7,812 to 7,744 B. Most of the emery and gabbro growth is `passes.c`,
+the pass formatter and the coordinator. Stack (`-fstack-usage`, release, emery and gabbro): the
+deepest new chain is `pass_callback` > `prv_bisect` > `prv_sample` > `astro_sgp4_propagate`
+at 772 B (the app's share; PebbleOS frames add 400 to 700 B, so
+about 1.5 KB at most, under the 2 KB budget), `pass_start` > `satellite_load` >
+`astro_sgp4_init` 668 B, and `canvas_update` 376 B on emery and 392 B on gabbro (the footer
+fit, `draw_round_event` > `fit_event` > `text_width`). The deepest chain overall is still the
+ephemeris path (`main` 1,164 B, 1,156 B before).
 
 Display precision from an estimated error (#103) adds `accuracy.c` (the error estimate, refresh
 rule and label decision), the per-axis error state and the label text. Measured against `main`
@@ -3139,7 +3250,7 @@ replace a complete emulator pass or field validation on physical watches.
 | Custom catalogs (CSV/JSON import) | Build-time CSV catalogs are supported now; user import needs a file-selection/transfer flow, validation, storage, and a way to register imported catalogs on the watch. |
 | Observation plans, custom lists | Reuse the reference format and `favorites_object()` resolution of Favorites (§8.9) for list rows that refer to built-in objects; no virtual-catalog API exists today. |
 | Dynamic catalogs / current minor-planet elements | Add a companion data-fetch and transfer flow, with explicit cache and offline behavior. Current built-in calculations are on-watch and do not fetch positions. |
-| Artificial satellites (TLE) | SGP4 (§7.11, #105), the transfer of CelesTrak elements to the watch (§8.3, §8.8, #106) and the display (#107 part 1: positions in release builds, the element-age error, the age limit, element states, the deep-space flag) are done. Next passes and the AOS/LOS footer are #107b. |
+| Artificial satellites (TLE) | SGP4 (§7.11, #105), the transfer of CelesTrak elements to the watch (§8.3, §8.8, #106) and the display (#107 part 1: positions in release builds, the element-age error, the age limit, element states, the deep-space flag) are done; the next-pass search and the AOS/LOS footer (§7.12, §9.6, #107 part 2) are done. |
 | More localizations | Expand the English string table and translate the Clay settings content; no locale-specific catalog strings exist yet. |
 | Physical performance and power measurements | Profile the soft-float astronomy and rise/set paths, memory headroom, battery use and long-running display behavior on supported hardware. |
 | More display or input options | Extend the existing platform-specific canvas layout and Pebble button handling; no abstract controller action layer exists. |
