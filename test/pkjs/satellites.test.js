@@ -70,7 +70,7 @@ function harness(options = {}) {
     send: (message, done) => { sent.push(message); done(true); },
     log: text => logs.push(text),
     later,
-    onElementsRequest: () => h.sats.trigger()
+    onElementsRequest: force => h.sats.trigger(force)
   });
   h.sats = sat.createSatellites({
     storage: store,
@@ -414,31 +414,74 @@ async function refreshTests() {
   assert.equal(entryOf(h).checksum[1], kept);
   assert.equal(h.directories().length, 3);
 
-  // No network: the cache stays, the entry is not resent, and a retry waits two hours.
+  // No answer (timeout, network error): the cache stays, the entry is not resent. Such a try never
+  // reached CelesTrak, so the next trigger may repeat it after a minute.
   h = harness({answer: () => [0, '']});
   h.sats.configure(true, [25544, 20580]);
   await h.settle();
   assert.equal(h.requests.length, 2);
   assert.equal(entryOf(h).length[1], 0);
   assert.equal(h.sats.statusLines()[0], 'ISS (25544): not fetched yet');
-  h.advance(HOUR + 59 * 60 * 1000);
+  h.advance(2 * 60 * 1000);
+  h.phone.onRequest([ID & 255, ID >> 8, 4]);   // the watch's refresh request (mask bit 2)
+  await h.settle();
+  assert.equal(h.requests.length, 4, 'a try without an answer is repeated after a minute');
+  assert.equal(h.sent.filter(m => m.CAT_END).length, 0, 'a refresh request gets no CAT_END');
+  h.phone.onRequest([ID & 255, ID >> 8, 4]);
   h.sats.trigger();
   await h.settle();
-  assert.equal(h.requests.length, 2, 'no retry within 2 hours of the attempt');
+  assert.equal(h.requests.length, 4, 'not again within the minute');
+  // Answered tries wait two hours, whatever the trigger; bit 3 (hold Down) also fetches data that
+  // is not stale, but never within two hours of the last fetch (CelesTrak's update interval).
   h.advance(2 * 60 * 1000);
   h.answer = norad => [200, norad === 25544 ? ISS : HST];
   h.sats.trigger();
   await h.settle();
-  assert.equal(h.requests.length, 4);
+  assert.equal(h.requests.length, 6);
+  h.advance(2 * 60 * 1000);
+  h.phone.onRequest([ID & 255, ID >> 8, 12]);
+  await h.settle();
+  assert.equal(h.requests.length, 6, 'bit 3 waits two hours after an answered fetch');
+  h.advance(2 * HOUR);
+  h.phone.onRequest([ID & 255, ID >> 8, 4]);
+  await h.settle();
+  assert.equal(h.requests.length, 6, 'bit 2 leaves fresh data alone');
+  h.phone.onRequest([ID & 255, ID >> 8, 12]);
+  await h.settle();
+  assert.equal(h.requests.length, 8, 'bit 3 refetches fresh data after two hours');
+  h.advance(2 * HOUR);
+  h.advance(2 * HOUR + 1000);
+  h.answer = norad => [200, norad === 25544 ? ISS : HST];
+  h.sats.trigger();
+  await h.settle();
+  assert.equal(h.requests.length, 8);
   const good = entryOf(h);
   assert.equal(good.length[1], 8 + 2 * 40);
   h.advance(25 * HOUR);
   h.answer = () => [0, ''];
   h.sats.trigger();
   await h.settle();
-  assert.equal(h.requests.length, 6);
+  assert.equal(h.requests.length, 10);
   assert.equal(entryOf(h).checksum[1], good.checksum[1], 'a failed refresh keeps the cache');
   assert.match(h.sats.statusLines()[0], /old$/);
+  // CelesTrak blocks addresses that keep asking after an error: the first HTTP error ends the
+  // batch, a 4xx pauses all queries for two hours, a 5xx for 15 minutes.
+  for (const [code, pause] of [[403, 2 * HOUR], [503, 15 * 60 * 1000]]) {
+    const e = harness({answer: () => [code, 'Data is updated once every 2 hours.']});
+    e.sats.configure(true, [25544, 20580, 48859]);
+    await e.settle();
+    assert.equal(e.requests.length, 1, `HTTP ${code} ends the batch`);
+    e.advance(pause - 120 * 1000);
+    e.sats.trigger();
+    e.phone.onRequest([ID & 255, ID >> 8, 12]);
+    await e.settle();
+    assert.equal(e.requests.length, 1, `no query during the pause after HTTP ${code}`);
+    e.advance(5 * 60 * 1000);
+    e.answer = () => [200, NOT_FOUND];
+    e.sats.trigger();
+    await e.settle();
+    assert.ok(e.requests.length > 1, `queries resume after the pause after HTTP ${code}`);
+  }
   // Server errors and garbage keep the cache too.
   for (const reply of [[500, 'oops'], [200, 'No GP data found'], [200, '[{}]'], [200, '[]'], [403, '']]) {
     h.advance(25 * HOUR);

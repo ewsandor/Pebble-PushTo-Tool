@@ -24,6 +24,9 @@ var URL_BASE = 'https://celestrak.org/NORAD/elements/gp.php?CATNR=';
 var PERMISSION_NAME = 'Internet/celestrak.org';
 var STALE_MS = 24 * 3600 * 1000;
 var RETRY_MS = 2 * 3600 * 1000;
+var NO_ANSWER_RETRY_MS = 60 * 1000;       /* a try that got no answer never reached CelesTrak's count */
+var ERROR_PAUSE_MS = 2 * 3600 * 1000;     /* no query at all after an HTTP error, 4xx (CelesTrak policy) */
+var SERVER_ERROR_PAUSE_MS = 15 * 60 * 1000;   /* and after a 5xx */
 var SPACING_MS = 1000;
 var TIMEOUT_MS = 15000;
 var WATCHDOG_MS = TIMEOUT_MS + 2000;
@@ -279,6 +282,7 @@ function createSatellites(services) {
   var ids = defaultIds();
   var running = false;
   var pending = false;
+  var pendingAll = false;
   var lastRequestAt = null;
 
   function load() {
@@ -321,11 +325,20 @@ function createSatellites(services) {
     else services.catalogs.removeSatellite(quiet);
   }
 
-  function isDue(id) {
+  /* Whether a satellite needs a fetch: none yet or older than STALE_MS (with `all`: older than
+   * RETRY_MS, the 2 hours CelesTrak takes between data updates), and not tried recently. CelesTrak
+   * allows one download per update and blocks an IP address that keeps asking: an attempt that
+   * CelesTrak answered, with data or an error, waits RETRY_MS; one that got no answer (a timeout,
+   * a closed Internet permission, a network error) never reached it and waits only
+   * NO_ANSWER_RETRY_MS. The first fetch after enabling often gets no answer while the Internet
+   * permission prompt is open, so the next trigger must be able to try again. */
+  function isDue(id, all) {
     var saved = item(id);
     if (!saved) return true;
     var now = services.now();
-    if (saved.attemptAt && saved.attemptAt <= now && now - saved.attemptAt <= RETRY_MS) return false;
+    var retryMs = saved.attemptAnswered ? RETRY_MS : NO_ANSWER_RETRY_MS;
+    if (saved.attemptAt && saved.attemptAt <= now && now - saved.attemptAt <= retryMs) return false;
+    if (all && saved.fetchedAt) return now - saved.fetchedAt > RETRY_MS;
     if (saved.status === 'deep_space' && saved.deepSpace && saved.fetchedAt) {
       return now - saved.fetchedAt > STALE_MS;
     }
@@ -363,6 +376,7 @@ function createSatellites(services) {
     if (ids.indexOf(id) === -1) return;
     var saved = item(id) || {};
     saved.attemptAt = requestedAt;
+    saved.attemptAnswered = httpStatus !== 0;
     var result = httpStatus === 0 ? {status: 'failed', reason: 'no answer'}
                                   : parseResponse(httpStatus, text, id);
     saved.status = result.status === 'ok' ? 'ok' : result.status;
@@ -390,8 +404,10 @@ function createSatellites(services) {
     running = false;
     publish(false);
     if (pending) {
+      var all = pendingAll;
       pending = false;
-      start();
+      pendingAll = false;
+      start(all);
     }
   }
 
@@ -414,6 +430,14 @@ function createSatellites(services) {
       if (cancel) cancel();
       apply(id, started, status, text);
       lastRequestAt = services.now();
+      if (status !== 0 && status !== 200) {
+        // CelesTrak: stop querying at the first HTTP error, or the address goes to its firewall.
+        store.blockedUntil = lastRequestAt + (status >= 500 ? SERVER_ERROR_PAUSE_MS : ERROR_PAUSE_MS);
+        save();
+        services.log('CelesTrak answered HTTP ' + status + ': no more queries for ' +
+                     Math.round((store.blockedUntil - lastRequestAt) / 60000) + ' minutes');
+        return finishBatch();
+      }
       fetchOne(list, at + 1);
     }
     cancel = services.later(function() { done(0, ''); }, WATCHDOG_MS);
@@ -425,13 +449,16 @@ function createSatellites(services) {
     }
   }
 
-  function start() {
+  /* `all` (the hold-Down refresh) also fetches satellites whose elements are not stale yet. */
+  function start(all) {
     if (!enabled) return;
     if (running) {
       pending = true;
+      pendingAll = pendingAll || all === true;
       return;
     }
-    var due = ids.filter(isDue);
+    if (store.blockedUntil && services.now() < store.blockedUntil) return;
+    var due = ids.filter(function(id) { return isDue(id, all === true); });
     if (!due.length) return;
     running = true;
     queryPermission(function(state) {
@@ -498,14 +525,14 @@ function createSatellites(services) {
       if (!validNorad(id) || accepted.indexOf(id) !== -1) return;
       if (typeof omm === 'number') {
         accepted.push(id);
-        items[id] = {status: 'failed', attemptAt: services.now()};
+        items[id] = {status: 'failed', attemptAt: services.now(), attemptAnswered: true};
         return;
       }
       var result = parseResponse(200, JSON.stringify([omm]), id);
       if (result.status === 'deep_space') {
         accepted.push(id);
         items[id] = {name: result.name, status: 'deep_space', deepSpace: result.deepSpace,
-                     fetchedAt: services.now(), attemptAt: services.now()};
+                     fetchedAt: services.now(), attemptAt: services.now(), attemptAnswered: true};
         return;
       }
       if (result.status !== 'ok') {
@@ -514,7 +541,7 @@ function createSatellites(services) {
       }
       accepted.push(id);
       items[id] = {name: result.name, status: 'ok', elements: result.elements,
-                   fetchedAt: services.now(), attemptAt: services.now()};
+                   fetchedAt: services.now(), attemptAt: services.now(), attemptAnswered: true};
     });
     store.items = items;
     enabled = accepted.length > 0;
@@ -533,5 +560,7 @@ module.exports = {
   encodeCatalogBlob: encodeCatalogBlob, encodeElementsBlob: encodeElementsBlob, sortRows: sortRows,
   float32Bytes: float32Bytes, parseIdList: parseIdList, validIdList: validIdList,
   defaultIds: defaultIds, CATALOG_ID: CATALOG_ID, STORE_KEY: STORE_KEY,
-  SPACING_MS: SPACING_MS, TIMEOUT_MS: TIMEOUT_MS, RETRY_MS: RETRY_MS, STALE_MS: STALE_MS
+  SPACING_MS: SPACING_MS, TIMEOUT_MS: TIMEOUT_MS, RETRY_MS: RETRY_MS, STALE_MS: STALE_MS,
+  NO_ANSWER_RETRY_MS: NO_ANSWER_RETRY_MS, ERROR_PAUSE_MS: ERROR_PAUSE_MS,
+  SERVER_ERROR_PAUSE_MS: SERVER_ERROR_PAUSE_MS
 };
