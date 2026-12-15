@@ -2111,8 +2111,8 @@ each time. A reference to an unknown catalog, to an index past the end, or to Fa
 fails to read (the last would recurse). The source catalog may be hidden: hiding affects Select
 only, and a favorite from a hidden catalog still works.
 
-**Long-press Up** (§9.9) on the main screen, with an object shown (not in an empty Favorites): a
-short vibration. An object that cannot be referenced (a satellite, or any catalog from the phone)
+**Long-press Up** (§9.9) on the main screen, with an object shown (an empty Favorites only
+shows the hint banner, below): a short vibration. An object that cannot be referenced (a satellite, or any catalog from the phone)
 only gets the banner "Satellites not supported in Favorites" ("Not supported in Favorites"
 for another phone catalog). Otherwise
 `favorites_toggle()` flips the object's state in RAM, marks it `CHANGED` and sends it. The banner
@@ -2137,9 +2137,11 @@ state. A list from the phone updates the catalog's count; the shown object stays
 follows its entry if the entry moved.
 
 **Empty state.** With no favorites, Favorites shows its title where the label goes and
-"Hold Up to add" in the status line (the same place as the other status texts, §9.7); no
-coordinates, preview or event line, and a long-press Up does nothing. A list from the phone
-that has entries selects the first favorite.
+"Hold Up to add objects" in the status line (the same place as the other status texts, §9.7;
+"Hold Up to add" where the longer text does not fit the width); no
+coordinates, preview or event line. A long-press Up there gives a short vibration and the banner
+"Hold Up on a selected catalog object to add" (1.5 s), since there is no object to add. A list
+from the phone that has entries selects the first favorite.
 
 **Filters.** The catalog has `BYPASS_FILTERS`, so cycling Favorites shows every favorite whatever
 its elevation or magnitude; an object below the horizon shows its (negative) elevation and next
