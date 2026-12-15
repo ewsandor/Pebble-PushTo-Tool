@@ -127,7 +127,7 @@ design intent is retained where it differs.
 | LOC-3 | A standard Pebble icon shows when time or position is unknown | ✅ PebbleOS and Rebble icons | §9.7 |
 | LOC-4 | Manual location overrides GPS; off by default; defaults to Greenwich; latitude, longitude and elevation are editable, with a "Use last phone GPS fix" control | ✅ | §10.1 |
 | LOC-5 | Provide a map/pin picker for manual location if practical | ⚠️ not provided; manual coordinates are available through LOC-4 | §3.5 |
-| LOC-6 | Long-press Down forces a GPS refresh | ✅ | §9.9 |
+| LOC-6 | Long-press Down forces a GPS refresh (on a satellite it also refreshes its orbital elements, §8.8) | ✅ | §9.9 |
 | LOC-7 | Keep using the persisted location fix until a fresh fix arrives | ✅ | §6.5 |
 | LOC-8 | When local weather is enabled, use the weather location for the observer (the current location, else a saved location within 50 km), honor the plugin's `validUntilMs` or expire the reading after 3 h if absent; resubscribe at each GPS refresh | ✅ | §3.5, §7.7 |
 | TIM-1 | Use the watch clock, synchronized by the Pebble mobile app, as observer time | ✅ | §3.4 |
@@ -1970,7 +1970,8 @@ SatelliteRecords, §8.3). Blob 1 is the 8-byte header plus 40-byte fixed-point E
 has elements. Fixed-point error: angles 4.2e-8°, e 5e-10, mean motion 5e-9 rev/day. Blob 0
 changes only when the list or a name changes.
 
-*Transfer.* `CAT_REQUEST` mask bit 0 asks for blob 0 and bit 1 for blob 1 (both: blob 0 first),
+*Transfer.* `CAT_REQUEST` mask bit 0 asks for blob 0 and bit 1 for blob 1 (both: blob 0 first; bit 2 is the
+refresh request of the next section, with no blob),
 each sent as `CAT_BEGIN/CHUNK/END` with its blob byte. A blob-1 request with no elements is
 answered `CAT_END [id, 1, 7, 0, 0]` (unavailable) and starts a fetch if one is due; the directory
 sent after that fetch makes the watch ask again. With elements, the cached blob 1 is sent however
@@ -2007,6 +2008,27 @@ id 0xFFF0.
   elements or a deep-space record.
 * The app re-requests blob 1 when the phone reconnects and the selected satellite has no usable
   elements (`satellite_needs_elements`); a deep-space state is not requested.
+* **Refresh triggers (#131).** Request mask bit 2 (0x04) asks the phone to fetch new elements
+  now. It names no blob, starts no transfer and gets no answer: new elements arrive as a changed
+  directory (`catalog_sync_refresh_elements`). The watch sends it (a) once per object selection,
+  when the satellite on the main screen has no elements or too old ones (`TOO_OLD`, `NO_ELEMENTS`):
+  1 s after the object became current if no banner is up, otherwise when the banner closes, so
+  browsing catalogs with the catalog banner never triggers it (it also waits while the cursor is
+  off the open catalog or a transfer is pending); (b) on long-press Down on a satellite, 500 ms
+  after the location request (the outbox is busy until then), with bit 3 (0x08) added: the phone
+  then fetches the satellites of the list even if their elements are not stale. The phone
+  fetches the satellites that are missing or older than 24 h; bit 3 (`trigger(true)`) also those
+  that are not stale, but only if the last fetch was over 2 h ago, CelesTrak's update interval. The
+  phone also fetches when satellites become enabled and at app launch when they are enabled.
+* **CelesTrak's rules** (usage policy and GP FAQ, read 2026-12-15): GP data updates every 2 hours,
+  one download per update is allowed, and an IP address with 50 HTTP errors in 2 hours goes to
+  the firewall. So an attempt that CelesTrak answered (data or an HTTP error) is not repeated for
+  2 h (`RETRY_MS`), whatever the trigger. An attempt that got no answer (timeout, network error,
+  Internet permission still being asked) never reached it: the next trigger may repeat it after
+  1 min (`NO_ANSWER_RETRY_MS`); the first fetch after enabling often ends this way. The first
+  HTTP error other than 200 ends the batch and pauses every query for 2 h (4xx) or 15 min (5xx),
+  kept across restarts (`blockedUntil`). Not done: CSV and compressed answers (smaller than the
+  JSON used now), which the policy asks for.
 * Debug builds (`ASTRO_DEBUG`) log `SAT req 2` when a blob-1 request is sent, and
   `SAT <norad> age=<h.h>h req=<0|1> el=<deg.dd> az=<deg.dd>` once 1 s after an object change if
   blob 1 is present, and again after a blob-1 transfer ends OK (`req` = a request was sent since
@@ -2356,7 +2378,9 @@ and a favorite whose catalog is hidden.
   no type line, Rigel shows "Double star"; in Solar System, Mars shows none and Ceres shows
   "Dwarf planet".
 * On emery and gabbro, a small centered AZ/EL preview appears at the bottom of the banner when
-  current horizontal coordinates are available. It rounds to whole degrees and does not change the
+  current horizontal coordinates are available. On emery (rectangular) it sits on the same row as
+  the main screen's footer text, so the text does not move when switching between them; gabbro
+  keeps its own bottom row. It rounds to whole degrees and does not change the
   main screen's precision setting. When "Show magnitude" is enabled and a magnitude is known, the
   same line also shows it to one decimal place. Other devices omit this line to preserve banner
   spacing; missing coordinates simply hide the preview without adding a warning.
