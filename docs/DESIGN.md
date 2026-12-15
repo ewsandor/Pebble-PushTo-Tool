@@ -127,7 +127,7 @@ design intent is retained where it differs.
 | LOC-3 | A standard Pebble icon shows when time or position is unknown | ✅ PebbleOS and Rebble icons | §9.7 |
 | LOC-4 | Manual location overrides GPS; off by default; defaults to Greenwich; latitude, longitude and elevation are editable, with a "Use last phone GPS fix" control | ✅ | §10.1 |
 | LOC-5 | Provide a map/pin picker for manual location if practical | ⚠️ not provided; manual coordinates are available through LOC-4 | §3.5 |
-| LOC-6 | Long-press Down forces a GPS refresh | ✅ | §9.9 |
+| LOC-6 | Long-press Down forces a GPS refresh (on a satellite it also refreshes its orbital elements, §8.8) | ✅ | §9.9 |
 | LOC-7 | Keep using the persisted location fix until a fresh fix arrives | ✅ | §6.5 |
 | LOC-8 | When local weather is enabled, use the weather location for the observer (the current location, else a saved location within 50 km), honor the plugin's `validUntilMs` or expire the reading after 3 h if absent; resubscribe at each GPS refresh | ✅ | §3.5, §7.7 |
 | TIM-1 | Use the watch clock, synchronized by the Pebble mobile app, as observer time | ✅ | §3.4 |
@@ -1970,7 +1970,8 @@ SatelliteRecords, §8.3). Blob 1 is the 8-byte header plus 40-byte fixed-point E
 has elements. Fixed-point error: angles 4.2e-8°, e 5e-10, mean motion 5e-9 rev/day. Blob 0
 changes only when the list or a name changes.
 
-*Transfer.* `CAT_REQUEST` mask bit 0 asks for blob 0 and bit 1 for blob 1 (both: blob 0 first),
+*Transfer.* `CAT_REQUEST` mask bit 0 asks for blob 0 and bit 1 for blob 1 (both: blob 0 first; bit 2 is the
+refresh request of the next section, with no blob),
 each sent as `CAT_BEGIN/CHUNK/END` with its blob byte. A blob-1 request with no elements is
 answered `CAT_END [id, 1, 7, 0, 0]` (unavailable) and starts a fetch if one is due; the directory
 sent after that fetch makes the watch ask again. With elements, the cached blob 1 is sent however
@@ -2007,6 +2008,20 @@ id 0xFFF0.
   elements or a deep-space record.
 * The app re-requests blob 1 when the phone reconnects and the selected satellite has no usable
   elements (`satellite_needs_elements`); a deep-space state is not requested.
+* **Refresh triggers (#131).** Request mask bit 2 (0x04) asks the phone to fetch new elements
+  now. It names no blob, starts no transfer and gets no answer: new elements arrive as a changed
+  directory (`catalog_sync_refresh_elements`). The watch sends it (a) once per object selection,
+  when the satellite on the main screen has no elements or too old ones (`TOO_OLD`, `NO_ELEMENTS`):
+  1 s after the object became current if no banner is up, otherwise when the banner closes, so
+  browsing catalogs with the catalog banner never triggers it (it also waits while the cursor is
+  off the open catalog or a transfer is pending); (b) on long-press Down on a satellite, 500 ms
+  after the location request (the outbox is busy until then), fresh elements or not. The phone
+  fetches with `trigger(true)`, which shortens the retry window from 2 h to 1 min
+  (`FORCE_RETRY_MS`) for the satellites that are missing or older than 24 h. The phone also
+  forces a fetch when satellites become enabled and at app launch when they are enabled: the first
+  fetch after enabling often gets no answer while the Internet permission prompt is open, and
+  the 2 h window must not then block the next one. Opening the settings page and the watch's
+  blob-1 request keep the 2 h window.
 * Debug builds (`ASTRO_DEBUG`) log `SAT req 2` when a blob-1 request is sent, and
   `SAT <norad> age=<h.h>h req=<0|1> el=<deg.dd> az=<deg.dd>` once 1 s after an object change if
   blob 1 is present, and again after a blob-1 transfer ends OK (`req` = a request was sent since

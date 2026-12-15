@@ -111,6 +111,15 @@ bool catalog_sync_elements(uint8_t index) {
   return request_blobs(index, 0x02);
 }
 
+bool catalog_sync_refresh_elements(uint8_t index) {
+  uint16_t id;
+  Request request = {0};
+  if (!catalog_entry(index, &id, NULL)) return false;
+  request.id = id;
+  request.mask = 0x04;  // no blob: the phone only fetches new elements (DESIGN §8.8)
+  return send(MESSAGE_KEY_CAT_REQUEST, &request, sizeof(request));
+}
+
 bool catalog_sync_active(void) {
   return s.id != 0;
 }
@@ -186,6 +195,7 @@ void catalog_sync_init(CatalogSyncDone done, void (*directory_changed)(void)) {
 }
 bool catalog_sync_start(uint8_t index) { (void)index; return false; }
 bool catalog_sync_elements(uint8_t index) { (void)index; return false; }
+bool catalog_sync_refresh_elements(uint8_t index) { (void)index; return false; }
 bool catalog_sync_active(void) { return false; }
 void catalog_sync_cancel(void) {}
 bool catalog_sync_process(DictionaryIterator *iterator) { (void)iterator; return false; }

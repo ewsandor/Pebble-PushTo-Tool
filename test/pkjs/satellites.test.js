@@ -70,7 +70,7 @@ function harness(options = {}) {
     send: (message, done) => { sent.push(message); done(true); },
     log: text => logs.push(text),
     later,
-    onElementsRequest: () => h.sats.trigger()
+    onElementsRequest: force => h.sats.trigger(force)
   });
   h.sats = sat.createSatellites({
     storage: store,
@@ -425,18 +425,26 @@ async function refreshTests() {
   h.sats.trigger();
   await h.settle();
   assert.equal(h.requests.length, 2, 'no retry within 2 hours of the attempt');
-  h.advance(2 * 60 * 1000);
+  // A forced trigger (the watch's refresh request, mask bit 2) retries after a minute, not two hours.
+  h.phone.onRequest([ID & 255, ID >> 8, 4]);
+  await h.settle();
+  assert.equal(h.requests.length, 4, 'a forced trigger ignores the two-hour retry window');
+  assert.equal(h.sent.filter(m => m.CAT_END).length, 0, 'a refresh request gets no CAT_END');
+  h.phone.onRequest([ID & 255, ID >> 8, 4]);
+  await h.settle();
+  assert.equal(h.requests.length, 4, 'but not within the minute after an attempt');
+  h.advance(2 * HOUR + 1000);
   h.answer = norad => [200, norad === 25544 ? ISS : HST];
   h.sats.trigger();
   await h.settle();
-  assert.equal(h.requests.length, 4);
+  assert.equal(h.requests.length, 6);
   const good = entryOf(h);
   assert.equal(good.length[1], 8 + 2 * 40);
   h.advance(25 * HOUR);
   h.answer = () => [0, ''];
   h.sats.trigger();
   await h.settle();
-  assert.equal(h.requests.length, 6);
+  assert.equal(h.requests.length, 8);
   assert.equal(entryOf(h).checksum[1], good.checksum[1], 'a failed refresh keeps the cache');
   assert.match(h.sats.statusLines()[0], /old$/);
   // Server errors and garbage keep the cache too.

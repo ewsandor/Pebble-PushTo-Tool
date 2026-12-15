@@ -33,6 +33,8 @@
 #define NOTICE_MS 1000
 // A phone catalog that is not cached is fetched only after it stayed selected this long.
 #define LOAD_HOLD_MS 1000
+// Hold Down on a satellite: the element refresh request follows the location request after this.
+#define HOLD_REFRESH_DELAY_MS 500
 #define OBJECT_REPEAT_DELAY_MS 400
 #define OBJECT_REPEAT_MS 200
 #define WORKING_THRESHOLD_MS 100
@@ -119,6 +121,8 @@ static AppTimer *s_load_timer;
 // LOAD_HOLD_MS, and whether that request is in flight.
 static AppTimer *s_elements_timer;
 static bool s_elements_busy;
+static AppTimer *s_hold_refresh_timer;  // hold Down: the refresh request after the location one
+static bool s_elements_refresh_sent;  // a refresh (mask 0x04) was sent since the object changed
 #if defined(ASTRO_DEBUG)
 static bool s_elements_requested;  // a request was sent since the object changed
 #endif
@@ -211,6 +215,7 @@ static void update_display(void);
 static void calculate_position(bool force);
 static void schedule_event(void);
 static void schedule_refresh(void);
+static void refresh_elements_if_stale(void);
 static void show_selection_banner(void);
 static void click_provider(void *context);
 static void request_step(int direction, uint16_t repeat_ms);
@@ -1072,6 +1077,7 @@ static void hide_banner(void) {
   s_selection_after_banner = false;
   update_display();
   resume_event_after_banner();
+  refresh_elements_if_stale();  // back on the main screen
 }
 
 static void banner_finished(void *context) {
@@ -1373,6 +1379,8 @@ static NOINLINE void elements_hold_done(void *context) {
 #if defined(ASTRO_DEBUG)
   debug_log_satellite();
 #endif
+  // With the catalog banner open the user may be browsing: the refresh waits for its close.
+  refresh_elements_if_stale();
 }
 
 /* Whether the current satellite's elements are missing or too old, as of the last position.
@@ -1380,6 +1388,24 @@ static NOINLINE void elements_hold_done(void *context) {
 static bool satellite_needs_elements(void) {
   return s_object_valid && s_catalog.provider == CATALOG_SATELLITE &&
          (s_satellite_state == CATALOG_SAT_NO_ELEMENTS || s_satellite_state == CATALOG_SAT_TOO_OLD);
+}
+
+/* Asks the phone to fetch new elements (#131) when the satellite on the main screen has none or
+ * too old ones, once per object selection. Never while a banner covers the main screen (the user
+ * may be browsing catalogs for an unrelated object: hide_banner calls this again when it closes),
+ * while the cursor is off the open catalog or while a transfer is pending. */
+static NOINLINE void refresh_elements_if_stale(void) {
+  if (!catalog_phone_supported() || !astro_satellites_supported() || s_elements_refresh_sent ||
+      s_banner_active || s_elements_busy || s_load_timer || s_elements_timer ||
+      catalog_sync_active() || s_cursor_index != s_catalog_index || !satellite_needs_elements()) {
+    return;
+  }
+  if (catalog_sync_refresh_elements(s_catalog_index)) {
+    s_elements_refresh_sent = true;
+#if defined(ASTRO_DEBUG)
+    APP_LOG(APP_LOG_LEVEL_INFO, "SAT refresh %d", 0x04);
+#endif
+  }
 }
 
 static void schedule_elements(void) {
@@ -1417,6 +1443,7 @@ static void activate_object(const ObjectSearch *selection) {
 #if defined(ASTRO_DEBUG)
   s_elements_requested = false;
 #endif
+  s_elements_refresh_sent = false;
   schedule_elements();
 }
 
@@ -1688,10 +1715,29 @@ static void select_click(ClickRecognizerRef recognizer, void *context) {
   cycle_catalog(1);
 }
 
+static void hold_refresh_done(void *context) {
+  (void)context;
+  s_hold_refresh_timer = NULL;
+  if (s_object_valid && s_catalog.provider == CATALOG_SATELLITE &&
+      catalog_sync_refresh_elements(s_catalog_index)) {
+    s_elements_refresh_sent = true;
+#if defined(ASTRO_DEBUG)
+    APP_LOG(APP_LOG_LEVEL_INFO, "SAT hold refresh %d", 0x04);
+#endif
+  }
+}
+
 static void down_long(ClickRecognizerRef recognizer, void *context) {
   (void)recognizer; (void)context;
   vibes_short_pulse();
   location_request(true);
+  // On a satellite the same hold also refreshes its orbital elements (#131), stale or not. The
+  // location request holds the outbox: this one follows after a moment.
+  cancel_timer(&s_hold_refresh_timer);
+  if (catalog_phone_supported() && astro_satellites_supported() && s_object_valid &&
+      s_catalog.provider == CATALOG_SATELLITE) {
+    s_hold_refresh_timer = app_timer_register(HOLD_REFRESH_DELAY_MS, hold_refresh_done, NULL);
+  }
   start_banner(l10n(STR_UPDATING_LOCATION), false);
 }
 
@@ -2113,6 +2159,7 @@ static void deinit(void) {
   if (catalog_phone_supported()) {
     cancel_timer(&s_load_timer);
     cancel_timer(&s_elements_timer);
+    cancel_timer(&s_hold_refresh_timer);
     catalog_sync_cancel();
   }
   cancel_timer(&s_event_timer);

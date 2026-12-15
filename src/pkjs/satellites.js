@@ -24,6 +24,7 @@ var URL_BASE = 'https://celestrak.org/NORAD/elements/gp.php?CATNR=';
 var PERMISSION_NAME = 'Internet/celestrak.org';
 var STALE_MS = 24 * 3600 * 1000;
 var RETRY_MS = 2 * 3600 * 1000;
+var FORCE_RETRY_MS = 60 * 1000;           /* a forced fetch repeats a failed try after this long */
 var SPACING_MS = 1000;
 var TIMEOUT_MS = 15000;
 var WATCHDOG_MS = TIMEOUT_MS + 2000;
@@ -279,6 +280,7 @@ function createSatellites(services) {
   var ids = defaultIds();
   var running = false;
   var pending = false;
+  var pendingForce = false;
   var lastRequestAt = null;
 
   function load() {
@@ -321,11 +323,16 @@ function createSatellites(services) {
     else services.catalogs.removeSatellite(quiet);
   }
 
-  function isDue(id) {
+  /* Whether a satellite needs a fetch: none yet or older than STALE_MS, and not tried within the
+   * retry window. A forced run (enabling satellites, app launch, the watch asking for a refresh)
+   * shortens the window to FORCE_RETRY_MS: the first fetch after enabling often gets no answer
+   * while the Internet permission prompt is open, and must not block the next trigger for hours. */
+  function isDue(id, force) {
     var saved = item(id);
     if (!saved) return true;
     var now = services.now();
-    if (saved.attemptAt && saved.attemptAt <= now && now - saved.attemptAt <= RETRY_MS) return false;
+    var retryMs = force ? FORCE_RETRY_MS : RETRY_MS;
+    if (saved.attemptAt && saved.attemptAt <= now && now - saved.attemptAt <= retryMs) return false;
     if (saved.status === 'deep_space' && saved.deepSpace && saved.fetchedAt) {
       return now - saved.fetchedAt > STALE_MS;
     }
@@ -390,8 +397,10 @@ function createSatellites(services) {
     running = false;
     publish(false);
     if (pending) {
+      var force = pendingForce;
       pending = false;
-      start();
+      pendingForce = false;
+      start(force);
     }
   }
 
@@ -425,13 +434,14 @@ function createSatellites(services) {
     }
   }
 
-  function start() {
+  function start(force) {
     if (!enabled) return;
     if (running) {
       pending = true;
+      pendingForce = pendingForce || !!force;
       return;
     }
-    var due = ids.filter(isDue);
+    var due = ids.filter(function(id) { return isDue(id, !!force); });
     if (!due.length) return;
     running = true;
     queryPermission(function(state) {
@@ -462,7 +472,7 @@ function createSatellites(services) {
       save();
     }
     publish(quiet);
-    if (enabled && (!wasEnabled || changedList)) start();
+    if (enabled && (!wasEnabled || changedList)) start(true);
   }
 
   /* One line per satellite for the settings page. */
@@ -533,5 +543,6 @@ module.exports = {
   encodeCatalogBlob: encodeCatalogBlob, encodeElementsBlob: encodeElementsBlob, sortRows: sortRows,
   float32Bytes: float32Bytes, parseIdList: parseIdList, validIdList: validIdList,
   defaultIds: defaultIds, CATALOG_ID: CATALOG_ID, STORE_KEY: STORE_KEY,
-  SPACING_MS: SPACING_MS, TIMEOUT_MS: TIMEOUT_MS, RETRY_MS: RETRY_MS, STALE_MS: STALE_MS
+  SPACING_MS: SPACING_MS, TIMEOUT_MS: TIMEOUT_MS, RETRY_MS: RETRY_MS, STALE_MS: STALE_MS,
+  FORCE_RETRY_MS: FORCE_RETRY_MS
 };

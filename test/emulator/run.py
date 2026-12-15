@@ -1533,6 +1533,17 @@ hold()
                 raise AssertionError("A geosynchronous satellite caused a request or cache writes")
             self.quick_interactions([("click", "down", 0.1)])
             self.satellite_view(positioned=True, timeout=30)
+            # (g) Holding Down on a satellite also asks the phone to refresh its elements (#131),
+            # fresh or not; the elements blob is unchanged, so no transfer follows.
+            if debug:
+                mark = len(self.logs())
+                self.quick_interactions([("wait", 8), ("click", "down", 1.2), ("wait", 2)])
+                held = self.logs()[mark:].count("SAT hold refresh 4")
+                if held != 1:
+                    raise AssertionError(f"Expected one refresh request on hold Down, got {held}")
+                if self.logs()[mark:].count("SAT req 2"):
+                    raise AssertionError("A refresh request started a blob 1 transfer")
+                self.satellite_view(positioned=True, timeout=30)
             # (d) After an app restart the elements are there with no new request or write.
             requests, shown = self.satellite_requests(), len(SAT_LINE.findall(self.logs()))
             self.set_app_running(False)

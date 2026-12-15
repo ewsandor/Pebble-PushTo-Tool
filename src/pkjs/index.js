@@ -876,7 +876,7 @@ Pebble.addEventListener('ready', function() {
     send: function(message, done) { send(message, false, done); },
     log: function(text) { console.log(text); },
     later: later,
-    onElementsRequest: function() { if (satellites) satellites.trigger(); }
+    onElementsRequest: function(force) { if (satellites) satellites.trigger(force); }
   });
   if (phoneCatalogs && SATELLITE_PLATFORMS.indexOf(platform) !== -1) {
     satellites = satelliteModule.createSatellites({

@@ -15,6 +15,10 @@ bool catalog_sync_start(uint8_t index);
 // Asks for blob 1 (satellite elements, request mask 0x02) of that catalog if catalog_elements_due;
 // false if not due. Ends through `done` like catalog_sync_start; both stop a transfer in flight.
 bool catalog_sync_elements(uint8_t index);
+// Asks the phone to fetch new orbital elements now (request mask 0x04, no blob). Sent whether or
+// not blob 1 is due, starts no transfer and gets no direct answer: new elements arrive as a
+// changed directory. False if it could not be sent.
+bool catalog_sync_refresh_elements(uint8_t index);
 // Whether a transfer is in flight.
 bool catalog_sync_active(void);
 // Stops the transfer without calling `done`; what was written stays incomplete and unused.
