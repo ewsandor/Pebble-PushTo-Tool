@@ -32,6 +32,8 @@ typedef struct {
   char temperature[16];
   // A static l10n string, or "" for none.
   const char *reason;
+  // A shorter reason (static l10n string, or NULL) drawn when `reason` does not fit the footer.
+  const char *reason_short;
   // Object type label (a static l10n string); empty or NULL for none.
   const char *banner_type;
   uint16_t banner_index;

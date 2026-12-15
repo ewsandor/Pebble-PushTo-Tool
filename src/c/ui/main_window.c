@@ -373,7 +373,11 @@ static void draw_footer(GContext *context, GRect bounds, const Layout *item) {
   if (s_screen->no_coordinates) {
     // A round screen shows a reason as its status icon only, except with no icon (empty Favorites).
     if (!item->round || (s_screen->icon == STATUS_ICON_NONE && s_screen->reason[0])) {
-      draw_text(context, s_screen->reason, item->footer_font,
+      const char *reason = s_screen->reason;
+      if (s_screen->reason_short && text_width(reason, item->footer_font) > width - 8) {
+        reason = s_screen->reason_short;
+      }
+      draw_text(context, reason, item->footer_font,
                 GRect(4, text_y, width - 8, 24), GTextAlignmentCenter);
     }
 #if defined(ASTRO_SATELLITES)
