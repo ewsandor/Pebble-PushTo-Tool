@@ -950,6 +950,7 @@ static void update_display(void) {
     // Empty Favorites: the title and what to do, in place of an object.
     if (main_text) snprintf(s_screen.label, sizeof(s_screen.label), "%s", s_catalog.title);
     s_screen.reason = l10n(STR_FAV_EMPTY);
+    s_screen.reason_short = l10n(STR_FAV_EMPTY_SHORT);
   } else if (!has_location && (location == LOCATION_ACQUIRING || location == LOCATION_MISSING)) {
     if (location != LOCATION_ACQUIRING || s_refresh_interval_ms != 1000 || now % 2 == 0) {
       s_screen.icon = STATUS_ICON_LOCATION;
@@ -1764,7 +1765,11 @@ static void favorites_changed(void) {
 static void up_long(ClickRecognizerRef recognizer, void *context) {
   (void)recognizer; (void)context;
   vibes_short_pulse();
-  if (!s_object_valid) return;
+  if (!s_object_valid) {
+    // Empty Favorites: the status line says "Hold Up to add objects", so explain what to hold it on.
+    if (s_catalog.provider == CATALOG_FAVORITES) start_banner(l10n(STR_FAV_EMPTY_HINT), false);
+    return;
+  }
   if (!favorites_can_reference(s_object.source_id, s_object.source_index)) {
     // Favorites holds built-in objects only (DESIGN section 8.9): say so rather than buzz alone.
     start_banner(l10n(is_satellite(s_catalog.provider) ? STR_FAV_SATELLITE : STR_FAV_UNSUPPORTED),

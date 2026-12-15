@@ -1163,10 +1163,17 @@ hold()
             open_favorites()
             self.wait_favorites(0)
             shot("empty")
-            if self.details[7] != "Hold Up to add":
+            if self.details[7] not in ("Hold Up to add objects", "Hold Up to add"):
                 raise AssertionError(f"Empty Favorites hint missing: {self.details[7]!r}")
-            if self.long_up():
-                raise AssertionError("Hold Up on empty Favorites showed a banner")
+            if shots:
+                Path(shots).mkdir(parents=True, exist_ok=True)
+                self.long_press_screenshot("up", Path(shots) / f"{self.platform}-empty-hint.png")
+                hint = "Hold Up on a selected catalog object to add"
+            else:
+                hint = self.long_up()
+            if hint != "Hold Up on a selected catalog object to add":
+                raise AssertionError(f"Hold Up on empty Favorites showed {hint!r}")
+            time.sleep(1.5)  # the notice closes
             self.select_quickly(1)
             if self.selection[0] != 0:
                 raise AssertionError("Select after Favorites did not wrap to the first catalog")

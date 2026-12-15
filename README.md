@@ -70,7 +70,7 @@ System positions can take a moment on older watches; the banner then shows
 
 Favorites is a catalog like the others: Select reaches it after the last built-in
 catalog (and it can be turned off under **Catalogs**). Empty, it shows
-"Hold Up to add". Objects in it skip the elevation and magnitude filters;
+"Hold Up to add objects" ("Hold Up to add" where that does not fit). Objects in it skip the elevation and magnitude filters;
 **Apply filters to Favorites** under **Advanced** turns them back on.
 Favorites refer to objects of the built-in catalogs only. The settings page has a
 **Favorites** section, after **Catalogs**: **Sort by** (order added, catalog or
