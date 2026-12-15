@@ -252,7 +252,7 @@ async function satelliteTests() {
   const keys = JSON.stringify(page.config);
   assert.match(keys, /"messageKey":"SATELLITES"/);
   assert.match(keys, /SATELLITE_IDS/);
-  assert.match(keys, /Downloads orbital elements from CelesTrak when on/);
+  assert.match(keys, /Orbital elements are downloaded from CelesTrak/);
   assert.match(keys, /celestrak\.org\), GP data from the US Space Force 18th Space Defense Squadron/);
   assert.equal(page.settings.SATELLITES, false);
   assert.equal(page.settings.SATELLITE_IDS, '25544, 48274, 20580, 7530, 24278, 27607, 39444, 44909, 43017, 43013, 54234, 57166');

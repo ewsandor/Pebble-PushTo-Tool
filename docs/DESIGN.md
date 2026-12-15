@@ -244,7 +244,7 @@ change the required emery, flint or gabbro targets.
       "reason": "To determine the observer's location and fetch local weather to correct for atmospheric refraction",
       "required": true },
     { "name": "Internet", "parameters": { "domains": ["celestrak.org"] },
-      "reason": "To connect to celestrak.org and download orbital elements when satellites are turned on for supported watches", "required": false }
+      "reason": "To download orbital elements when satellites are turned on for supported watches", "required": false }
   ]
   ```
 
@@ -2637,7 +2637,7 @@ remain in `localStorage`; watch-relevant settings are also persisted by the C ap
 | Section | Setting | Type | Default |
 |---|---|---|---|
 | **Catalogs** (first section) | Enabled catalogs: one checkbox per catalog, in pack order, labelled with its title. Unchecked catalogs are skipped by Select. At least one stays checked: the page script restores the last box and shows a note, PKJS ignores a submission that hides every catalog, and the watch ignores such a list. Phone key `CATALOGS` (an array of booleans, not a watch key) | checkbox group | per catalog: its `# default:` header (§8.2); RASC Finest NGC, Caldwell and IAU Constellations are off |
-| | Satellites (emery and gabbro only; phone-only key `SATELLITES`: "Downloads orbital elements from CelesTrak when on. The Pebble app asks for internet access the first time."; reveals the two items below) | toggle | **off** |
+| | Satellites (emery and gabbro only; phone-only key `SATELLITES`: "Orbital elements are downloaded from CelesTrak."; reveals the two items below) | toggle | **off** |
 | | NORAD numbers (phone-only key `SATELLITE_IDS`; comma-separated, up to 32; invalid entries are ignored and nothing valid restores the default list; hidden while off) | text | 25544, 48274, 20580, 7530, 24278, 27607, 39444, 44909, 43017, 43013, 54234, 57166 |
 | | Vibrate for satellite passes (`CFG_PASS_ALERTS`; emery and gabbro only; hidden while Satellites is off; the watch alerts only for the shown satellite and not in Quiet Time, §7.12) | toggle | **on** |
 | | (status, hidden while off) one line per satellite, `name (NORAD): ` then the element age (`5h old` up to 48 h, then `2.3d old`), "not found", "deep space, not supported", "not fetched yet" or "internet access off in the Pebble app" | text | — |

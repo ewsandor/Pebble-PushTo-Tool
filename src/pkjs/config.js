@@ -87,15 +87,14 @@ function buildConfig(page) {
   if (page.satellites) {
     catalogItems.push(
       toggle('SATELLITES', 'Satellites',
-             'Downloads orbital elements from CelesTrak when on. The Pebble app asks for internet access ' +
-             'the first time.'),
+             'Orbital elements are downloaded from CelesTrak.'),
       {type: 'input', id: 'satellite-ids', messageKey: 'SATELLITE_IDS',
        label: 'NORAD numbers',
        description: 'Comma-separated, up to 32. Invalid entries are ignored; with none valid, the ' +
                       'default list is restored.'},
       {type: 'toggle', id: 'satellite-pass-alerts', messageKey: 'CFG_PASS_ALERTS',
        label: 'Vibrate for satellite passes',
-       description: '5 min and 1 min before AOS, at AOS, and at the peak elevation.'},
+       description: '5 minutes and 1 minute before AOS, at AOS, and at the peak elevation.'},
       {type: 'text', id: 'satellite-status', defaultValue:
        '<span class="description" style="padding:0">' +
        (page.satellites.status || []).map(escapeHtml).join('<br>') + '</span>'}
