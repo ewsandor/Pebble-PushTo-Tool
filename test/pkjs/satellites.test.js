@@ -365,9 +365,9 @@ async function refreshTests() {
   assert.equal(stored.items['25544'].elements.epoch, 1796991925);
   assert.equal(stored.items['48274'].status, 'not_found');
   const lines = h.sats.statusLines();
-  assert.equal(lines[0], 'ISS (25544): 5 h old');
+  assert.equal(lines[0], 'ISS (25544): 5h old');
   assert.equal(lines[1], 'Tiangong (48274): not found');
-  assert.equal(lines[2], 'Hubble (20580): 4 h old');
+  assert.equal(lines[2], 'Hubble (20580): 4h old');
   // Elements and names reach the watch through the transfers.
   const blob1 = receive(h, 1);
   assert.equal(fnv1a(blob1), entry.checksum[1]);
@@ -475,7 +475,7 @@ async function refreshTests() {
   h.sats.trigger();   // allowed later: the next trigger attempts at once
   await h.settle();
   assert.equal(h.requests.length, 1);
-  assert.equal(h.sats.statusLines()[0], 'ISS (25544): 5 h old');
+  assert.equal(h.sats.statusLines()[0], 'ISS (25544): 5h old');
   for (const options of [{permission: 'prompt'}, {noPermissionApi: true}, {permissionRejects: true}]) {
     h = harness(options);
     h.sats.configure(true, [25544]);

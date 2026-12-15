@@ -252,7 +252,7 @@ async function satelliteTests() {
   const keys = JSON.stringify(page.config);
   assert.match(keys, /"messageKey":"SATELLITES"/);
   assert.match(keys, /SATELLITE_IDS/);
-  assert.match(keys, /Downloads orbits from CelesTrak when on/);
+  assert.match(keys, /Orbital elements are downloaded from CelesTrak/);
   assert.match(keys, /celestrak\.org\), GP data from the US Space Force 18th Space Defense Squadron/);
   assert.equal(page.settings.SATELLITES, false);
   assert.equal(page.settings.SATELLITE_IDS, '25544, 48274, 20580, 7530, 24278, 27607, 39444, 44909, 43017, 43013, 54234, 57166');
@@ -277,7 +277,7 @@ async function satelliteTests() {
   assert.equal(directories(c).length, dirs);
   // Opening the settings page and restarting do not fetch fresh elements; the page lists them.
   const opened = await c.open();
-  assert.match(JSON.stringify(opened.config), /ISS \(25544\): (\d+ h|\d+(\.\d)? days) old/);
+  assert.match(JSON.stringify(opened.config), /ISS \(25544\): (\d+h|\d+(\.\d)?d) old/);
   assert.equal(opened.settings.SATELLITE_IDS, '25544, 20580');
   // The page script reveals the IDs and the status only while the toggle is on.
   const scriptPage = fakePage([true, true, true], false);
@@ -292,7 +292,7 @@ async function satelliteTests() {
   assert.equal(scriptPage.items['satellite-status'].visible, true);
   // Pass alerts: on by default, offered with the satellite settings, hidden with them, and sent to the watch.
   assert.equal(c.sent.find(m => 'CFG_PASS_ALERTS' in m).CFG_PASS_ALERTS, 1);
-  assert.match(JSON.stringify(opened.config), /"messageKey":"CFG_PASS_ALERTS"[^}]*Vibrate before satellite passes \(5 min, 1 min, AOS, peak\)/);
+  assert.match(JSON.stringify(opened.config), /"messageKey":"CFG_PASS_ALERTS"[^}]*Vibrate for satellite passes/);
   scriptPage.items['satellite-pass-alerts'] = new scriptPage.Item(true);
   scriptPage.items.SATELLITES.set(false);
   assert.equal(scriptPage.items['satellite-pass-alerts'].visible, false);
@@ -493,7 +493,7 @@ async function main() {
   assert.match(configText, /bending of light near the horizon/);
   assert.match(configText, /Larger magnitudes are dimmer/);
   assert.match(configText, /Coordinate precision/);
-  assert.match(configText, /it is shown next to AZ or EL, for example AZ \(±0\.025\)/);
+  assert.match(configText, /it is shown too, for example AZ \(±0\.025\)/);
 
   const buildConfig = require('../../src/pkjs/config.js');
   for (const platform of ['basalt', 'chalk', 'diorite', 'flint']) {

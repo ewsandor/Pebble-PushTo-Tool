@@ -1,7 +1,7 @@
 {
   "name": "pebble-pushto-tool",
   "author": "Sandor Laboratories",
-  "version": "0.6.1",
+  "version": "0.7.0",
   "keywords": ["pebble-app"],
   "private": true,
   "dependencies": {
@@ -33,7 +33,7 @@
       {
         "name": "Internet",
         "parameters": { "domains": ["celestrak.org"] },
-        "reason": "To download satellite orbits when satellites are turned on",
+        "reason": "To download orbital elements when satellites are turned on for supported watches",
         "required": false
       }
     ],

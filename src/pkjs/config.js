@@ -51,8 +51,8 @@ function buildConfig(page) {
     advancedItems.push({
       type: 'select', id: 'advanced-precision', messageKey: 'CFG_PRECISION',
       label: 'Coordinate precision',
-      description: 'When the estimated error is larger than the last digit, it is shown next to ' +
-        'AZ or EL, for example AZ (±0.025).',
+      description: 'Digits shown for AZ and EL. When the estimated error is larger than the last ' +
+        'digit, it is shown too, for example AZ (±0.025).',
       options: options([[0, '0.1 degrees'], [1, '0.01 degrees']])
     });
   }
@@ -60,13 +60,13 @@ function buildConfig(page) {
     type: 'toggle', id: 'advanced-refraction', messageKey: 'CFG_REFRACTION',
     label: 'Atmospheric refraction',
     description: 'Corrects elevation for the bending of light near the horizon. Uses the local ' +
-      'weather temperature when available, otherwise 10 °C.'
+      'weather temperature when available, otherwise 10°C.'
   });
   advancedItems.push({
     type: 'toggle', id: 'advanced-filter-lists', messageKey: 'CFG_FILTER_LISTS',
-    label: 'Apply filters to Favorites and lists',
+    label: 'Apply filters to Favorites',
     description: 'Off: every favorite is shown while cycling. On: Favorites follows the ' +
-      'elevation and magnitude filters like the other catalogs (custom lists will too).'
+      'elevation and magnitude filters like the other catalogs.'
   });
   displayItems.push(
     toggle('CFG_BANNER', 'Show object banner'),
@@ -87,14 +87,14 @@ function buildConfig(page) {
   if (page.satellites) {
     catalogItems.push(
       toggle('SATELLITES', 'Satellites',
-             'Downloads orbits from CelesTrak when on. The Pebble app asks for internet access ' +
-             'the first time.'),
+             'Orbital elements are downloaded from CelesTrak.'),
       {type: 'input', id: 'satellite-ids', messageKey: 'SATELLITE_IDS',
-       label: 'Satellites (NORAD numbers)',
-       description: 'Separated by commas, up to 32. Empty or invalid entries restore the default list.'},
+       label: 'NORAD numbers',
+       description: 'Comma-separated, up to 32. Invalid entries are ignored; with none valid, the ' +
+                      'default list is restored.'},
       {type: 'toggle', id: 'satellite-pass-alerts', messageKey: 'CFG_PASS_ALERTS',
-       label: 'Vibrate before satellite passes (5 min, 1 min, AOS, peak)',
-       description: 'Only while that satellite is shown on the main screen, and not in Quiet Time.'},
+       label: 'Vibrate for satellite passes',
+       description: '5 minutes and 1 minute before AOS, at AOS, and at the peak elevation.'},
       {type: 'text', id: 'satellite-status', defaultValue:
        '<span class="description" style="padding:0">' +
        (page.satellites.status || []).map(escapeHtml).join('<br>') + '</span>'}
@@ -145,7 +145,7 @@ function buildConfig(page) {
   }
   if (page.favoritesLimit && favorites.length > page.favoritesLimit) {
     favoritesItems.push(note('favorites-limit-note',
-                             'This watch shows the first ' + page.favoritesLimit + '.'));
+                             'This watch shows only the first ' + page.favoritesLimit + ' favorites.'));
   }
   return config.concat([
     {type: 'section', items: catalogItems},
@@ -184,9 +184,8 @@ function buildConfig(page) {
       {type: 'button', id: 'last-fix', defaultValue: 'Use last phone GPS fix'},
       note('last-fix-note', 'That fix has no altitude; elevation was not changed.'),
       toggle('CFG_USE_WEATHER', 'Use local weather',
-             'Temperature for your current location (with phone GPS), or for a location in the ' +
-             'Pebble app\'s weather list within 50 km of the manual coordinates. Shown in the ' +
-             'status bar and used for refraction. Needs plugins turned on in the Pebble app.')
+             'Shows the local temperature in the status bar and corrects for atmospheric ' +
+             'refraction. Requires Pebble plugins.')
     ]},
     {type: 'section', items: [{type: 'heading', defaultValue: 'Advanced'}].concat(advancedItems)},
     {type: 'submit', defaultValue: 'Save'},

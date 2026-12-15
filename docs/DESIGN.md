@@ -244,7 +244,7 @@ change the required emery, flint or gabbro targets.
       "reason": "To determine the observer's location and fetch local weather to correct for atmospheric refraction",
       "required": true },
     { "name": "Internet", "parameters": { "domains": ["celestrak.org"] },
-      "reason": "To download satellite orbits when satellites are turned on", "required": false }
+      "reason": "To download orbital elements when satellites are turned on for supported watches", "required": false }
   ]
   ```
 
@@ -268,7 +268,7 @@ change the required emery, flint or gabbro targets.
     and picks the weather location for the observer (§7.7). Both sources need `Location`. This is separate from standard
     phone geolocation and depends on the Plugins preview being available and enabled. If the
     subscription API or permission is unavailable, no temperature is shown and refraction uses
-    10 °C. Invalid or expired readings are also discarded. Standard
+    10°C. Invalid or expired readings are also discarded. Standard
     `navigator.geolocation.getCurrentPosition` remains the location mechanism; weather-plugin
     availability does not determine whether that API exists.
   * **Manual location (LOC-4, LOC-5).** No map picker is implemented. Editable latitude, longitude
@@ -743,7 +743,7 @@ sequenceDiagram
 
 If the `Location` permission is `"prompt"`, the weather subscription may trigger the mobile app's
 permission flow. A denied permission leaves the setting on, but PKJS skips the subscription and
-sends `WX_CLEAR`, so refraction uses 10 °C. The settings page shows a warning. Details are in §3.5.
+sends `WX_CLEAR`, so refraction uses 10°C. The settings page shows a warning. Details are in §3.5.
 
 ### 6.7 UI modes
 
@@ -1037,13 +1037,13 @@ display keeps the last azimuth. The affected region is a 0.01° cap.
 ### 7.7 Atmospheric refraction [Meeus Ch. 16]
 
 The Sæmundsson formula (eq. 16.4) converts true altitude to apparent altitude:
-`R[′] = 1.02 / tan(h + 10.3/(h + 5.11))`, with h in degrees, for 1010 hPa and 10 °C. It is scaled
+`R[′] = 1.02 / tan(h + 10.3/(h + 5.11))`, with h in degrees, for 1010 hPa and 10°C. It is scaled
 for local conditions by `P/1010 × 283/(273 + T)` [Meeus Ch. 16, p. 107]:
 
 * **Pressure P** is derived from the observer's elevation with the standard-atmosphere barometric
   formula, `P = 1013.25 · (1 − 2.25577·10⁻⁵ · h_m)^5.25588` hPa. At 1500 m this reduces refraction
   by about 16% (≈ 0.09° at the horizon).
-* **Temperature T** is 10 °C unless "Use local weather" is on. Then PKJS subscribes to the Plugins
+* **Temperature T** is 10°C unless "Use local weather" is on. Then PKJS subscribes to the Plugins
   `weather/location` source (`Pebble.subscribeToSource`), reads `temperature` from the instance
   for the observer's location, and sends `WX_TEMP_DC` (in °C), `WX_TEMP_UNIT` (the unit the user
   chose for weather in the Pebble mobile app) and `WX_EXPIRES`. The same reading is shown in the
@@ -1069,7 +1069,7 @@ for local conditions by `P/1010 × 283/(273 + T)` [Meeus Ch. 16, p. 107]:
     once the watch clock passes `WX_EXPIRES`.
   Turning the option on first checks and, if needed, requests the `Location` permission that guards
   the source (§3.5). If the permission is missing or not yet granted, the source is unavailable, a
-  read fails, or the reading has expired, refraction uses 10 °C and the status bar shows
+  read fails, or the reading has expired, refraction uses 10°C and the status bar shows
   no temperature. The weather source is part of the SDK's
   Plugins (Preview), so it requires plugins to be turned on in the Pebble mobile app.
 
@@ -1145,7 +1145,7 @@ height reaches 1° (`ASTRO_SAT_AGE_LIMIT_DEG`): 3.2 days for the ISS (perigee 41
 for HST (520 km). The perigee height is `a(1 − e) − 6378.135 km` with `a = (μ / n²)^(1/3)` from
 the Kozai mean motion and the WGS-72 constants of `sgp4.c` (`astro_satellite_perigee_km`, at least
 100 km = `ASTRO_SAT_MIN_RANGE_KM`). When `|age|` exceeds the limit (either side of the epoch)
-`catalog_apparent` returns no position and the screen shows `---.-°` with "Elements too old"
+`catalog_apparent` returns no position and the screen shows `---.-°` with "Elements need refresh"
 (§9.7). Below the limit the digits keep the user's precision setting and the error label shows the
 estimate (it can be larger than the display step, up to about 1° at the perigee and more at long range:
 best effort).
@@ -1394,7 +1394,7 @@ loss (LOS) of signal of the selected satellite and the time and elevation of the
   columns are unchanged.
 * **Window.** 48 h (`ASTRO_PASS_WINDOW_DAYS`) from the start, cut at the element age limit (§7.9,
   `epoch + limit`) so no time is predicted from elements that are too old; the cut length is
-  reported (`window_days`) and printed in the footer text for `NONE` ("No pass within next 30 h").
+  reported (`window_days`) and printed in the footer text for `NONE` ("No pass within the next 30h").
   A pass that straddles the window end gets its LOS beyond the end. A full empty 48 h search
   takes about 1,280 evaluations (each is one SGP4 propagation plus the rotation, about 130 us on
   the emery emulator); a pass is usually found in 25 to 160 (the peak adds 20 to 21 of them).
@@ -1766,9 +1766,9 @@ needs no network access.
 * Objects without a magnitude (constellations) always pass the magnitude filter.
 * In a catalog with the `BYPASS_FILTERS` flag (§8.3) neither filter applies, and no filter notice
   or banner is shown while cycling it. It is meant for objects the user chose on purpose
-  (Favorites, custom lists) and for satellites, which are usually below the horizon. Favorites is
+  (Favorites) and for satellites, which are usually below the horizon. Favorites is
   the one built-in catalog that sets it (§8.9), and the phone's satellite catalog sets it too
-  (§8.8); the Advanced setting "Apply filters to Favorites and lists" (`CFG_FILTER_LISTS`, default
+  (§8.8); the Advanced setting "Apply filters to Favorites" (`CFG_FILTER_LISTS`, default
   off) makes the watch ignore the flag for Favorites, so the filters apply there as in any other
   catalog. The setting concerns Favorites only: satellites and a future catalog with the flag (a
   custom list, #8) keep skipping the filters unless the code asks for it too. The emulator case
@@ -2113,7 +2113,7 @@ only, and a favorite from a hidden catalog still works.
 
 **Long-press Up** (§9.9) on the main screen, with an object shown (not in an empty Favorites): a
 short vibration. An object that cannot be referenced (a satellite, or any catalog from the phone)
-only gets the banner "Satellite catalog not supported in Favorites" ("Not supported in Favorites"
+only gets the banner "Satellites not supported in Favorites" ("Not supported in Favorites"
 for another phone catalog). Otherwise
 `favorites_toggle()` flips the object's state in RAM, marks it `CHANGED` and sends it. The banner
 (§9.3 style, 1.5 s) says:
@@ -2137,13 +2137,13 @@ state. A list from the phone updates the catalog's count; the shown object stays
 follows its entry if the entry moved.
 
 **Empty state.** With no favorites, Favorites shows its title where the label goes and
-"Long-press Up to add" in the status line (the same place as the other status texts, §9.7); no
+"Hold Up to add" in the status line (the same place as the other status texts, §9.7); no
 coordinates, preview or event line, and a long-press Up does nothing. A list from the phone
 that has entries selects the first favorite.
 
 **Filters.** The catalog has `BYPASS_FILTERS`, so cycling Favorites shows every favorite whatever
 its elevation or magnitude; an object below the horizon shows its (negative) elevation and next
-rise as usual. The Advanced setting "Apply filters to Favorites and lists" (`CFG_FILTER_LISTS`,
+rise as usual. The Advanced setting "Apply filters to Favorites" (`CFG_FILTER_LISTS`,
 default off, §8.6) restores the filters for Favorites. The filter notice (§8.6) and banner are
 not shown in a bypass catalog.
 
@@ -2333,7 +2333,7 @@ and a favorite whose catalog is hidden.
 | Name | Common name, or the type label if there is no name and the type is not hidden; up to two lines | Largest fitted Gothic 28, 24 or 18 Bold, then ellipsis |
 | Preview (emery and gabbro only) | Whole-degree azimuth and elevation, plus magnitude when enabled and known, e.g. `AZ 123°  EL -4°  MAG 5.2`, at the bottom edge; hidden when current coordinates are unavailable | Fitted Gothic 18 or 14 |
 
-  For a satellite without usable elements the preview row shows "Orbital elements need refresh"
+  For a satellite without usable elements the preview row shows "Elements need refresh"
   (missing or too old elements) or the reason text ("Geosynchronous", "Deep space"), because the
   coordinates are unavailable (#107). The emulator tests read it from the `TEST_PREVIEW` log line.
 * The banner is shown for 1.5 s after the object or catalog changes, then dismissed by a timer.
@@ -2480,24 +2480,24 @@ does not touch the right-aligned digits); round layouts center the caption and l
   * Not yet up: `AOS in 12m34s` under an hour, `AOS in 1h23m` from one to two hours, and beyond two
     hours the clock time, `AOS 21:34`, with the weekday for a later local day (`AOS Tue 21:34`);
     12-hour: `AOS 9:34 PM`. Countdowns are floored, so they reach `0m00s` as the event happens.
-  * No pass in the window: `No pass within next 2 days`, or `30 h` for a window cut by the element
-    age, then `No pass in 2 d`, then `No pass`; the first form that fits is used. A window below one
+  * No pass in the window: `No pass within the next 2 days`, or `30h` for a window cut by the element
+    age, then `No pass in 2d`, then `No pass`; the first form that fits is used. A window below one
     hour says `No pass`. A satellite that cannot rise says `Never rises` (`STR_NEVER_RISES`).
   * The long form is replaced by the short forms that drop " in" (`AOS 12m34s`) or abbreviate
     when the measured text width does not fit (the same rule as Magnitude/mag, `fit_event`): 32 bytes
     in `ScreenState.event` plus two alternatives of 16 bytes (emery and gabbro only).
   * Refresh: a redraw every second while `m:ss` is shown, at the minute boundary for `h:mm`, and on
     the minute tick for the clock forms (§6.2).
-  * Right side: the maximum elevation of the pass, `Max elevation 67°` (whole degrees, rounded,
+  * Right side: the maximum elevation of the pass, `Peak elevation 67°` (whole degrees, rounded,
     `format_pass_max`), for an `AOS` or `LOS` footer whose pass peak is not behind it, kept until
     the LOS. Satellites have no magnitude, so it takes that slot (`ScreenState.magnitude` with
     `magnitude_is_max`, so the window does not prepend "Magnitude") and its fit: the long form
-    `Max elevation 67°`, else `Max EL 67°` (EL as the screen's elevation label), else nothing, in the room left by the event. The event is fitted first
+    `Peak elevation 67°`, else `Peak EL 67°` (EL as the screen's elevation label), else nothing, in the room left by the event. The event is fitted first
     (its shorter forms, then clipped), so a countdown is never truncated for the maximum, which is
     dropped or shortened first. Not shown for `No pass`, `Never rises` or a pass whose peak was
     passed at the search. Round (gabbro): the same two lines as the magnitude of other objects, the
     maximum above and the event below (fitted to the lower line), or the event alone on its single
-    line when `Max elevation 67°` and `Max EL 67°` do not fit the upper one.
+    line when `Peak elevation 67°` and `Peak EL 67°` do not fit the upper one.
 
 ### 9.7 Error and status presentation (DSP-4, LOC-3)
 
@@ -2536,10 +2536,9 @@ python3 tools/build_status_icons.py lib/iconography lib/cards-example/tools/svg2
 * Rect screens show a short reason under the placeholder ("No GPS fix", "Clock not set") in
   Gothic 18. Round screens show the icon only.
 * Satellites (#107) add reasons, all with the warning icon (`STATUS_ICON_WARNING`, no new icons):
-  "Orbital elements need refresh" (no elements; on a 144 px screen the text is wrapped or
-  truncated by the footer font fit), "Loading elements" (a blob-1 transfer is pending and the
-  elements are missing or too old), "Elements too old" (the age limit of §7.9), "Geosynchronous"
-  and "Deep space" (no SGP4 for these). `---.-°` is never caused by a satellite's motion.
+  "Elements need refresh" (no elements, or older than the age limit of §7.9; on a 144 px screen the
+  text is wrapped or truncated by the footer font fit), "Loading elements" (a blob-1 transfer is
+  pending and the elements are missing or too old), "Geosynchronous" and "Deep space" (no SGP4 for these). `---.-°` is never caused by a satellite's motion.
   Round screens show the icon and, for a deep-space satellite, the reason in the footer (§9.4);
   the other reasons are icon-only there. No pass search or AOS/LOS footer is shown while the
   elements are missing, loading or too old (§7.12).
@@ -2638,10 +2637,10 @@ remain in `localStorage`; watch-relevant settings are also persisted by the C ap
 | Section | Setting | Type | Default |
 |---|---|---|---|
 | **Catalogs** (first section) | Enabled catalogs: one checkbox per catalog, in pack order, labelled with its title. Unchecked catalogs are skipped by Select. At least one stays checked: the page script restores the last box and shows a note, PKJS ignores a submission that hides every catalog, and the watch ignores such a list. Phone key `CATALOGS` (an array of booleans, not a watch key) | checkbox group | per catalog: its `# default:` header (§8.2); RASC Finest NGC, Caldwell and IAU Constellations are off |
-| | Satellites (emery and gabbro only; phone-only key `SATELLITES`: "Downloads orbits from CelesTrak when on. The Pebble app asks for internet access the first time."; reveals the two items below) | toggle | **off** |
-| | Satellites (NORAD numbers) (phone-only key `SATELLITE_IDS`; comma-separated, up to 32; invalid entries are ignored and nothing valid restores the default list; hidden while off) | text | 25544, 48274, 20580, 7530, 24278, 27607, 39444, 44909, 43017, 43013, 54234, 57166 |
-| | Vibrate before satellite passes (5 min, 1 min, AOS, peak) (`CFG_PASS_ALERTS`; emery and gabbro only; hidden while Satellites is off; the watch alerts only for the shown satellite and not in Quiet Time, §7.12) | toggle | **on** |
-| | (status, hidden while off) one line per satellite, `name (NORAD): ` then the element age (`5 h old` up to 48 h, then `2.3 days old`), "not found", "deep space, not supported", "not fetched yet" or "internet access off in the Pebble app" | text | — |
+| | Satellites (emery and gabbro only; phone-only key `SATELLITES`: "Orbital elements are downloaded from CelesTrak."; reveals the two items below) | toggle | **off** |
+| | NORAD numbers (phone-only key `SATELLITE_IDS`; comma-separated, up to 32; invalid entries are ignored and nothing valid restores the default list; hidden while off) | text | 25544, 48274, 20580, 7530, 24278, 27607, 39444, 44909, 43017, 43013, 54234, 57166 |
+| | Vibrate for satellite passes (`CFG_PASS_ALERTS`; emery and gabbro only; hidden while Satellites is off; the watch alerts only for the shown satellite and not in Quiet Time, §7.12) | toggle | **on** |
+| | (status, hidden while off) one line per satellite, `name (NORAD): ` then the element age (`5h old` up to 48 h, then `2.3d old`), "not found", "deep space, not supported", "not fetched yet" or "internet access off in the Pebble app" | text | — |
 | **Filters** | Skip objects below elevation | toggle + slider −10…60° (slider hidden while off) | **on, 0° (horizon)** |
 | | Faintest magnitude | toggle + slider −2…15 (slider hidden while off; its hint says larger magnitudes are dimmer) | off (8.0) |
 | **Display** | Object label | select: ID / Name / ID + Name | ID + Name |
@@ -2660,12 +2659,12 @@ remain in `localStorage`; watch-relevant settings are also persisted by the C ap
 | | Elevation (m) | number | **46** |
 | | "Use last phone GPS fix" | button: asks PKJS for its last fix and fills the three fields | — |
 | | (note, shown only after copying a fix without altitude, until GPS is turned on) "That fix has no altitude; elevation was not changed." | text | — |
-| | Use local weather (temperature in the status bar, also used for refraction; here because it shares the Location permission) | toggle. Requires the weather plugin and an available Location permission; denied permission, unavailable or expired data falls back to 10 °C for refraction, and the settings page warns when Location is denied. Uses the current location in GPS mode, else the saved weather location nearest the observer within 50 km; none in range clears the weather (§7.7). | on |
+| | Use local weather (temperature in the status bar, also used for refraction; here because it shares the Location permission) | toggle. Requires the weather plugin and an available Location permission; denied permission, unavailable or expired data falls back to 10°C for refraction, and the settings page warns when Location is denied. Uses the current location in GPS mode, else the saved weather location nearest the observer within 50 km; none in range clears the weather (§7.7). | on |
 | **Favorites** (second section, after Catalogs) | One checkbox per favorite, in the order added, labelled `<object ID> <name> (<catalog short title>)` (the name is left out when it equals the ID) and all checked: unchecking one and saving removes it (§8.9). Empty list: the text "Hold Up on the watch to add the selected object." If the list is longer than the watch's limit: "This watch shows the first <limit>." Phone key `FAVORITES` (an array of booleans, not a watch key) | checkbox group | the phone's list |
 | **Advanced** | Show advanced settings (phone-only key `ADVANCED`; reveals the items below, so the section starts collapsed) | toggle | off |
 | | Coordinate precision (the number of decimals shown; when the estimated error is larger than the last digit, it is shown next to AZ or EL, e.g. `AZ (±0.025)`; omitted on the 64 KB platforms, which use 0.1°) | select: 0.1° / 0.01° | 0.1° |
 | | Atmospheric refraction | toggle | on |
-| | Apply filters to Favorites and lists (the elevation and magnitude filters also apply in Favorites and in catalogs that skip them; §8.6) | toggle, `CFG_FILTER_LISTS` | off |
+| | Apply filters to Favorites (the elevation and magnitude filters also apply in Favorites and in catalogs that skip them; §8.6) | toggle, `CFG_FILTER_LISTS` | off |
 | **Save** | Submit button, placed before About | submit | — |
 | **About** | App version, nominal minor-planet date range, acknowledgements, catalog sources and terms (collapsed in a `<details>` block) and repository link | text | — |
 
@@ -2724,8 +2723,8 @@ button.
 | | `FAV_REQUEST` | uint8 | 1: send the list; sent when Favorites is opened, after the unsent changes |
 | phone → watch | `FAV_RESULT` | byte array | `[ref(3), status(1)]`, one per change, in order: 0 not a favorite, 1 favorite, 2 full (not added), 3 invalid reference |
 | | `FAV_LIST` | byte array | `[count u8][count × ref(3)]`: the first 50 (64 KB platforms) or 100 entries; count 0 is a 1-byte array, because a phone may drop an empty one. Sent only in answer to `FAV_REQUEST` |
-| | `CFG_FILTER_LISTS` | uint8 | 0/1, "Apply filters to Favorites and lists" (§8.6) |
-| | `CFG_PASS_ALERTS` | uint8 | 0/1, "Vibrate before satellite passes (5 min, 1 min, AOS, peak)" (§7.12); default 1 |
+| | `CFG_FILTER_LISTS` | uint8 | 0/1, "Apply filters to Favorites" (§8.6) |
+| | `CFG_PASS_ALERTS` | uint8 | 0/1, "Vibrate for satellite passes" (§7.12); default 1 |
 
 The inbox and outbox are opened with 512 and 64 bytes, respectively.
 

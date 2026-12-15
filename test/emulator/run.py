@@ -122,7 +122,7 @@ DEBUG_UUID = "7a86959b-99d5-4c48-b075-9ae23c165744"
 WEEKDAY = r"(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)"
 PASS_COUNTDOWN = re.compile(r"(AOS|LOS) in (?:(\d+)m(\d\d)s|(\d+)h(\d\d)m)$")
 PASS_CLOCK = re.compile(rf"AOS (?:{WEEKDAY} )?(\d{{2}}:\d\d|\d{{1,2}}:\d\d [AP]M)$")
-PASS_NONE = re.compile(r"No pass within next \d+ (?:h|days)$")
+PASS_NONE = re.compile(r"No pass within the next (?:\d+h|\d+ days)$")
 PASS_TEXT = re.compile(f"(?:{PASS_COUNTDOWN.pattern}|{PASS_CLOCK.pattern}|{PASS_NONE.pattern}|Never rises$)")
 # The debug build logs each finished search: kind (0 none, 1 never rises, 2 above, 3 next pass),
 # evaluations, slices, milliseconds, AOS and LOS (UTC seconds) and the window searched (seconds);
@@ -1025,11 +1025,11 @@ inject()
             raise AssertionError(f"Select did not reach catalog {catalog}: {self.selection}")
 
     def long_up(self):
-        """Long-press Up (700 ms) and capture: returns the banner message."""
+        """Hold Up (700 ms) and capture: returns the banner message."""
         before = self.selection
         banner = self.quick_interactions([("click", "up", 0.9), ("capture",)])[0][4]
         if self.selection != before and banner is not None:
-            raise AssertionError(f"Long-press Up moved the selection: {before} -> {self.selection}")
+            raise AssertionError(f"Hold Up moved the selection: {before} -> {self.selection}")
         return banner
 
     def long_press_screenshot(self, button, image, scale=2):
@@ -1163,10 +1163,10 @@ hold()
             open_favorites()
             self.wait_favorites(0)
             shot("empty")
-            if self.details[7] != "Long-press Up to add":
+            if self.details[7] != "Hold Up to add":
                 raise AssertionError(f"Empty Favorites hint missing: {self.details[7]!r}")
             if self.long_up():
-                raise AssertionError("Long-press Up on empty Favorites showed a banner")
+                raise AssertionError("Hold Up on empty Favorites showed a banner")
             self.select_quickly(1)
             if self.selection[0] != 0:
                 raise AssertionError("Select after Favorites did not wrap to the first catalog")
@@ -1419,13 +1419,13 @@ hold()
                 raise AssertionError("Elements were requested although the phone has none")
             # (a2) Missing elements, no request in flight: `---.-°` and the reason (an icon only on
             # round screens, where the reason is not drawn but still in the screen state).
-            self.check_no_position(screen, "Orbital elements need refresh")
+            self.check_no_position(screen, "Elements need refresh")
             self.run("screenshot", "--scale", 1, "--no-open", self.output / "satellite-needed.png")
             # (a3) The selection banner says so in place of the AZ/EL preview.
             self.capture({"CFG_BANNER": 1})
             captures = self.quick_interactions([("click", "down", 0.1), ("capture",)])
             preview = re.search(rf"TEST_PREVIEW {self.sequence} ([^\r\n]*)", self.logs())
-            if captures[0][0][0] != "1" or not preview or preview.group(1) != "Orbital elements need refresh":
+            if captures[0][0][0] != "1" or not preview or preview.group(1) != "Elements need refresh":
                 raise AssertionError("Banner preview of a satellite without elements: "
                                      f"banner {captures[0][0][0]}, {preview and preview.group(1)!r}")
             self.run("screenshot", "--scale", 1, "--no-open", self.output / "satellite-banner.png")
@@ -1443,12 +1443,12 @@ hold()
             old = self.satellite_omms(now, age_hours=240.0)
             self.set_satellites(old)
             self.reopen_satellites(objects, index=1)
-            screen = self.satellite_view(reason="Elements too old", timeout=60)
-            self.check_no_position(screen, "Elements too old")
+            screen = self.satellite_view(reason="Elements need refresh", timeout=60)
+            self.check_no_position(screen, "Elements need refresh")
             self.run("screenshot", "--scale", 1, "--no-open", self.output / "satellite-too-old.png")
             # Favorites holds built-in objects only: long-press Up on a satellite says so.
             banner = self.long_up()
-            if banner != "Satellite catalog not supported in Favorites":
+            if banner != "Satellites not supported in Favorites":
                 raise AssertionError(f"Expected the satellite Favorites banner, got {banner!r}")
             if debug and not re.search(r"SAT 25544 age=24\d\.\dh req=[01] el=- az=-", self.logs()):
                 raise AssertionError("No SAT line without a position for the too old elements")
@@ -1462,8 +1462,8 @@ hold()
             screen = self.satellite_view(reason="Loading elements", timeout=30)
             self.check_no_position(screen, "Loading elements")
             self.run("screenshot", "--scale", 1, "--no-open", self.output / "satellite-loading.png")
-            screen = self.satellite_view(reason="Elements too old", timeout=40)
-            self.check_no_position(screen, "Elements too old")
+            screen = self.satellite_view(reason="Elements need refresh", timeout=40)
+            self.check_no_position(screen, "Elements need refresh")
             segment = self.logs()[mark:]
             if debug and segment.count("SAT req 2") != 1:
                 raise AssertionError(f"Expected one blob 1 request, got {segment.count('SAT req 2')}")
@@ -1587,8 +1587,8 @@ hold()
         return int(last[1]), int(last[2])
 
     def check_pass_max(self, mark=None):
-        """The footer's right side of the capture just taken (the "NN°" the window labels "Max
-        elevation" or "Max EL"): empty without a countdown or clock time, else the whole-degree
+        """The footer's right side of the capture just taken (the "NN°" the window labels "Peak
+        elevation" or "Peak EL"): empty without a countdown or clock time, else the whole-degree
         maximum of the pass (debug: as logged; the footer is absent
         only when the peak of a pass under way is behind, which the log says as max -1)."""
         text, shown = self.details[5], self.details[6]
@@ -1738,7 +1738,7 @@ hold()
         # cannot tell: the search scans all 48 hours.
         mark = len(self.logs())
         self.capture({**NORTH_50_2, "LOC_TIME": self.app_now()})
-        self.wait_footer(r"No pass within next 2 days$", timeout=90)
+        self.wait_footer(r"No pass within the next 2 days$", timeout=90)
         shot("no-pass")
         if debug:
             found = [m for m in PASS_LOG.finditer(self.logs()[mark:]) if m[1] == "0"]

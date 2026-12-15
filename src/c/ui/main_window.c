@@ -344,12 +344,12 @@ static void draw_round_event(GContext *context, GRect bounds, const Layout *item
 }
 #endif
 
-// The right-hand footer text: "Magnitude 1.2", or "Max elevation 67°" for a satellite pass's
-// maximum elevation (DESIGN section 9.4); the short form is "mag 1.2" or "Max EL 67°".
+// The right-hand footer text: "Magnitude 1.2", or "Peak elevation 67°" for a satellite pass's
+// peak elevation (DESIGN section 9.4); the short form is "mag 1.2" or "Peak EL 67°".
 static void right_text(char *buffer, size_t size, bool long_form) {
 #if defined(ASTRO_SATELLITES)
   if (s_screen->magnitude_is_max) {
-    snprintf(buffer, size, "%s %s", l10n(long_form ? STR_MAX : STR_MAX_SHORT),
+    snprintf(buffer, size, "%s %s", l10n(long_form ? STR_PEAK : STR_PEAK_SHORT),
              s_screen->magnitude);
     return;
   }
