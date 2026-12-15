@@ -331,8 +331,10 @@ function createSatellites(services) {
     var saved = item(id);
     if (!saved) return true;
     var now = services.now();
+    var all = force === 'all';
     var retryMs = force ? FORCE_RETRY_MS : RETRY_MS;
     if (saved.attemptAt && saved.attemptAt <= now && now - saved.attemptAt <= retryMs) return false;
+    if (all) return true;   // the hold-Down refresh: healthy cached data is fetched again too
     if (saved.status === 'deep_space' && saved.deepSpace && saved.fetchedAt) {
       return now - saved.fetchedAt > STALE_MS;
     }
@@ -438,10 +440,10 @@ function createSatellites(services) {
     if (!enabled) return;
     if (running) {
       pending = true;
-      pendingForce = pendingForce || !!force;
+      if (force === 'all' || !pendingForce) pendingForce = force || false;
       return;
     }
-    var due = ids.filter(function(id) { return isDue(id, !!force); });
+    var due = ids.filter(function(id) { return isDue(id, force || false); });
     if (!due.length) return;
     running = true;
     queryPermission(function(state) {

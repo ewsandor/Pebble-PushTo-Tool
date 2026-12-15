@@ -2015,9 +2015,11 @@ id 0xFFF0.
   1 s after the object became current if no banner is up, otherwise when the banner closes, so
   browsing catalogs with the catalog banner never triggers it (it also waits while the cursor is
   off the open catalog or a transfer is pending); (b) on long-press Down on a satellite, 500 ms
-  after the location request (the outbox is busy until then), fresh elements or not. The phone
+  after the location request (the outbox is busy until then), with bit 3 (0x08) added: the phone
+  then fetches every satellite of the list, fresh elements or not (at most once a minute each). The phone
   fetches with `trigger(true)`, which shortens the retry window from 2 h to 1 min
-  (`FORCE_RETRY_MS`) for the satellites that are missing or older than 24 h. The phone also
+  (`FORCE_RETRY_MS`) for the satellites that are missing or older than 24 h (`trigger('all')`, from bit 3, skips the
+  24 h test). The phone also
   forces a fetch when satellites become enabled and at app launch when they are enabled: the first
   fetch after enabling often gets no answer while the Internet permission prompt is open, and
   the 2 h window must not then block the next one. Opening the settings page and the watch's

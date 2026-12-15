@@ -1400,7 +1400,7 @@ static NOINLINE void refresh_elements_if_stale(void) {
       catalog_sync_active() || s_cursor_index != s_catalog_index || !satellite_needs_elements()) {
     return;
   }
-  if (catalog_sync_refresh_elements(s_catalog_index)) {
+  if (catalog_sync_refresh_elements(s_catalog_index, false)) {
     s_elements_refresh_sent = true;
 #if defined(ASTRO_DEBUG)
     APP_LOG(APP_LOG_LEVEL_INFO, "SAT refresh %d", 0x04);
@@ -1719,7 +1719,7 @@ static void hold_refresh_done(void *context) {
   (void)context;
   s_hold_refresh_timer = NULL;
   if (s_object_valid && s_catalog.provider == CATALOG_SATELLITE &&
-      catalog_sync_refresh_elements(s_catalog_index)) {
+      catalog_sync_refresh_elements(s_catalog_index, true)) {
     s_elements_refresh_sent = true;
 #if defined(ASTRO_DEBUG)
     APP_LOG(APP_LOG_LEVEL_INFO, "SAT hold refresh %d", 0x04);

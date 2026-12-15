@@ -433,18 +433,33 @@ async function refreshTests() {
   h.phone.onRequest([ID & 255, ID >> 8, 4]);
   await h.settle();
   assert.equal(h.requests.length, 4, 'but not within the minute after an attempt');
+  // Bit 3 (hold Down) refetches healthy cached data too, still at most once a minute.
+  h.answer = norad => [200, norad === 25544 ? ISS : HST];
+  h.advance(2 * 60 * 1000);
+  h.phone.onRequest([ID & 255, ID >> 8, 12]);
+  await h.settle();
+  assert.equal(h.requests.length, 6);
+  h.advance(2 * 60 * 1000);
+  h.phone.onRequest([ID & 255, ID >> 8, 4]);
+  await h.settle();
+  assert.equal(h.requests.length, 6, 'bit 2 alone leaves fresh data');
+  h.advance(2 * 60 * 1000);
+  h.phone.onRequest([ID & 255, ID >> 8, 12]);
+  await h.settle();
+  assert.equal(h.requests.length, 8, 'bit 3 refetches fresh data');
+  h.advance(2 * HOUR);
   h.advance(2 * HOUR + 1000);
   h.answer = norad => [200, norad === 25544 ? ISS : HST];
   h.sats.trigger();
   await h.settle();
-  assert.equal(h.requests.length, 6);
+  assert.equal(h.requests.length, 8);
   const good = entryOf(h);
   assert.equal(good.length[1], 8 + 2 * 40);
   h.advance(25 * HOUR);
   h.answer = () => [0, ''];
   h.sats.trigger();
   await h.settle();
-  assert.equal(h.requests.length, 8);
+  assert.equal(h.requests.length, 10);
   assert.equal(entryOf(h).checksum[1], good.checksum[1], 'a failed refresh keeps the cache');
   assert.match(h.sats.statusLines()[0], /old$/);
   // Server errors and garbage keep the cache too.
