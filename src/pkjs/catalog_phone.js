@@ -32,8 +32,9 @@ function toHex(bytes) {
 }
 
 /* services: {storage: localStorage-like, send(message, done(ok)), log(text), later(fn, ms)
- * returning a cancel function, onElementsRequest(force) called when the watch asks for blob 1 of
- * the satellite catalog, or with force true for a refresh of stale elements (mask bit 2) or 'all' (bit 3) (optional)}. The satellite catalog is not stored here: satellites.js keeps
+ * returning a cancel function, onElementsRequest(all) called when the watch asks for blob 1 of the
+ * satellite catalog or for a refresh (mask bit 2), with all true for bit 3: also elements that are
+ * not stale (optional)}. The satellite catalog is not stored here: satellites.js keeps
  * the elements and installs the catalog with setSatellite(). */
 function createPhoneCatalogs(services) {
   var store = load();
@@ -202,16 +203,14 @@ function createPhoneCatalogs(services) {
 
   /* CAT_REQUEST: [id lo, id hi, blob mask]. Bit 0 asks for blob 0, bit 1 for blob 1; both may be
    * set. A blob the phone does not have is answered with END status 7. Bit 2 asks the phone to
-   * fetch new satellite elements now (#131), bit 3 to fetch even healthy ones: it is not a blob and gets no answer; the directory
-   * sent after the fetch tells the watch. */
+   * fetch new satellite elements now (#131), bit 3 to fetch also those that are not stale. Neither
+   * is a blob and neither gets an answer: the directory sent after the fetch tells the watch. */
   function onRequest(bytes) {
     if (!bytes || bytes.length < 3) return;
     var id = bytes[0] | (bytes[1] << 8), mask = bytes[2];
     var item = describe(id);
     var isSatellite = !!satellite && satellite.id === id;
-    if (isSatellite && (mask & 8) && services.onElementsRequest) services.onElementsRequest('all');
-    else if (isSatellite && (mask & 4) && services.onElementsRequest) services.onElementsRequest(true);
-    else if (isSatellite && (mask & 2) && services.onElementsRequest) services.onElementsRequest(false);
+    if (isSatellite && (mask & 14) && services.onElementsRequest) services.onElementsRequest((mask & 8) !== 0);
     if (!(mask & 3)) return;
     if (!item) {
       unavailable(id, (mask & 1) ? 0 : 1);

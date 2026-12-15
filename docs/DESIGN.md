@@ -2016,14 +2016,19 @@ id 0xFFF0.
   browsing catalogs with the catalog banner never triggers it (it also waits while the cursor is
   off the open catalog or a transfer is pending); (b) on long-press Down on a satellite, 500 ms
   after the location request (the outbox is busy until then), with bit 3 (0x08) added: the phone
-  then fetches every satellite of the list, fresh elements or not (at most once a minute each). The phone
-  fetches with `trigger(true)`, which shortens the retry window from 2 h to 1 min
-  (`FORCE_RETRY_MS`) for the satellites that are missing or older than 24 h (`trigger('all')`, from bit 3, skips the
-  24 h test). The phone also
-  forces a fetch when satellites become enabled and at app launch when they are enabled: the first
-  fetch after enabling often gets no answer while the Internet permission prompt is open, and
-  the 2 h window must not then block the next one. Opening the settings page and the watch's
-  blob-1 request keep the 2 h window.
+  then fetches the satellites of the list even if their elements are not stale. The phone
+  fetches the satellites that are missing or older than 24 h; bit 3 (`trigger(true)`) also those
+  that are not stale, but only if the last fetch was over 2 h ago, CelesTrak's update interval. The
+  phone also fetches when satellites become enabled and at app launch when they are enabled.
+* **CelesTrak's rules** (usage policy and GP FAQ, read 2026-12-15): GP data updates every 2 hours,
+  one download per update is allowed, and an IP address with 50 HTTP errors in 2 hours goes to
+  the firewall. So an attempt that CelesTrak answered (data or an HTTP error) is not repeated for
+  2 h (`RETRY_MS`), whatever the trigger. An attempt that got no answer (timeout, network error,
+  Internet permission still being asked) never reached it: the next trigger may repeat it after
+  1 min (`NO_ANSWER_RETRY_MS`); the first fetch after enabling often ends this way. The first
+  HTTP error other than 200 ends the batch and pauses every query for 2 h (4xx) or 15 min (5xx),
+  kept across restarts (`blockedUntil`). Not done: CSV and compressed answers (smaller than the
+  JSON used now), which the policy asks for.
 * Debug builds (`ASTRO_DEBUG`) log `SAT req 2` when a blob-1 request is sent, and
   `SAT <norad> age=<h.h>h req=<0|1> el=<deg.dd> az=<deg.dd>` once 1 s after an object change if
   blob 1 is present, and again after a blob-1 transfer ends OK (`req` = a request was sent since
