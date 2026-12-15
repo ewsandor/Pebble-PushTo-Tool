@@ -358,6 +358,13 @@ static void right_text(char *buffer, size_t size, bool long_form) {
            s_screen->magnitude);
 }
 
+/* The top of the footer text on a rectangular screen: centered under the separator. The
+ * banner's AZ/EL preview uses the same row. */
+static int footer_text_y(GRect bounds, const Layout *item) {
+  int top = item->footer_y + 1;
+  return top + (bounds.size.h - top - FOOTER_TEXT_INK_H) / 2 - GOTHIC_18_INK_TOP;
+}
+
 static void draw_footer(GContext *context, GRect bounds, const Layout *item) {
   if (!item->footer_font) {
     return;
@@ -367,8 +374,7 @@ static void draw_footer(GContext *context, GRect bounds, const Layout *item) {
   int text_y = footer_y;
   if (!item->round) {
     draw_separator(context, width, footer_y);
-    int top = footer_y + 1;
-    text_y = top + (bounds.size.h - top - FOOTER_TEXT_INK_H) / 2 - GOTHIC_18_INK_TOP;
+    text_y = footer_text_y(bounds, item);
   }
   if (s_screen->no_coordinates) {
     // A round screen shows a reason as its status icon only, except with no icon (empty Favorites).
@@ -624,9 +630,12 @@ static void draw_banner(GContext *context, GRect bounds, const Layout *item) {
   } else if (large && s_screen->banner_coordinates[0]) {
     const char *preview_fonts[] = {FONT_KEY_GOTHIC_18, FONT_KEY_GOTHIC_14};
     const char *preview_font = fit_font(s_screen->banner_coordinates, width - 2 * side,
-                                        preview_fonts, ARRAY_LENGTH(preview_fonts));
+                                       preview_fonts, ARRAY_LENGTH(preview_fonts));
+    // On a rectangular screen, the same row as the main screen's footer text, so that the text
+    // does not move when the screen changes between the main screen and a banner.
+    int preview_y = item->round ? preview_cap - 6 : footer_text_y(bounds, item);
     draw_text(context, s_screen->banner_coordinates, preview_font,
-              GRect(side, preview_cap - 6, width - 2 * side, 26), GTextAlignmentCenter);
+              GRect(side, preview_y, width - 2 * side, 26), GTextAlignmentCenter);
   }
 }
 

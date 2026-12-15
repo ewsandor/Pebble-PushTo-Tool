@@ -2376,7 +2376,9 @@ and a favorite whose catalog is hidden.
   no type line, Rigel shows "Double star"; in Solar System, Mars shows none and Ceres shows
   "Dwarf planet".
 * On emery and gabbro, a small centered AZ/EL preview appears at the bottom of the banner when
-  current horizontal coordinates are available. It rounds to whole degrees and does not change the
+  current horizontal coordinates are available. On emery (rectangular) it sits on the same row as
+  the main screen's footer text, so the text does not move when switching between them; gabbro
+  keeps its own bottom row. It rounds to whole degrees and does not change the
   main screen's precision setting. When "Show magnitude" is enabled and a magnitude is known, the
   same line also shows it to one decimal place. Other devices omit this line to preserve banner
   spacing; missing coordinates simply hide the preview without adding a warning.
