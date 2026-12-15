@@ -265,8 +265,8 @@ function encodeElementsBlob(rows) {
 }
 
 function ageText(hours) {
-  if (hours < 48) return Math.max(0, Math.round(hours)) + ' h old';
-  return (Math.round(hours / 2.4) / 10) + ' days old';
+  if (hours < 48) return Math.max(0, Math.round(hours)) + 'h old';
+  return (Math.round(hours / 2.4) / 10) + 'd old';
 }
 
 /* services: {storage, request(url, timeoutMs, done(status, text)) (status 0 = no answer),

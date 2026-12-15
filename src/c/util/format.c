@@ -91,9 +91,11 @@ size_t format_pass_none(char *buffer, size_t size, const FormatPassText *text,
   }
   char span[24];
   if (hours >= 48 && hours % 24 == 0) {
-    snprintf(span, sizeof(span), "%ld %s", hours / 24, form ? text->day_short : text->days);
+    // The spelled-out "days" takes a space, the abbreviations do not ("2 days", "2d", "30h").
+    snprintf(span, sizeof(span), form ? "%ld%s" : "%ld %s", hours / 24,
+             form ? text->day_short : text->days);
   } else {
-    snprintf(span, sizeof(span), "%ld %s", hours, text->hour_short);
+    snprintf(span, sizeof(span), "%ld%s", hours, text->hour_short);
   }
   return prv_stored(form ? snprintf(buffer, size, "%s %s %s", text->no_pass, text->in, span) :
                            snprintf(buffer, size, "%s %s %s", text->no_pass, text->within_next, span),

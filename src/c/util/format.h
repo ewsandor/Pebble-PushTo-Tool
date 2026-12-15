@@ -35,7 +35,7 @@ typedef struct {
   const char *los;          // "LOS"
   const char *in;           // "in"
   const char *no_pass;      // "No pass"
-  const char *within_next;  // "within next"
+  const char *within_next;  // "within the next"
   const char *days;         // "days"
   const char *day_short;    // "d"
   const char *hour_short;   // "h"
@@ -52,8 +52,8 @@ size_t format_pass(char *buffer, size_t size, const FormatPassText *text, bool a
                    long remaining_s, const struct tm *now_tm, const struct tm *event_tm,
                    bool is_24h, unsigned form);
 
-/* "No pass within next 2 days" for a window of `window_days` (whole days from 2, else whole
- * hours: "next 30 h"); form 1: "No pass in 2 d" / "No pass in 30 h"; form 2 and any window
+/* "No pass within the next 2 days" for a window of `window_days` (whole days from 2, else whole
+ * hours: "the next 30h"); form 1: "No pass in 2d" / "No pass in 30h"; form 2 and any window
  * under one hour: "No pass". */
 size_t format_pass_none(char *buffer, size_t size, const FormatPassText *text,
                         double window_days, unsigned form);

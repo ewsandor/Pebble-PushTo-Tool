@@ -884,7 +884,7 @@ static const char *object_type_label(void) {
 }
 
 /* Why the current satellite has no position (DESIGN §9.7), or NULL if that is not the reason.
- * "Orbital elements need refresh" is 171 px in Gothic 18, which fits the 192 px reason line of
+ * "Elements need refresh" is narrower than the former "Orbital elements need refresh" (171 px) in Gothic 18, which fits the 192 px reason line of
  * the widest rectangular screen with satellites (emery); the round screens draw an icon only. */
 static const char *satellite_reason(void) {
   if (!is_satellite(s_catalog.provider)) return NULL;
@@ -893,7 +893,7 @@ static const char *satellite_reason(void) {
     case CATALOG_SAT_DEEP_SPACE: return l10n(STR_DEEP_SPACE);
     case CATALOG_SAT_GEOSYNCHRONOUS: return l10n(STR_GEOSYNCHRONOUS);
     case CATALOG_SAT_TOO_OLD:
-      return s_elements_busy ? l10n(STR_LOADING_ELEMENTS) : l10n(STR_ELEMENTS_TOO_OLD);
+      return s_elements_busy ? l10n(STR_LOADING_ELEMENTS) : l10n(STR_ELEMENTS_NEED_REFRESH);
     case CATALOG_SAT_NO_ELEMENTS:
       return s_elements_busy ? l10n(STR_LOADING_ELEMENTS) : l10n(STR_ELEMENTS_NEED_REFRESH);
   }
@@ -1162,7 +1162,7 @@ static NOINLINE bool object_elevation(time_t now, const AstroObserver *observer,
 }
 
 // Objects in a bypass catalog were chosen on purpose: the filters do not apply to them, except
-// Favorites when the phone's "Apply filters to Favorites and lists" setting is on.
+// Favorites when the phone's "Apply filters to Favorites" setting is on.
 static bool bypass_filters(const Catalog *catalog) {
   return (catalog->flags & CATALOG_FLAG_BYPASS_FILTERS) &&
          !(catalog->provider == CATALOG_FAVORITES && s_settings.filter_lists);

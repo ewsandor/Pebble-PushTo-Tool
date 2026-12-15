@@ -33,7 +33,7 @@
       {
         "name": "Internet",
         "parameters": { "domains": ["celestrak.org"] },
-        "reason": "To download satellite orbits when satellites are turned on",
+        "reason": "To connect to celestrak.org and download orbital elements when satellites are turned on for supported watches",
         "required": false
       }
     ],

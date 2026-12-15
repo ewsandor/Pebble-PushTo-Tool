@@ -28,11 +28,11 @@ See [limitations](#limitations-and-open-issues) before using it.
   settings, the phone downloads orbital elements for a list of NORAD numbers from
   [CelesTrak](https://celestrak.org) and sends them to the watch. This needs the optional
   Internet permission; only the NORAD numbers are sent. The watch holds the elements and shows
-  the live altitude and azimuth, or why there is none (elements missing or too old, geosynchronous,
+  the live altitude and azimuth, or why there is none (elements missing or needing refresh, geosynchronous,
   deep space). With a satellite on the main screen, the footer counts down to its next pass
-  (AOS and LOS) and shows the pass's maximum elevation on the right ("Max elevation 67°", or "Max EL 67°" where space is short). The watch
-  vibrates 5 minutes and 1 minute before the AOS (short), at the AOS (long) and at the peak of
-  the pass (a subtle double pulse), unless Quiet Time is on or "Vibrate before satellite passes" is off in the
+  (AOS and LOS) and shows the pass's peak elevation on the right ("Peak elevation 67°", or "Peak EL 67°" where space is short). The watch
+  vibrates 5 minutes and 1 minute before the AOS (short), at the AOS (long), and at the peak of
+  the pass (a subtle double pulse), unless Quiet Time is on or "Vibrate for satellite passes" is off in the
   settings.
 - Phone GPS at startup and hourly, with manual coordinates as an alternative
   and a persisted last fix. Astronomy calculations run on the watch without
@@ -70,8 +70,8 @@ System positions can take a moment on older watches; the banner then shows
 
 Favorites is a catalog like the others: Select reaches it after the last built-in
 catalog (and it can be turned off under **Catalogs**). Empty, it shows
-"Long-press Up to add". Objects in it skip the elevation and magnitude filters;
-**Apply filters to Favorites and lists** under **Advanced** turns them back on.
+"Hold Up to add". Objects in it skip the elevation and magnitude filters;
+**Apply filters to Favorites** under **Advanced** turns them back on.
 Favorites refer to objects of the built-in catalogs only. The settings page has a
 **Favorites** section, after **Catalogs**: **Sort by** (order added, catalog or
 name; the watch gets the list in that order), the favorites to uncheck and remove,

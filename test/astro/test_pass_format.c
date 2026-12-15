@@ -9,7 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-static const FormatPassText text = {"AOS", "LOS", "in", "No pass", "within next", "days", "d", "h"};
+static const FormatPassText text = {"AOS", "LOS", "in", "No pass", "within the next", "days", "d", "h"};
 static int failures;
 
 static void expect(const char *what, const char *want, const char *got) {
@@ -100,15 +100,15 @@ int main(void) {
   pass("AOS Sun 10:00", false, 40000, now, last_year_same_yday, true, 0);
 
   // No pass: the window, the fallbacks and the hours.
-  none("No pass within next 2 days", 2.0, 0);
-  none("No pass in 2 d", 2.0, 1);
+  none("No pass within the next 2 days", 2.0, 0);
+  none("No pass in 2d", 2.0, 1);
   none("No pass", 2.0, 2);
-  none("No pass within next 30 h", 1.25, 0);
-  none("No pass in 30 h", 1.25, 1);
-  none("No pass within next 24 h", 1.0, 0);          // whole days only from 2
-  none("No pass within next 47 h", 47.99 / 24.0, 0);  // floored
-  none("No pass within next 2 days", 1.9999999, 0);   // float noise on a full window
-  none("No pass within next 1 h", 1.0 / 24.0, 0);
+  none("No pass within the next 30h", 1.25, 0);
+  none("No pass in 30h", 1.25, 1);
+  none("No pass within the next 24h", 1.0, 0);          // whole days only from 2
+  none("No pass within the next 47h", 47.99 / 24.0, 0);  // floored
+  none("No pass within the next 2 days", 1.9999999, 0);   // float noise on a full window
+  none("No pass within the next 1h", 1.0 / 24.0, 0);
   none("No pass", 0.5 / 24.0, 0);                    // under an hour: no span
   none("No pass", 0.0, 0);
   none("No pass", 0.0, 1);

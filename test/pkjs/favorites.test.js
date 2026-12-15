@@ -210,9 +210,9 @@ function layout() {
   assert.equal(group.type, 'checkboxgroup');
   assert.equal(group.options.length, 60);
   assert.ok(group.defaultValue.every(on => on === true));
-  assert.ok(longer.some(item => /This watch shows the first 50\./.test(item.defaultValue)));
+  assert.ok(longer.some(item => /This watch shows only the first 50 favorites\./.test(item.defaultValue)));
   const advanced = JSON.stringify(buildConfig({platform: 'flint', catalogCredits: CREDITS}));
-  assert.match(advanced, /"messageKey":"CFG_FILTER_LISTS"[^}]*Apply filters to Favorites and lists/);
+  assert.match(advanced, /"messageKey":"CFG_FILTER_LISTS"[^}]*Apply filters to Favorites/);
 }
 
 /* index.js and the Clay page, with a fake Pebble. */
@@ -358,7 +358,7 @@ async function clayPage() {
   // More favorites than this watch shows: a note.
   const flint = companion({[KEY]: JSON.stringify(Array.from({length: 60}, (_, i) => entry(100, i)))},
                           'flint');
-  assert.match(JSON.stringify((await flint.open()).config), /This watch shows the first 50\./);
+  assert.match(JSON.stringify((await flint.open()).config), /This watch shows only the first 50 favorites\./);
 }
 
 /* An index where the three orders differ. */
