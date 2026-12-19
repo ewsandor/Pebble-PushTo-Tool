@@ -701,4 +701,9 @@ bool astro_satellite_equatorial(double jd_utc, const double r_teme_km[3],
   return true;
 }
 
+bool astro_sat_is_geosynchronous(const AstroSatElements *elements) {
+  double rev_per_day = elements->mean_motion * 1440.0 / ASTRO_TWO_PI;
+  return rev_per_day >= 0.9 && rev_per_day <= 1.1 && elements->eccentricity < 0.1;
+}
+
 #endif  // ASTRO_SATELLITES

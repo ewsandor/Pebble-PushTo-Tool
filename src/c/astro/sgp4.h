@@ -54,6 +54,11 @@ typedef struct {
   AstroSgp4Deep ds;
 } AstroSgp4State;
 
+/* A geosynchronous-class orbit: 0.9 to 1.1 revolutions per day and an eccentricity under 0.1
+ * (DESIGN section 7.12). It covers geostationary and inclined geosynchronous orbits; it is a
+ * test of the elements, not of SGP4's validity. */
+bool astro_sat_is_geosynchronous(const AstroSatElements *elements);
+
 // Returns false for invalid elements.
 bool astro_sgp4_init(const AstroSatElements *elements, AstroSgp4State *state);
 

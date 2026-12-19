@@ -589,13 +589,17 @@ Refresh interval (issues #16, #103):
   to the next displayed change: every second while `m:ss` is shown, at the minute boundary
   (plus 15 ms of slack) while `h:mm` is shown. The clock forms (`AOS 21:34`) change on the minute
   tick. A satellite is redrawn every second anyway (§12.2), so this adds nothing there; it only
-  matters if the position refresh is longer (it never is for a satellite).
+  matters if the position refresh is longer (it never is for a satellite that moves).
+  A geosynchronous satellite does not move among the Earth-fixed directions: its axis rates are
+  near zero, so `astro_refresh_ms` gives the 60 s maximum (measured on the emery emulator: a
+  refresh every 60 s for GOES-like elements, 14 s for a GPS satellite, 1 s for the ISS) and nothing
+  forces a shorter interval, since a `GEOSYNCHRONOUS` footer has no countdown to redraw.
 * Satellites (#107) bypass the position cache (`position_validity` 0): every refresh runs SGP4
   (about 85 µs) on the time from `time_ms()`, whole seconds would put the position up to 7 km (a
   degree near the zenith) off, and the rate comes from a second propagation at `now + 1 s`, because
   a satellite moves among the stars. The 1 s minimum interval stays even near the zenith: the
   error label grows instead (it may exceed 1°, best effort). `---.-°` is never caused by motion;
-  it appears only for the reasons of §9.7 (no elements, elements too old, deep space). The
+  it appears only for the reasons of §9.7 (no elements, elements too old). The
   propagator state is one static `AstroSgp4State` in `catalog.c`, rebuilt only when the object or
   its element record changes (the record's 40 bytes are compared), not on each call.
 
@@ -1115,6 +1119,7 @@ satellites: the time term is 0.5 s · rate (watch clock) and sky gains 0.9 s · 
 | Location | `acc/R_earth + acc/distance` (rad) | `acc` is the fix accuracy in metres (the phone sends 0 for a manual location, which counts as 30 m; clamped to 100 km): tilt of the local vertical plus topocentric parallax. The parallax term is zero for fixed objects |
 | Refraction (El only) | 10% of the Saemundsson value + 0.003° | Only with the refraction correction on |
 | Time (per axis) | 1.9 s × the axis rate | Watch clock 1 s plus neglected DUT1 0.9 s |
+| Satellite element age, deep space (#125) | `atan(e_km / range)`, `e_km = 2 + 4·\|age\| + 0.4·age²` km | For orbits with a period of 225 minutes or more (SDP4, `AstroErrorInput.deep_space`, `astro_satellite_deep_element_error_deg()`). Envelope of SDP4 against JPL Horizons for GOES 18 and GOES 1, 0.25–14 days (§7.11.1): every measured point is at most 0.63 of it, the GOES 18 manoeuvre at about 6.5 days of element age included. `ASTRO_SAT_DEEP_ERROR_*` must match `DEEP_MODEL` in `tools/measure_satellite_age_error.py` |
 | Time, satellites (#107) | 0.5 s × the axis rate, plus 0.9 s × 0.0042 °/s = 0.0038° in `sky` | A satellite's own motion is not slowed by DUT1: the 0.9 s of DUT1 (UT1 − UTC, neglected) turns only the Earth-fixed frame, at the Earth's rotation rate (360° / 86164.1 s = 0.004178 °/s, rounded up to 0.0042). As a `sky` term it goes into El as it is (conservative: the true effect is that rate times cos(latitude) times the azimuth factor) and into Az divided by the floored cos(El). The watch clock term, `ASTRO_SAT_CLOCK_ERROR_S` = 0.5 s, is a starting value: the Pebble SDK does not document how accurately the watch clock follows the phone's. It multiplies the satellite's rate, measured as the change over the next second (§6.2), up to about 1°/s |
 | Azimuth scaling | ÷ cos(El), floored at cos 89° | Keeps the zenith finite |
 
@@ -1149,6 +1154,15 @@ the Kozai mean motion and the WGS-72 constants of `sgp4.c` (`astro_satellite_per
 (§9.7). Below the limit the digits keep the user's precision setting and the error label shows the
 estimate (it can be larger than the display step, up to about 1° at the perigee and more at long range:
 best effort).
+
+**Deep-space age limit (#125).** For a period of 225 minutes or more the limit is the root of the
+deep envelope, `2 + 4·age + 0.4·age² = tan(1°) · perigee_km`, and at most 14 days
+(`ASTRO_SAT_DEEP_AGE_CAP_DAYS`, the longest age measured; beyond it the envelope is an
+extrapolation): `astro_satellite_deep_age_limit_days()`. A geosynchronous perigee (about 35,700 km)
+gives a root of 35 days, so the cap applies; the root is below the cap only for a perigee under
+about 7,800 km. At a range of 36,000 km the envelope is 0.003° at the epoch, 0.010° at 1 day,
+0.079° at 7 days and 0.22° at 14 days, so a geosynchronous satellite's error label appears with
+older elements and the cap leaves it at most 0.22° plus the other terms.
 
 **Pipeline check (#107).** `test_satellite_reference` runs the watch's `astro_sgp4_init`,
 `astro_sgp4_propagate`, `astro_satellite_equatorial` and `astro_horizontal` against Skyfield
@@ -1263,7 +1277,7 @@ r_TEME --astro_satellite_equatorial--> RA, Dec of date, distance (AU) --astro_ho
   age limit, is rebuilt only when the 40-byte element record read from blob 1 differs from the one
   it was built from (another satellite or newer elements). Element age (`jd_utc − epoch`) goes to
   `element_age_days` for the error estimate (§7.9). `catalog_satellite_state` tells why there is
-  no position (no elements, too old, deep space) for the screen (§9.7).
+  no position (no elements, too old) for the screen (§9.7).
 * **Scope.** `astro_sgp4_init` returns false only for invalid elements (not finite, e outside
   [0, 1), mean motion not positive). Orbits with a period of 225 min or more (`2π / no_unkozai >=
   225`, Vallado's rule) use the deep-space model (§7.11.1). `astro_sgp4_propagate` returns 0 or
@@ -1384,7 +1398,8 @@ reference code: `dscom` and `dsinit` at initialization, `dspace` and `dpper` at 
   change of mean motion: the along-track error then grows about 10 km a day). The LEO envelope of
   §7.11 does not cover that (1.17 of it at 13.5 days), so deep-space orbits get their own envelope,
   `e_km = 2 + 4·|age| + 0.4·age²` (every point at or below 0.63 of it). A forward prediction meets
-  manoeuvres the same way, so the manoeuvre stays in the data.
+  manoeuvres the same way, so the manoeuvre stays in the data. The envelope and the 14 day age cap
+  are used by §7.9; the display and the footer of these orbits are in §7.11, §7.12 and §9.7.
 
 ### 7.12 Satellite passes: AOS, LOS and peak (issue #107)
 
@@ -1418,7 +1433,8 @@ loss (LOS) of signal of the selected satellite and the time and elevation of the
   (the prototype without the peak refinement missed 8 at below 0.5 degrees, none above). The
   reference test requires every pass of 0.5 degrees or more to be found.
 * **Result.** `AstroPass`: `ABOVE` (LOS only: the satellite is above the horizon now), `NEXT` (AOS
-  and LOS), `NONE` (no pass in the window) or `NEVER_RISES`, plus the window length searched.
+  and LOS), `NONE` (no pass in the window), `NEVER_RISES` or `GEOSYNCHRONOUS` (below), plus the
+  window length searched.
   `FAILED` marks propagation errors (decayed or invalid elements). `ABOVE` and `NEXT` also carry
   `peak_jd_utc` and `max_elevation` (radians, geometric) and `peak_passed` (see **Peak**).
 * **Peak.** Once the LOS is bisected, the `top` phase runs a golden-section search for the
@@ -1458,6 +1474,27 @@ loss (LOS) of signal of the selected satellite and the time and elevation of the
   eccentricity. The margin makes the check conservative, so a "Never rises" is always right and a
   satellite near the limit is searched (and reports `NONE`): the Hubble Space Telescope (28.5
   degrees, 540 km) reaches about 50.05 degrees north, the limit is 50.3.
+* **Geosynchronous orbits (#125).** A geosynchronous-class orbit (0.9 to 1.1 rev/day and
+  e < 0.1, `astro_sat_is_geosynchronous`; geostationary and inclined) rises and sets, or not, on
+  a one-day cycle that the 48 h scan would walk through with 1,300 evaluations to say nothing.
+  After the latitude check (which still ends the search with `NEVER_RISES` for the high
+  latitudes the orbit cannot reach, 81.3 degrees plus the inclination), `astro_pass_begin` starts
+  a `GEO` phase that `astro_pass_step` resumes like any other: 24 elevation samples evenly over one
+  sidereal day (1436.07 min, `ASTRO_PASS_GEO_PERIOD_S`) from the start, counted as evaluations. If
+  every sample is above +0.5 degrees the result is `GEOSYNCHRONOUS`; if every sample is below
+  -0.5 degrees it is `NEVER_RISES` (a site more than 81.3 degrees of longitude from a
+  geostationary satellite, say, but inside the latitude limit); otherwise the normal search
+  continues from the start, so an inclined geosynchronous orbit that crosses the horizon (or comes
+  within 0.5 degrees of it) gets a real AOS and LOS. The 0.5 degree margin covers the sampling: the
+  samples are 15 degrees of orbital phase apart, so one is at most 7.5 degrees (pi / 24) of phase
+  from the extremum, and with an elevation swing of A degrees over a day it misses the extremum by
+  at most `A (1 - cos(pi / 24))`, which is below 0.1 degree for A of up to 10 degrees (an
+  inclination of up to about 10 degrees). `GEOSYNCHRONOUS` and the sampled `NEVER_RISES` give no
+  pass alerts, and are not repeated every 10 minutes like the other results (the answer does not
+  change with the clock). One residual case: an orbit that stays above the horizon but comes within
+  0.5 degrees of it has no LOS to find, so the normal search runs to its limit (the window plus
+  6 h, about 3,265 evaluations) and ends `FAILED` (no footer text). Other deep-space orbits (GPS
+  at 12 h, Molniya) take the normal search; the cost per evaluation is in §12.1.
 * **Accuracy against Skyfield.** `tools/generate_satellite_reference.py --passes-output` writes
   `test/astro/data/satellites/skyfield_passes_2026-12-12.csv`: Skyfield AOS, LOS and peak times
   for the ISS and Hubble over 48 h from the reference epoch at Kitt Peak, Greenwich and Sydney
@@ -1467,13 +1504,15 @@ loss (LOS) of signal of the selected satellite and the time and elevation of the
   evaluations (resumability), and Hubble at Greenwich is `NEVER_RISES`. A mutation that uses
   400 s steps without the peak refinement makes it fail.
 * **Coordinator.** The search runs from `pebble_pushto_tool.c` in timer slices of 150 evaluations
-  (`PASS_EVALUATIONS_PER_SLICE`, 19 to 23 ms each on the emery emulator, so a full search is nine
-  slices and 1,284 evaluations, with a 1 ms gap between them so buttons and animations are
+  (`PASS_EVALUATIONS_PER_SLICE`, 13 to 14 ms each on the emery emulator (19 to 23 ms in the first
+  measurement); slices of 40 for a deep-space orbit, `PASS_EVALUATIONS_PER_SLICE_DEEP`, see
+  §12.1; a full search is nine slices and 1,284 evaluations, with a 1 ms gap between them so buttons and animations are
   served). The first slice waits 300 ms after the selection. It is deferred while a transition or
   a banner covers the screen (the same rule as the rise/set sampling, §12.1), and restarted when
   the object, the location, the element record or the settings change. The footer follows the
   `show_event` setting, and there is no search while the elements are missing, loading or too old
-  (§9.7). Deep-space entries show "Geosynchronous" or "Deep space" instead. The result is kept
+  (§9.7). A `GEOSYNCHRONOUS` result shows "Geosynchronous" in the footer (by analogy with "Circumpolar"
+  for a fixed object: it does not rise or set, for another reason), `NEVER_RISES` shows "Never rises". The result is kept
   while the same orbit is shown: at AOS the footer changes to the stored LOS without a new search,
   at LOS a new search starts, and the search is repeated every 10 minutes (new elements, a drifted
   location) and at the end of the window of a `NONE` result. A running search never replaces the
@@ -1677,7 +1716,7 @@ order of the blob-0 records. Header: uint8 magic 0x53 ('S'), uint8 version 1, ui
 | 0 | uint32 | NORAD number |
 | 4 | uint32 | epoch, UTC seconds since 1970-01-01 |
 | 8 | uint16 | epoch milliseconds, 0..999 |
-| 10 | uint8 | flags; bit 0 VALID (0 = no elements: not fetched or not found), bit 1 DEEP_SPACE (VALID clear; eccentricity and mean motion filled, the rest zero; #107) |
+| 10 | uint8 | flags; bit 0 VALID (0 = no elements: not fetched or not found), bit 1 DEEP_SPACE (period of 225 minutes or more; informational, VALID is set too, #125). Version 0.7.x phones sent deep-space satellites as flag-only records (DEEP_SPACE set, VALID clear, only eccentricity and mean motion filled): they read as no elements, so the watch asks for elements again |
 | 11 | uint8 | reserved |
 | 12, 16, 20, 24 | uint32 | inclination, RAAN, argument of perigee, mean anomaly: turns × 2³² (deg/360 × 2³², rounded, mod 2³²; resolution 8.4e-8°) |
 | 28 | uint32 | eccentricity × 1e9, rounded |
@@ -1692,8 +1731,10 @@ mean motion (rad/min) = rev_day × 2π/1440; BSTAR as a double. It refuses e ≥
 and a NaN BSTAR. Positions from the decoded elements differ from double-precision OMM elements by
 1e-6° at most (topocentric, ISS, 3 days, `test_satellite_decode`), against a 0.001° requirement.
 `catalog_apparent` propagates satellites wherever `astro_satellites_supported()` (§8.8).
-`catalog_satellite_deep_space` reads a DEEP_SPACE record (mean motion, eccentricity) so the app can
-show "Geosynchronous" (0.9..1.1 rev/day, e < 0.1) or "Deep space" without SGP4.
+The DEEP_SPACE bit is not read by the watch: a record is usable if VALID is set, and SGP4 or SDP4
+is chosen from the mean motion (§7.11). The version stays 1: a 0.7.x watch, whose `astro_sgp4_init`
+refuses periods of 225 minutes or more, reads a deep record as one SGP4 refuses ("Elements need
+refresh"), and a 0.7.x phone's flag-only record reads as no elements on a newer watch.
 
 Object type codes (`OBJECT_TYPES` in `tools/build_catalogs.py`; the 16-bit `hidden_types` mask
 allows at most 16): 0 star, 1 galaxy, 2 open_cluster, 3 globular_cluster, 4 nebula,
@@ -1993,8 +2034,8 @@ opening the settings page, a blob-1 `CAT_REQUEST`, and a Save that enables satel
 the list. A satellite is due when it has no elements or they were fetched more than 24 h ago,
 and its last attempt (success or failure) was more than 2 h ago. Validation: the answer's
 `NORAD_CAT_ID` equals the request; all numeric fields are finite; 0 <= e < 1; 0 <= inclination
-<= 180°; mean motion > 0 and at most 40 rev/day; |BSTAR| < 3e38; a period of `1440 / n` of 225
-min or more is status `deep_space` and has no elements; the EPOCH is parsed by hand as UTC (never
+<= 180°; mean motion > 0 and at most 40 rev/day; |BSTAR| < 3e38 (periods of 225 min or more are
+accepted like any other: the watch uses SDP4 for them, §7.11.1; flags bit 1 marks them); the EPOCH is parsed by hand as UTC (never
 `new Date(text)`, which some engines read as local time); an epoch older than the cached one is
 ignored. HTTP 404 or "No GP data found" is `not_found`. Any failure keeps the cached elements.
 The name is the built-in short name of a default satellite, else the OMM `OBJECT_NAME` (at most 31
@@ -2002,16 +2043,22 @@ bytes of UTF-8). Cache: `localStorage` key `pebble-pushto-tool.satellites.v1` (r
 fetch and attempt times, status, OMM name); entries for satellites that leave the list are
 dropped. Tests: `test/pkjs/satellites.test.js`.
 
-*Defaults and list.* Twelve satellites: ISS 25544, Tiangong 48274, Hubble 20580, AO-7 7530, FO-29
-24278, SO-50 27607, AO-73 39444, RS-44 44909, AO-91 43017, NOAA 20 43013, NOAA 21 54234 and
-Meteor-M2 3 57166 (checked against CelesTrak groups on 2026-12-12; NOAA 15, 18 and 19 are
-retired). The user list holds up to 32 NORAD numbers (§10.1).
+*Defaults and list.* Fourteen satellites: ISS 25544, Tiangong 48274, Hubble 20580, AO-7 7530, FO-29
+24278, SO-50 27607, AO-73 39444, RS-44 44909, AO-91 43017, NOAA 20 43013, NOAA 21 54234, Meteor-M2 3
+57166 (checked against CelesTrak groups on 2026-12-12; NOAA 15, 18 and 19 are retired) and, since
+#125, the geosynchronous weather satellites GOES 18 51850 and GOES 19 60133 (the popular targets of
+amateur reception, and the app's examples of deep-space orbits). The user list holds up to 32 NORAD
+numbers (§10.1). The default list applies only while the stored settings hold no `satelliteIds`:
+the phone saves its whole settings object (the list included) when the settings page is saved, so
+a customized list, and a list saved unchanged by an earlier version, keep what they hold and do
+not gain the two GOES; they are added by NORAD number (51850, 60133) or by clearing the field, which restores the
+defaults. The default names (`GOES 18`, `GOES 19`) apply wherever the numbers are listed.
 
 *Order.* The catalog is sorted by name, case-insensitive, then by NORAD number (`sortRows`); a
 satellite with no name yet (outside the defaults, before its first fetch) goes last, by NORAD
 number. Plain code-unit comparison, not `localeCompare`, so every phone sorts alike. The defaults
-read AO-7, AO-73, AO-91, FO-29, Hubble, ISS, Meteor-M2 3, NOAA 20, NOAA 21, RS-44, SO-50,
-Tiangong. Blob 0 and blob 1 come from the same sorted rows, so `element_index` stays the record's
+read AO-7, AO-73, AO-91, FO-29, GOES 18, GOES 19, Hubble, ISS, Meteor-M2 3, NOAA 20, NOAA 21,
+RS-44, SO-50, Tiangong. Blob 0 and blob 1 come from the same sorted rows, so `element_index` stays the record's
 index. Selection memory is an object index (§8.7): when a new satellite's name first arrives, or
 the list changes, the remembered index may point at another satellite, as for any catalog whose
 contents change.
@@ -2053,13 +2100,13 @@ id 0xFFF0.
   `catalog_apparent` with one static `AstroSgp4State`, rebuilt only when the 40-byte record
   changes (TT converted back to UTC with the constant offset of `astro_julian_tt`). Other
   platforms link no SGP4. `catalog_satellite_state` gives the display state: OK, NO_ELEMENTS (blob
-  1 missing or VALID and DEEP_SPACE clear), TOO_OLD (age above `astro_satellite_age_limit_days`,
-  §7.9), DEEP_SPACE or GEOSYNCHRONOUS. The phone marks a `deep_space` status from CelesTrak with
-  flags bit 1 and fills mean motion and eccentricity from the OMM; it is fresh for the usual
-  interval, so deep-space objects are not requested again. Blob 1 is sent when any row has
-  elements or a deep-space record.
+  1 missing or VALID clear, whatever the DEEP_SPACE bit: a 0.7.x flag-only record is "no elements"
+  and is requested again) or TOO_OLD (age above `astro_satellite_age_limit_days`, or
+  `astro_satellite_deep_age_limit_days` for a period of 225 minutes or more, §7.9). A stored phone
+  item with status `deep_space` (0.7.x, no elements) is due at once and is replaced by the next
+  answer. Blob 1 is sent when any row has elements.
 * The app re-requests blob 1 when the phone reconnects and the selected satellite has no usable
-  elements (`satellite_needs_elements`); a deep-space state is not requested.
+  elements (`satellite_needs_elements`).
 * **Refresh triggers (#131).** Request mask bit 2 (0x04) asks the phone to fetch new elements
   now. It names no blob, starts no transfer and gets no answer: new elements arrive as a changed
   directory (`catalog_sync_refresh_elements`). The watch sends it (a) once per object selection,
@@ -2410,8 +2457,7 @@ and a favorite whose catalog is hidden.
 | Preview (emery and gabbro only) | Whole-degree azimuth and elevation, plus magnitude when enabled and known, e.g. `AZ 123°  EL -4°  MAG 5.2`, at the bottom edge; hidden when current coordinates are unavailable | Fitted Gothic 18 or 14 |
 
   For a satellite without usable elements the preview row shows "Elements need refresh"
-  (missing or too old elements) or the reason text ("Geosynchronous", "Deep space"), because the
-  coordinates are unavailable (#107). The emulator tests read it from the `TEST_PREVIEW` log line.
+  (missing or too old elements), because the coordinates are unavailable (#107). The emulator tests read it from the `TEST_PREVIEW` log line.
 * The banner is shown for 1.5 s after the object or catalog changes, then dismissed by a timer.
 * The rows are at fixed heights for each screen size, so a missing line (no type label, no common
   name, no preview) leaves its row empty and the others do not move. The type, ID and name
@@ -2495,8 +2541,8 @@ scene's label and coordinates on the main screen after the banner closes. Durati
   proposed. One icon is shown: the highest-priority status icon, otherwise the flashlight icon.
 * A satellite's footer shows the next AOS or LOS instead of rise/set (§9.6) and no magnitude. On
   gabbro it is one centered line in a width of the screen width minus 120 px (the circle is
-  narrow at the footer); a deep-space satellite shows its reason ("Geosynchronous", "Deep space")
-  there, beside the warning icon.
+  narrow at the footer). A geosynchronous satellite that stays above the horizon shows
+  "Geosynchronous" there in place of the pass (§7.12), "Never rises" when it stays below.
 * **Basalt/diorite** use the flint layout. **Chalk** (180×180 round) uses the gabbro layout with
   LECO 38 Bold, no footer and no temperature.
 
@@ -2615,10 +2661,12 @@ python3 tools/build_status_icons.py lib/iconography lib/cards-example/tools/svg2
   Gothic 18. Round screens show the icon only.
 * Satellites (#107) add reasons, all with the warning icon (`STATUS_ICON_WARNING`, no new icons):
   "Elements need refresh" (no elements, or older than the age limit of §7.9; on a 144 px screen the
-  text is wrapped or truncated by the footer font fit), "Loading elements" (a blob-1 transfer is
-  pending and the elements are missing or too old), "Geosynchronous" and "Deep space" (no SGP4 for these). `---.-°` is never caused by a satellite's motion.
-  Round screens show the icon and, for a deep-space satellite, the reason in the footer (§9.4);
-  the other reasons are icon-only there. No pass search or AOS/LOS footer is shown while the
+  text is wrapped or truncated by the footer font fit) and "Loading elements" (a blob-1 transfer is
+  pending and the elements are missing or too old). `---.-°` is never caused by a satellite's motion.
+  Round screens show the icon only.
+* Deep-space satellites (#125) have positions like any other. A geosynchronous one has "Geosynchronous"
+  in the footer (§7.12) in place of a pass countdown, like "Circumpolar" for a fixed object that
+  neither rises nor sets. No pass search or AOS/LOS footer is shown while the
   elements are missing, loading or too old (§7.12).
 
 ### 9.8 Theme and backlight
@@ -2716,9 +2764,9 @@ remain in `localStorage`; watch-relevant settings are also persisted by the C ap
 |---|---|---|---|
 | **Catalogs** (first section) | Enabled catalogs: one checkbox per catalog, in pack order, labelled with its title. Unchecked catalogs are skipped by Select. At least one stays checked: the page script restores the last box and shows a note, PKJS ignores a submission that hides every catalog, and the watch ignores such a list. Phone key `CATALOGS` (an array of booleans, not a watch key) | checkbox group | per catalog: its `# default:` header (§8.2); RASC Finest NGC, Caldwell and IAU Constellations are off |
 | | Satellites (emery and gabbro only; phone-only key `SATELLITES`: "Orbital elements are downloaded from CelesTrak."; reveals the two items below) | toggle | **off** |
-| | NORAD numbers (phone-only key `SATELLITE_IDS`; comma-separated, up to 32; invalid entries are ignored and nothing valid restores the default list; hidden while off) | text | 25544, 48274, 20580, 7530, 24278, 27607, 39444, 44909, 43017, 43013, 54234, 57166 |
+| | NORAD numbers (phone-only key `SATELLITE_IDS`; comma-separated, up to 32; invalid entries are ignored and nothing valid restores the default list; hidden while off) | text | 25544, 48274, 20580, 7530, 24278, 27607, 39444, 44909, 43017, 43013, 54234, 57166, 51850, 60133 |
 | | Vibrate for satellite passes (`CFG_PASS_ALERTS`; emery and gabbro only; hidden while Satellites is off; the watch alerts only for the shown satellite and not in Quiet Time, §7.12) | toggle | **on** |
-| | (status, hidden while off) one line per satellite, `name (NORAD): ` then the element age (`5h old` up to 48 h, then `2.3d old`), "not found", "deep space, not supported", "not fetched yet" or "internet access off in the Pebble app" | text | — |
+| | (status, hidden while off) one line per satellite, `name (NORAD): ` then the element age (`5h old` up to 48 h, then `2.3d old`), "not found", "not fetched yet" or "internet access off in the Pebble app" | text | — |
 | **Filters** | Skip objects below elevation | toggle + slider −10…60° (slider hidden while off) | **on, 0° (horizon)** |
 | | Faintest magnitude | toggle + slider −2…15 (slider hidden while off; its hint says larger magnitudes are dimmer) | off (8.0) |
 | **Display** | Object label | select: ID / Name / ID + Name | ID + Name |
@@ -2871,6 +2919,7 @@ replace testing on physical watches.
 | Planet (Earth + planet VSOP87, light-time ×2) | 130 (Neptune) to 3,100 (Mars) terms | 30–40 ms | every 60 s or on change |
 | Moon (Ch. 47) | ~170 | ~8 ms | every 10 s |
 | Rise/set (moving body, iterative refinement or sampled fallback) | varies | not yet characterized on physical watches | on selection/location/settings change and at 10-minute intervals |
+| Satellite pass search, deep space (#125, §7.12) | GEO phase 24 evaluations; GPS-like orbits about 1,000 for a pass | emery emulator: GEO 0.25 ms per evaluation with 6 h old elements (24 in 6 ms), 0.75 ms with 13 day old ones (24 in 18 ms: the resonance integral restarts at the epoch, one 720 min step per 12 h of age); a GPS-like orbit (12 h, no resonance) 0.11 to 0.16 ms (150 evaluations in 16 to 24 ms), against 0.09 ms for the ISS. Slices of 40 evaluations keep a deep-space slice at 30 ms or less | as the search above |
 | Satellite pass search (§7.12): SGP4 + rotation per evaluation | about 1,280 evaluations for an empty 48 h window, 25 to 160 when a pass is found | about 130 us per evaluation on the emery emulator, 0.17 s of compute for the full window in nine slices of 19 to 23 ms | on selection/location/settings change, every 10 minutes and at LOS |
 
 Moving-body fallback position sampling is split across AppTimer callbacks; the final interpolation
@@ -2969,6 +3018,16 @@ above the `tools/check_heap.py` threshold), basalt and diorite free heap 7,315 t
 `prv_bisect` > `prv_sample` > `astro_sgp4_propagate` at 780 B (772 B before; the top phase runs
 `prv_golden` > `prv_sample`, the same depth), `pass_footer` 328 B and `pass_alert_poll` 96 B; the
 deepest chain overall is unchanged (`main` 1,164 B).
+
+Deep space in the app (#125, phone records, catalog states, error envelope, geosynchronous footer; release,
+LTO, SDK 4.44), text+data+bss in bytes, before (2f7d381) and after: emery 93,846 + 656 + 4,892 to 94,155
++ 652 + 4,908 (+321), gabbro 93,825 + 656 + 4,932 to 94,190 + 652 + 4,948 (+377), flint 54,746 + 404 + 3,460
+to 54,735 + 400 + 3,460 (-15 B: the "Deep space" string is gone); free heap on the 64 KB platforms
+7,049 B (basalt, diorite), 7,366 B (chalk) and 6,941 B (flint), all above the `tools/check_heap.py`
+threshold, and no libm symbol is linked. Stack (`-fstack-usage`, release, emery and gabbro): the deepest chain
+is unchanged at 1,284 B (`main`), `pass_callback` > `prv_bisect` > `prv_sample` >
+`astro_sgp4_propagate` 956 B and `pass_start` 816 B; the geosynchronous phase (`prv_geo`) is
+inlined into `prv_advance` at the same depth as the other phases.
 
 Deep-space propagator, SDP4 (#125; release, LTO, SDK 4.44), text+data+bss in bytes, before (08311a0)
 and after: emery 81,318 + 656 + 4,532 to 93,846 + 656 + 4,892 (+12,888; free heap 44,566 to
@@ -3424,7 +3483,7 @@ replace a complete emulator pass or field validation on physical watches.
 | Custom catalogs (CSV/JSON import) | Build-time CSV catalogs are supported now; user import needs a file-selection/transfer flow, validation, storage, and a way to register imported catalogs on the watch. |
 | Observation plans, custom lists | Reuse the reference format and `favorites_object()` resolution of Favorites (§8.9) for list rows that refer to built-in objects; no virtual-catalog API exists today. |
 | Dynamic catalogs / current minor-planet elements | Add a companion data-fetch and transfer flow, with explicit cache and offline behavior. Current built-in calculations are on-watch and do not fetch positions. |
-| Artificial satellites (TLE) | SGP4 (§7.11, #105), the transfer of CelesTrak elements to the watch (§8.3, §8.8, #106) and the display (#107 part 1: positions in release builds, the element-age error, the age limit, element states, the deep-space flag) are done; the next-pass search and the AOS/LOS footer (§7.12, §9.6, #107 part 2) are done. |
+| Artificial satellites (TLE) | SGP4 (§7.11, #105), the transfer of CelesTrak elements to the watch (§8.3, §8.8, #106) and the display (#107 part 1: positions in release builds, the element-age error, the age limit, element states) are done; deep-space orbits (SDP4, the deep error envelope and the geosynchronous footer, #125) are done; the next-pass search and the AOS/LOS footer (§7.12, §9.6, #107 part 2) are done. |
 | More localizations | Expand the English string table and translate the Clay settings content; no locale-specific catalog strings exist yet. |
 | Physical performance and power measurements | Profile the soft-float astronomy and rise/set paths, memory headroom, battery use and long-running display behavior on supported hardware. |
 | More display or input options | Extend the existing platform-specific canvas layout and Pebble button handling; no abstract controller action layer exists. |

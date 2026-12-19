@@ -162,9 +162,12 @@ function parserTests() {
     meanAnomaly: 241.8488, eccentricity: 0.0007181, meanMotion: 15.49835282, bstar: 0.00013783});
   assert.equal(sat.parseResponse(200, HST, 20580).status, 'ok');
   const gps = sat.parseResponse(200, GPS, 48859);
-  assert.equal(gps.status, 'deep_space');
+  assert.equal(gps.status, 'ok', 'deep-space orbits have full elements');
   const gpsOmm = JSON.parse(GPS)[0];
-  assert.deepEqual(gps.deepSpace, {meanMotion: gpsOmm.MEAN_MOTION, eccentricity: gpsOmm.ECCENTRICITY});
+  assert.equal(gps.elements.meanMotion, gpsOmm.MEAN_MOTION);
+  assert.equal(gps.elements.eccentricity, gpsOmm.ECCENTRICITY);
+  assert.equal(gps.elements.inclination, gpsOmm.INCLINATION);
+  assert.equal(gps.deepSpace, undefined);
   assert.equal(sat.parseResponse(404, NOT_FOUND, 99999999).status, 'not_found');
   assert.equal(sat.parseResponse(200, NOT_FOUND, 99999999).status, 'not_found');
   assert.equal(sat.parseResponse(200, '[]', 25544).status, 'not_found');
@@ -190,9 +193,9 @@ function parserTests() {
   assert.equal(sat.parseResponse(200, change(ISS, 'ECCENTRICITY', '-0.1'), 25544).status, 'invalid');
   assert.equal(sat.parseResponse(200, change(ISS, 'MEAN_MOTION', '0'), 25544).status, 'invalid');
   assert.equal(sat.parseResponse(200, change(ISS, 'MEAN_MOTION', '-15'), 25544).status, 'invalid');
-  // Period 1440 / 6.4 = 225 min is deep space; just below is not.
-  assert.equal(sat.parseResponse(200, change(ISS, 'MEAN_MOTION', '6.4'), 25544).status, 'deep_space');
+  assert.equal(sat.parseResponse(200, change(ISS, 'MEAN_MOTION', '6.4'), 25544).status, 'ok');
   assert.equal(sat.parseResponse(200, change(ISS, 'MEAN_MOTION', '6.41'), 25544).status, 'ok');
+  assert.equal(sat.parseResponse(200, change(ISS, 'MEAN_MOTION', '1.0027'), 25544).status, 'ok');
   assert.equal(sat.parseResponse(200, change(ISS, 'MEAN_MOTION', '60'), 25544).status, 'invalid');
   assert.equal(sat.parseResponse(200, change(ISS, 'INCLINATION', '181'), 25544).status, 'invalid');
   // A bad epoch is refused; no zone suffix other than Z.
@@ -226,7 +229,8 @@ function parserTests() {
   assert.deepEqual(sat.parseIdList(''), sat.defaultIds());
   assert.deepEqual(sat.parseIdList('x, y'), sat.defaultIds());
   assert.equal(sat.parseIdList(Array.from({length: 40}, (_, i) => i + 1).join(',')).length, 32);
-  assert.equal(sat.defaultIds().length, 12);
+  assert.equal(sat.defaultIds().length, 14);
+  assert.ok(sat.defaultIds().includes(51850) && sat.defaultIds().includes(60133), 'GOES 18 and 19');
   assert.ok(sat.validIdList([1, 999999999]));
   assert.ok(!sat.validIdList([]));
   assert.ok(!sat.validIdList([1, 1]));
@@ -285,22 +289,28 @@ function encodingTests() {
     'e58e595b' + '58e83d39');
   assert.equal(hex(blob1.slice(88, 128)), '9f860100' + '00'.repeat(36));
   assert.equal(sat.encodeElementsBlob([{id: 1, elements: null}]), null);
-  assert.equal(sat.encodeElementsBlob([{id: 1, elements: null, deepSpace: null}]), null);
 
-  // A deep-space row: flags bit 1 (DEEP_SPACE), VALID clear, eccentricity and mean motion set,
-  // the rest 0; and it makes the blob exist even when no row has elements.
-  const deep = sat.encodeElementsBlob([{id: 43700, elements: null,
-    deepSpace: {meanMotion: 1.0027, eccentricity: 0.0003}}]);
+  // A row with a period of 225 minutes or more has the DEEP_SPACE bit as well as VALID, and the
+  // full elements; a row just below does not.
+  const geo = sat.parseResponse(200, JSON.stringify([{...JSON.parse(ISS)[0], NORAD_CAT_ID: 43700,
+    MEAN_MOTION: 1.0027, ECCENTRICITY: 0.0003}]), 43700);
+  const deep = sat.encodeElementsBlob([{id: 43700, elements: geo.elements}]);
   assert.equal(deep.length, 8 + 40);
-  assert.equal(hex(deep.slice(8, 48)),
-    'b4aa0000' + '00000000' + '0000' + '0200' + '00'.repeat(16) + 'e0930400' + 'b0fff905' + '00000000');
-  assert.equal(decodeElements(deep, 43700), null, 'deep space has no usable elements');
-  const mixed = Buffer.from(sat.encodeElementsBlob([...rows, {id: 43700, elements: null,
-    deepSpace: {meanMotion: 1.0027, eccentricity: 0.0003}}]));
+  assert.equal(deep[8 + 10], 3, 'VALID | DEEP_SPACE');
+  assert.equal(Buffer.from(deep).readUInt32LE(8 + 32), 100270000);
+  assert.equal(Buffer.from(deep).readUInt32LE(8 + 28), 300000);
+  const decoded = decodeElements(deep, 43700);
+  assert.ok(decoded, 'deep space has usable elements');
+  assert.ok(Math.abs(decoded.meanMotion - 1.0027) < 1e-8);
+  const mixed = Buffer.from(sat.encodeElementsBlob([...rows, {id: 43700, elements: geo.elements}]));
   assert.equal(mixed.readUInt16LE(4), 4);
   assert.equal(mixed[8 + 10], 1);
-  assert.equal(mixed[8 + 3 * 40 + 10], 2);
-  assert.equal(mixed.readUInt32LE(8 + 3 * 40 + 32), 100270000);
+  assert.equal(mixed[8 + 3 * 40 + 10], 3);
+  const edge = mm => Buffer.from(sat.encodeElementsBlob([{id: 1,
+    elements: sat.parseResponse(200, JSON.stringify([{...JSON.parse(ISS)[0], NORAD_CAT_ID: 1,
+      MEAN_MOTION: mm}]), 1).elements}]));
+  assert.equal(edge(6.4)[8 + 10], 3, '225 min exactly is deep space');
+  assert.equal(edge(6.41)[8 + 10], 1);
 
   // Fixed-point round trip, decoded as the watch does: angles within 1e-7 degrees, e within 1e-9,
   // mean motion within 1e-8 rev/day, epoch within a millisecond, bstar as a float.
@@ -342,8 +352,8 @@ async function refreshTests() {
   assert.equal(entryOf(h).title, 'Satellites');
   assert.equal(entryOf(h).provider, 2);
   assert.equal(entryOf(h).flags, 7);
-  // header 20 + 12 records of 8 + strings: 1 + 11 (title) + 71 (ids) + 83 (default names)
-  assert.equal(entryOf(h).length[0], 282);
+  // header 20 + 14 records of 8 + strings: 1 + 11 (title) + 83 (ids) + 99 (default names)
+  assert.equal(entryOf(h).length[0], 326);
   assert.equal(entryOf(h).length[1], 0);
   assert.equal(entryOf(h).checksum[1], 0);
   assert.equal(h.requests.length, 0, 'the permission query comes first');
@@ -360,7 +370,7 @@ async function refreshTests() {
   // ISS and Hubble have elements; the others were not found.
   assert.equal(h.directories().length, 2);
   const entry = entryOf(h);
-  assert.equal(entry.length[1], 8 + 12 * 40);
+  assert.equal(entry.length[1], 8 + 14 * 40);
   const stored = JSON.parse(h.storage[sat.STORE_KEY]);
   assert.equal(stored.items['25544'].elements.epoch, 1796991925);
   assert.equal(stored.items['48274'].status, 'not_found');
@@ -374,7 +384,7 @@ async function refreshTests() {
   assert.equal(decodeElements(blob1, 25544).inclination.toFixed(4), '51.6304');
   assert.equal(decodeElements(blob1, 48274), null);
   const blob0 = receive(h, 0);
-  assert.equal(Buffer.from(blob0).readUInt16LE(0), 12);
+  assert.equal(Buffer.from(blob0).readUInt16LE(0), 14);
   assert.ok(Buffer.from(blob0).includes('Tiangong'));
 
   // Not due again before 24 hours; a retriggered batch makes no request.
@@ -575,20 +585,52 @@ async function refreshTests() {
   assert.notEqual(entryOf(h).checksum[0], one.checksum[0]);
   await h.settle();
   assert.deepEqual(h.requests.map(r => r.norad), [25544, 48859]);
-  assert.equal(h.sats.statusLines()[1], 'NAVSTAR 81 (USA 319) (48859): deep space, not supported');
+  assert.match(h.sats.statusLines()[1], /^NAVSTAR 81 \(USA 319\) \(48859\): \d+h old$/);
   const names = receive(h, 0);
   assert.ok(Buffer.from(names).includes('NAVSTAR 81 (USA 319)'));
   assert.equal(entryOf(h).length[1], 8 + 2 * 40);
-  assert.equal(decodeElements(receive(h, 1), 48859), null, 'deep space has no usable elements');
+  const gpsDeep = JSON.parse(GPS)[0];
+  const decodedGps = decodeElements(receive(h, 1), 48859);
+  assert.ok(decodedGps, 'deep space has usable elements');
   const deepRecord = Buffer.from(receive(h, 1)).subarray(8 + 40, 8 + 80);
   assert.equal(deepRecord.readUInt32LE(0), 48859);
-  assert.equal(deepRecord[10], 2, 'DEEP_SPACE flag set, VALID clear');
-  const gpsDeep = JSON.parse(GPS)[0];
+  assert.equal(deepRecord[10], 3, 'VALID and DEEP_SPACE flags');
   assert.equal(deepRecord.readUInt32LE(32), Math.round(gpsDeep.MEAN_MOTION * 1e8));
   assert.equal(deepRecord.readUInt32LE(28), Math.round(gpsDeep.ECCENTRICITY * 1e9));
   h.sats.configure(true, [20580]);
   assert.deepEqual(Object.keys(JSON.parse(h.storage[sat.STORE_KEY]).items), []);
   await h.settle();
+
+  // A 0.7.x store has a flag-only 'deep_space' item: it has no elements and is fetched again,
+  // even in a fresh cache, and the answer replaces it.
+  {
+    const old = harness();
+    old.storage[sat.STORE_KEY] = JSON.stringify({version: 1, permission: 'granted', items: {
+      25544: {status: 'ok', name: 'ISS (ZARYA)', elements: JSON.parse(JSON.stringify(
+        sat.parseResponse(200, ISS, 25544).elements)), fetchedAt: START - HOUR,
+        attemptAt: START - HOUR, attemptAnswered: true},
+      48859: {status: 'deep_space', name: 'NAVSTAR 81 (USA 319)',
+        deepSpace: {meanMotion: 2.00566, eccentricity: 0.0003}, fetchedAt: START - HOUR,
+        attemptAt: START - 5 * HOUR, attemptAnswered: true}}});
+    const migrated = harness({storage: old.storage});
+    migrated.sats.configure(true, [25544, 48859]);
+    await migrated.settle();
+    assert.deepEqual(migrated.requests.map(r => r.norad), [48859], 'only the deep-space item is due');
+    const record = JSON.parse(migrated.storage[sat.STORE_KEY]).items[48859];
+    assert.equal(record.status, 'ok');
+    assert.ok(record.elements);
+    assert.equal(record.deepSpace, undefined);
+    // A refresh of all that finds a legacy item, even a recently fetched one, fetches it.
+    const legacy = harness();
+    legacy.storage[sat.STORE_KEY] = JSON.stringify({version: 1, permission: 'granted', items: {
+      48859: {status: 'deep_space', deepSpace: {meanMotion: 2.00566, eccentricity: 0.0003},
+              fetchedAt: START - 1000, attemptAt: START - 5 * HOUR, attemptAnswered: true}}});
+    const other = harness({storage: legacy.storage});
+    other.sats.configure(true, [48859]);
+    other.sats.trigger(true);
+    await other.settle();
+    assert.equal(other.requests.length, 1);
+  }
 
   // A restart reads the cache back: the same blobs, no fetch while fresh.
   h = harness();

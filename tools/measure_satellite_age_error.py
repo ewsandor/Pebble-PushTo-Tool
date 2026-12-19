@@ -356,6 +356,7 @@ def fit_envelope(km_points, ang_points):
 
 
 # Recommended deep-space envelope (issue #125): rounded up from the fit below.
+# Must match ASTRO_SAT_DEEP_ERROR_* in src/c/astro/accuracy.h.
 DEEP_MODEL = (2.0, 4.0, 0.4)
 # GOES 18 manoeuvre: its along-track error grows 10 km/day beyond this age (see geo_details).
 G18_MANOEUVRE_AGE_DAYS = 6.5

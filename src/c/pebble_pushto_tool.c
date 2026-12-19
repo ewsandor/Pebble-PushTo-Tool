@@ -49,6 +49,10 @@
 // Satellite pass search (DESIGN section 7.12): evaluations per timer slice, chosen so that a slice
 // takes about 20 ms on the emery emulator (about 130 us per evaluation), and the pause between slices.
 #define PASS_EVALUATIONS_PER_SLICE 150
+// Deep-space orbits cost more per evaluation (0.11 to 0.16 ms for GPS, up to 0.75 ms for a
+// geosynchronous orbit with 13-day-old elements, whose resonance integral restarts at the epoch,
+// against 0.09 ms for a low orbit): slices of this many keep a slice at 30 ms or less.
+#define PASS_EVALUATIONS_PER_SLICE_DEEP 40
 #define PASS_SLICE_GAP_MS 1
 // A pass search is repeated this often (as the rise/set search is), in seconds.
 #define PASS_REPEAT_S 600
@@ -457,6 +461,7 @@ static NOINLINE void calculate_error(void) {
   } else if (is_satellite(s_object.provider)) {
     input.path = ASTRO_PATH_SATELLITE;
     input.element_age_days = s_current.position.element_age_days;
+    input.deep_space = catalog_satellite_is_deep();
   } else {
     switch (s_object.body_kind) {
       case ASTRO_SUN: input.path = ASTRO_PATH_SUN; break;
@@ -567,6 +572,9 @@ static NOINLINE void pass_footer(time_t now) {
   switch (s_pass.kind) {
     case ASTRO_PASS_NEVER_RISES:
       snprintf(event, sizeof(s_screen.event), "%s", l10n(STR_NEVER_RISES));
+      return;
+    case ASTRO_PASS_GEOSYNCHRONOUS:
+      snprintf(event, sizeof(s_screen.event), "%s", l10n(STR_GEOSYNCHRONOUS));
       return;
     case ASTRO_PASS_NONE:
       format_pass_none(event, sizeof(s_screen.event), &text, s_pass.window_days, 0);
@@ -682,7 +690,9 @@ static NOINLINE void pass_callback(void *context) {
     return;
   }
   ASTRO_LOG_TIMER_START();
-  bool done = astro_pass_step(&s_pass_search, PASS_EVALUATIONS_PER_SLICE);
+  bool done = astro_pass_step(&s_pass_search, s_pass_search.sgp4->deep ?
+                                              PASS_EVALUATIONS_PER_SLICE_DEEP :
+                                              PASS_EVALUATIONS_PER_SLICE);
   ASTRO_LOG_TIMER_END(end_seconds, end_ms);
   s_pass_job.slices++;
   ASTRO_LOG(APP_LOG_LEVEL_DEBUG, "Pass slice: %ld ms",
@@ -733,6 +743,7 @@ static void pass_maintain(time_t now) {
                 jd >= s_pass.los_jd_utc;
     bool window_end = s_pass.kind == ASTRO_PASS_NONE && jd >= s_pass_start_jd + s_pass.window_days;
     bool periodic = s_pass.kind != ASTRO_PASS_NEVER_RISES &&
+                    s_pass.kind != ASTRO_PASS_GEOSYNCHRONOUS &&
                     (now < s_pass_calculated || now - s_pass_calculated >= PASS_REPEAT_S);
     if (over) s_pass_valid = false;
     due = over || window_end || periodic;
@@ -895,8 +906,6 @@ static const char *satellite_reason(void) {
   if (!is_satellite(s_catalog.provider)) return NULL;
   switch (s_satellite_state) {
     case CATALOG_SAT_OK: return NULL;
-    case CATALOG_SAT_DEEP_SPACE: return l10n(STR_DEEP_SPACE);
-    case CATALOG_SAT_GEOSYNCHRONOUS: return l10n(STR_GEOSYNCHRONOUS);
     case CATALOG_SAT_TOO_OLD:
       return s_elements_busy ? l10n(STR_LOADING_ELEMENTS) : l10n(STR_ELEMENTS_NEED_REFRESH);
     case CATALOG_SAT_NO_ELEMENTS:
@@ -993,15 +1002,7 @@ static void update_display(void) {
     }
   }
   if (main_text && s_object_valid && is_satellite(s_catalog.provider)) {
-    const char *deep_space = satellite_reason();
-    if (deep_space && (s_satellite_state == CATALOG_SAT_DEEP_SPACE ||
-                       s_satellite_state == CATALOG_SAT_GEOSYNCHRONOUS)) {
-      // The reason doubles as the footer, so that a round screen, which shows an icon only, says
-      // why there is no position (DESIGN section 9.7).
-      snprintf(s_screen.event, sizeof(s_screen.event), "%s", deep_space);
-    } else if (!s_screen.no_coordinates && s_settings.show_event) {
-      pass_footer(now);
-    }
+    if (!s_screen.no_coordinates && s_settings.show_event) pass_footer(now);
   } else if (main_text && !s_screen.no_coordinates && s_settings.show_event && s_event_valid) {
     if (s_event.kind == ASTRO_EVENT_RISE || s_event.kind == ASTRO_EVENT_SET) {
       time_t event_time = (time_t)astro_floor((s_event.jd_utc - 2440587.5) * 86400.0 + 30.0);
@@ -1358,7 +1359,7 @@ static NOINLINE void debug_log_satellite(void) {
 
 // The current satellite stayed current for LOAD_HOLD_MS: ask for blob 1 if it is missing or
 // changed. One request at a time; a failed one is retried only after the next object, directory
-// or connection change (schedule_elements). A deep-space entry has nothing to ask for.
+// or connection change (schedule_elements).
 static NOINLINE void elements_hold_done(void *context) {
   (void)context;
   s_elements_timer = NULL;
@@ -1366,10 +1367,7 @@ static NOINLINE void elements_hold_done(void *context) {
       s_load_timer || catalog_sync_active()) {
     return;
   }
-  CatalogSatelliteState state = catalog_satellite_state(&s_catalog, &s_object,
-                                                        position_jd(&s_object, time(NULL)), NULL);
-  if (state != CATALOG_SAT_DEEP_SPACE && state != CATALOG_SAT_GEOSYNCHRONOUS &&
-      catalog_sync_elements(s_catalog_index)) {
+  if (catalog_sync_elements(s_catalog_index)) {
     s_elements_busy = true;
 #if defined(ASTRO_DEBUG)
     s_elements_requested = true;
@@ -1385,7 +1383,7 @@ static NOINLINE void elements_hold_done(void *context) {
 }
 
 /* Whether the current satellite's elements are missing or too old, as of the last position.
- * Only then does a returning phone connection ask again (a deep-space entry never does). */
+ * Only then does a returning phone connection ask again. */
 static bool satellite_needs_elements(void) {
   return s_object_valid && s_catalog.provider == CATALOG_SATELLITE &&
          (s_satellite_state == CATALOG_SAT_NO_ELEMENTS || s_satellite_state == CATALOG_SAT_TOO_OLD);

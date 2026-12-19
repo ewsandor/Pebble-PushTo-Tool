@@ -42,7 +42,6 @@ typedef enum {
   STR_ELEMENTS_NEED_REFRESH,
   STR_LOADING_ELEMENTS,
   STR_GEOSYNCHRONOUS,
-  STR_DEEP_SPACE,
   // Next-pass footer words (format_pass in util/format.h).
   STR_AOS,
   STR_LOS,

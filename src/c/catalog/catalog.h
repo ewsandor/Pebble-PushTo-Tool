@@ -120,19 +120,12 @@ bool catalog_object(const Catalog *catalog, uint16_t index, CatalogObject *objec
  * for any record that is absent or invalid. */
 bool catalog_satellite_elements(const Catalog *catalog, uint16_t element_index, uint32_t norad,
                                 AstroSatElements *out);
-/* The DEEP_SPACE flag of an ElementRecord (orbit period of 225 minutes or more; the phone sends no
- * elements for it): true if the record of `norad` at `element_index` has the flag, with the mean
- * motion in rev/day and the eccentricity (either pointer may be NULL). Where satellites are not
- * supported, for any other catalog and for an absent record: false. */
-bool catalog_satellite_deep_space(const Catalog *catalog, uint16_t element_index, uint32_t norad,
-                                  double *mean_motion_rev_day, double *eccentricity);
 // What a satellite shows (DESIGN §9.7).
 typedef enum {
   CATALOG_SAT_OK,              // usable elements within the age limit
-  CATALOG_SAT_NO_ELEMENTS,     // blob 1 or this record is absent, invalid or refused by SGP4
+  CATALOG_SAT_NO_ELEMENTS,     // blob 1 or this record is absent, invalid (VALID clear, as a 0.7.x
+                               // flag-only deep-space record) or refused by SGP4
   CATALOG_SAT_TOO_OLD,         // |age| exceeds astro_satellite_age_limit_days
-  CATALOG_SAT_DEEP_SPACE,      // DEEP_SPACE flag, not geosynchronous
-  CATALOG_SAT_GEOSYNCHRONOUS,  // DEEP_SPACE flag, 0.9 to 1.1 rev/day and e < 0.1
 } CatalogSatelliteState;
 /* The state of `object` (a satellite of `catalog`) at the UTC Julian date. Prepares the
  * propagator on the way (catalog_apparent uses it), so it is cheap to call on every refresh.
@@ -147,6 +140,10 @@ CatalogSatelliteState catalog_satellite_state(const Catalog *catalog, const Cata
  * is no usable state, and where satellites are not supported. */
 bool catalog_satellite_propagator(const AstroSgp4State **state, const AstroSatElements **elements,
                                   double *age_limit_days);
+/* Whether the propagator that catalog_satellite_state last prepared is a deep-space one (period of
+ * 225 minutes or more, SDP4): the error model's deep envelope applies (DESIGN section 7.9). False
+ * without a usable state and where satellites are not supported. */
+bool catalog_satellite_is_deep(void);
 /* The conversion alone: one 40-byte ElementRecord to elements. False if VALID is not set or a
  * value is out of range. */
 bool catalog_satellite_decode(const uint8_t record[40], AstroSatElements *out);
@@ -158,7 +155,7 @@ bool catalog_satellite_position(const Catalog *catalog, const CatalogObject *obj
 /* Apparent geocentric position of the object at jd_tt. A satellite is propagated with SGP4 from
  * its cached elements (one static propagator state, rebuilt only when the record changes) and
  * has element_age_days set; no position (false) without usable elements, past the age limit,
- * for a deep-space entry and where satellites are not supported. */
+ * and where satellites are not supported. */
 bool catalog_apparent(const Catalog *catalog, const CatalogObject *object,
                       const AstroEphemeris *ephemeris, double jd_tt,
                       AstroBodyPosition *position);
