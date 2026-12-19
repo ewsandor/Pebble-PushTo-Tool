@@ -1239,10 +1239,11 @@ and the last digit may change within it.
 | Sun | −26.74 | |
 | Minor planets | IAU H, G system (H, G from the JPL Small-Body Database) | Bowell et al. (1989); [Meeus eq. 33.14] |
 
-### 7.11 Satellites: SGP4 (issue #105)
+### 7.11 Satellites: SGP4 and SDP4 (issues #105, #125)
 
-Satellite positions come from Vallado's SGP4 near-Earth propagator [Vallado et al., AIAA
-2006-6753] (`astro/sgp4.[ch]`, WGS-72 constants), then reuse the fast path of §7.1 unchanged:
+Satellite positions come from Vallado's SGP4 propagator [Vallado et al., AIAA 2006-6753]
+(`astro/sgp4.[ch]`, WGS-72 constants, improved mode), near-Earth and, since #125, deep space
+(SDP4), then reuse the fast path of §7.1 unchanged:
 
 ```
 mean elements (numeric OMM fields) --astro_sgp4_init--> AstroSgp4State
@@ -1263,13 +1264,13 @@ r_TEME --astro_satellite_equatorial--> RA, Dec of date, distance (AU) --astro_ho
   it was built from (another satellite or newer elements). Element age (`jd_utc − epoch`) goes to
   `element_age_days` for the error estimate (§7.9). `catalog_satellite_state` tells why there is
   no position (no elements, too old, deep space) for the screen (§9.7).
-* **Scope.** Near-Earth only: `astro_sgp4_init` returns false when the period is 225 min or more
-  (`2π / no_unkozai >= 225`, Vallado's rule; SDP4 is out of scope) or the elements are invalid
-  (not finite, e outside [0, 1), mean motion not positive). `astro_sgp4_propagate` returns 0 or
+* **Scope.** `astro_sgp4_init` returns false only for invalid elements (not finite, e outside
+  [0, 1), mean motion not positive). Orbits with a period of 225 min or more (`2π / no_unkozai >=
+  225`, Vallado's rule) use the deep-space model (§7.11.1). `astro_sgp4_propagate` returns 0 or
   Vallado's code: 1 mean eccentricity out of range, 2 mean motion < 0, 3 perturbed eccentricity
-  out of range, 4 semi-latus rectum < 0, 6 decayed. `AstroSgp4State` is 248 B (31 doubles
-  and a flag); `astro_sgp4_init` and `astro_sgp4_propagate` are `noinline`, with 304 B and
-  312 B frames (plus `prv_secular`, 88 B).
+  out of range, 4 semi-latus rectum < 0, 6 decayed; and our own 7, a deep-space time more than
+  10^5 min (69 days) from the epoch, where the resonance integral would take too many steps.
+  `AstroSgp4State` is 608 B (31 doubles, two flags and the 352 B `AstroSgp4Deep`).
 * **No libm.** Fractional powers are a Newton cube root (`prv_cbrt`)
   and integer products (`psisq^3.5 = psisq³·sqrt(psisq)`; `pow(xke/n, 2/3)` is stored once as
   `ao`), trig is `astro_sincos`, `sqrt` and `atan2` are `astro_sqrt` and `astro_atan2`, and angles
@@ -1289,9 +1290,13 @@ r_TEME --astro_satellite_equatorial--> RA, Dec of date, distance (AU) --astro_ho
   now uses `atan2(sinδ − ρ sinφ' sinπ, hypot(parallax_y, parallax_x))`, which is identical when
   `cos Δα > 0`. Before the fix 1,214 of 20,000 random geometries at 6,700 to 7,500 km range were wrong by more
   than 0.01° (up to 168°); after it, `test_sgp4` agrees with a direct ECEF/ENU computation to 1e-12°.
-* **Accuracy.** The implementation reproduces Vallado's reference vectors to 5.0e-9 km and
-  5.0e-10 km/s (host test) and agrees with the `sgp4` Python package, built from the same code,
-  to 3e-6 km over random elements out to 14 days. The model error dominates and grows with the
+* **Accuracy.** The implementation reproduces Vallado's reference vectors, all 33 cases
+  (9 near-Earth, 24 deep space), to 8.4e-9 km and 5.0e-10 km/s (host test `test_sgp4`; the 69
+  points of case 20413 more than 69 days from the epoch return error 7 instead, and case 33334,
+  whose epoch row Vallado's driver prints despite error 3, returns 3) and agrees with the `sgp4`
+  Python package, built from the same code, to 5.3e-8 km over 3,000 random near-Earth element
+  sets and 6e-9 km over 20,000 random deep-space ones (geosynchronous, 12 h and 24 h resonance,
+  Molniya-like and other orbits) out to 14 days (`test_sgp4_sweep.py`). The model error dominates and grows with the
   age of the elements. It was measured (issue #106, `tools/measure_satellite_age_error.py`, data
   in `test/astro/data/satellites/`): CelesTrak serves only current element sets, so the sets for
   the ISS (25544) and HST (20580), epochs 2026-12-11 and retrieved 2026-12-12, were propagated
@@ -1333,6 +1338,53 @@ r_TEME --astro_satellite_equatorial--> RA, Dec of date, distance (AU) --astro_ho
   When satellites are supported, the app initializes a fixed ISS element set and, on each minute
   tick, propagates 100 times, logging ms per call and the alt/az for the current observer. Without
   the define, both hook calls compile to nothing.
+
+#### 7.11.1 Deep space: SDP4 (issue #125)
+
+Geosynchronous, navigation (12 h) and Molniya-type orbits use the deep-space part of the same
+reference code: `dscom` and `dsinit` at initialization, `dspace` and `dpper` at each propagation.
+
+* **Why SDP4.** The cheaper alternative, two-body or secular-J2 propagation of the published
+  elements for geostationary objects only, was measured first against JPL Horizons (GOES 18 and
+  GOES 1, ages 0 to 7 days, from the same element sets and Horizons vectors as the element-age
+  measurement below; a one-off comparison, not kept as a test): two-body is 24 to 28 km
+  off already at the epoch and 43 to 55 km at 7 days (0.07 to 0.09 degrees at 37,000 km), secular
+  J2 19 to 116 km, SDP4 0.4 to 15 km. Published elements are SDP4's own mean elements (lunar-solar
+  periodics removed), so another model starts with a large error; SDP4 also covers 12 h and
+  Molniya orbits with no extra code.
+* **Model.** Lunar and solar secular rates (dedt, didt, dmdt, domdt, dnodt) and long-period
+  periodics (`dpper`, improved mode, with Lyddane's modification below 0.2 rad of inclination,
+  which is the geosynchronous case), and the geopotential resonance terms for the one-day band
+  (`irez` 1: 0.8 to 1.2 rev/day) and the half-day band with e >= 0.5 (`irez` 2), integrated by
+  Euler-Maclaurin steps of 720 min. Deep-space orbits always take the simple drag branch.
+* **Constant state.** Vallado's code caches the resonance integral (atime, xli, xni) in the
+  satellite record. Here `astro_sgp4_propagate` keeps its `const` state and restarts the integral
+  at the epoch on every call: the steps are the same 720 min steps, so the result is the same
+  (the vectors and the sweep above), and the cost is one step per 12 h of element age (28 at 14
+  days, each 3 or 10 `astro_sincos`). Times more than 10^5 min from the epoch return error 7.
+* **Representation of the node.** Vallado's C++ code wraps the node with `fmod`, which keeps the
+  sign, and `dpper`'s Lyddane branch mixes the node into the argument of perigee with a factor that
+  is not 1, so a node wrapped into [0, 2π) instead gives a slightly different perigee. The node is
+  wrapped with `prv_fmod_2pi` (sign-preserving) for every orbit; the near-Earth vectors are
+  unchanged.
+* **Initialization.** `dpper` at initialization changes nothing in the improved mode (its
+  reference values are 0), so it is not called. Greenwich sidereal time at the epoch is Vallado's
+  `gstime` (IAU 1982) on the UTC epoch.
+* **Stack.** Vallado's `dscom` returns about 90 values. Here `prv_deep_body` runs one pass of its
+  sun/moon loop and writes that body's 12 periodic coefficients (`AstroSgp4Deep.per`) and its
+  share of the secular rates straight into the state, so nothing large is returned on the stack;
+  the 12 h resonance coefficients are a separate `noinline` helper. Frames: see §12.2.
+* **Against Skyfield.** `skyfield_reference_geo_2026-12-19.csv` (`generate_satellite_reference.py`)
+  has GOES 18 at Kitt Peak and QO-100 (Es'hail 2) at Greenwich every 30 minutes over 48 hours;
+  `test_satellite_reference` agrees to 0.000004 degrees (tolerance 0.004).
+* **Element age.** `tools/measure_satellite_age_error.py` measures GOES 18 (station-kept) and
+  GOES 1 (drifting, inclination 4 degrees) against Horizons, 0.25 to 14 days. The error is almost
+  all along-track: GOES 1 stays below 6.5 km at 14 days; GOES 18 grows from 0.5 km to 15 km at 7
+  days and 90 km at 14 days, because it manoeuvred about 6.5 days before the element epoch (a
+  change of mean motion: the along-track error then grows about 10 km a day). The LEO envelope of
+  §7.11 does not cover that (1.17 of it at 13.5 days), so deep-space orbits get their own envelope,
+  `e_km = 2 + 4·|age| + 0.4·age²` (every point at or below 0.63 of it). A forward prediction meets
+  manoeuvres the same way, so the manoeuvre stays in the data.
 
 ### 7.12 Satellite passes: AOS, LOS and peak (issue #107)
 
@@ -2917,6 +2969,20 @@ above the `tools/check_heap.py` threshold), basalt and diorite free heap 7,315 t
 `prv_bisect` > `prv_sample` > `astro_sgp4_propagate` at 780 B (772 B before; the top phase runs
 `prv_golden` > `prv_sample`, the same depth), `pass_footer` 328 B and `pass_alert_poll` 96 B; the
 deepest chain overall is unchanged (`main` 1,164 B).
+
+Deep-space propagator, SDP4 (#125; release, LTO, SDK 4.44), text+data+bss in bytes, before (08311a0)
+and after: emery 81,318 + 656 + 4,532 to 93,846 + 656 + 4,892 (+12,888; free heap 44,566 to
+31,678 B), gabbro 81,297 + 656 + 4,572 to 93,825 + 656 + 4,932 (free heap 44,547 to 31,659 B). The
+64 KB platforms are byte-identical (satellites are compiled out there), and no libm symbol is
+linked anywhere. The `.text` is Vallado's deep-space code in soft-float; `.bss` +360 B is the larger
+static `AstroSgp4State` (608 B). Frames (`-fstack-usage`, emery): `astro_sgp4_propagate` 344 B
+(320 before), `prv_dspace` 240, `prv_dpper` 152, `prv_secular` 80, and at initialization
+`prv_init_near` and `prv_init_deep` 304 each (in turn), `prv_deep_body` 232 and `prv_deep_half_day`
+208. `prv_dspace` is called from `astro_sgp4_propagate` after `prv_secular` returns, so the two
+are never stacked (that saved 88 B). The deepest chain overall is now the satellite position,
+`main` > ... > `catalog_satellite_position` > `astro_sgp4_propagate` > `prv_dspace` > `astro_sincos`,
+1,284 B (1,164 B before, the ephemeris path), with no system call below it; the chains to
+`resource_load_byte_range` (512 B) and `__indirect_call` (944 B) are unchanged.
 
 Display precision from an estimated error (#103) adds `accuracy.c` (the error estimate, refresh
 rule and label decision), the per-axis error state and the label text. Measured against `main`

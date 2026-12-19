@@ -1,7 +1,9 @@
 // The watch's satellite pipeline against Skyfield (issue #107): astro_sgp4_init and
 // astro_sgp4_propagate, astro_satellite_equatorial, then astro_horizontal (no refraction), for the
 // ISS and Hubble element sets of test/astro/data/satellites at Kitt Peak and Greenwich, over the
-// passes in skyfield_reference_*.csv (tools/generate_satellite_reference.py). Both builds.
+// passes in skyfield_reference_2026-12-12.csv, and the geosynchronous GOES 18 and QO-100 (SDP4,
+// issue #125) over 48 hours in skyfield_reference_geo_2026-12-19.csv
+// (tools/generate_satellite_reference.py). Both builds.
 //
 // Tolerance: the satellite algorithm constant of docs/DESIGN.md section 7.9
 // (astro_error_algorithm_deg(ASTRO_PATH_SATELLITE), 0.003 degrees of sky angle, which covers the
@@ -50,13 +52,15 @@ static double value(const char *line, const char *name) {
   return at ? atof(at + strlen(pattern)) : NAN;
 }
 
-int main(int argc, char **argv) {
+// One reference file: two satellites and at least min_rows samples.
+static void check_file(const char *dir, const char *name, int min_rows) {
   char path[512];
-  snprintf(path, sizeof path, "%s/skyfield_reference_2026-12-12.csv", argc > 1 ? argv[1] : "data/satellites");
+  snprintf(path, sizeof path, "%s/%s", dir, name);
   FILE *file = fopen(path, "r");
   if (!file) {
     printf("FAIL: cannot open %s\n", path);
-    return EXIT_FAILURE;
+    failures++;
+    return;
   }
   Satellite satellites[MAX_SATELLITES];
   int count = 0, rows = 0;
@@ -137,13 +141,19 @@ int main(int argc, char **argv) {
     }
   }
   fclose(file);
-  if (count != 2 || rows < 200) {
+  if (count != 2 || rows < min_rows) {
     printf("FAIL: expected two satellites and at least 200 rows, got %d and %d\n", count, rows);
     failures++;
   }
-  printf("Skyfield reference: %d samples, max elevation difference %.5f deg, max azimuth "
-         "difference x cos(El) %.5f deg, worst sky angle %.5f deg (satellite %d); tolerance %.4f deg\n",
-         rows, worst_el, worst_az_scaled, worst_sky, worst_case, tolerance);
+  printf("%s: %d samples, max elevation difference %.6f deg, max azimuth "
+         "difference x cos(El) %.6f deg, worst sky angle %.6f deg (satellite %d); tolerance %.4f deg\n",
+         name, rows, worst_el, worst_az_scaled, worst_sky, worst_case, tolerance);
+}
+
+int main(int argc, char **argv) {
+  const char *dir = argc > 1 ? argv[1] : "data/satellites";
+  check_file(dir, "skyfield_reference_2026-12-12.csv", 200);      // ISS, Hubble (SGP4)
+  check_file(dir, "skyfield_reference_geo_2026-12-19.csv", 150);  // GOES 18, QO-100 (SDP4)
   if (failures) return EXIT_FAILURE;
   puts("test_satellite_reference passed");
   return EXIT_SUCCESS;
