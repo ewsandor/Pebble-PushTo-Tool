@@ -28,8 +28,11 @@ See [limitations](#limitations-and-open-issues) before using it.
   settings, the phone downloads orbital elements for a list of NORAD numbers from
   [CelesTrak](https://celestrak.org) and sends them to the watch. This needs the optional
   Internet permission; only the NORAD numbers are sent. The watch holds the elements and shows
-  the live altitude and azimuth, or why there is none (elements missing or needing refresh, geosynchronous,
-  deep space). With a satellite on the main screen, the footer counts down to its next pass
+  the live altitude and azimuth, or why there is none (elements missing or needing refresh).
+  Deep-space satellites (period of 225 minutes or more: geosynchronous, GPS and navigation,
+  Molniya) work like the others; the defaults include the geosynchronous weather satellites
+  GOES 18 and GOES 19, whose footer says "Geosynchronous" (or "Never rises" where they are below
+  the horizon) instead of a pass. With another satellite on the main screen, the footer counts down to its next pass
   (AOS and LOS) and shows the pass's peak elevation on the right ("Peak elevation 67°", or "Peak EL 67°" where space is short). The watch
   vibrates 5 minutes and 1 minute before the AOS (short), at the AOS (long), and at the peak of
   the pass (a subtle double pulse), unless Quiet Time is on or "Vibrate for satellite passes" is off in the

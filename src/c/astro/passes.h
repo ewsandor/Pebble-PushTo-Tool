@@ -23,10 +23,13 @@
 
 typedef enum {
   ASTRO_PASS_NONE,         // below the horizon, and no AOS within the window
-  ASTRO_PASS_NEVER_RISES,  // the inclination cannot reach the observer's latitude
+  ASTRO_PASS_NEVER_RISES,  // the inclination cannot reach the observer's latitude, or (a
+                           // geosynchronous orbit) it stays below the horizon all day
   ASTRO_PASS_ABOVE,        // above the horizon at the start: los_jd_utc is valid
   ASTRO_PASS_NEXT,         // below the horizon at the start: aos_jd_utc and los_jd_utc are valid
   ASTRO_PASS_FAILED,       // SGP4 refused a time (decayed orbit) or the search did not converge
+  ASTRO_PASS_GEOSYNCHRONOUS,  // a geosynchronous orbit that stays above the horizon all day (last, so
+                              // that the values the debug log prints for the others are unchanged)
 } AstroPassKind;
 
 typedef struct {
@@ -43,8 +46,17 @@ typedef struct {
 #define ASTRO_PASS_WINDOW_DAYS 2.0
 // 0.25 degrees, in radians.
 #define ASTRO_PASS_LATITUDE_MARGIN (0.25 * ASTRO_DEG)
+// Geosynchronous orbits (DESIGN section 7.12): this many elevation samples evenly over one
+// sidereal day (1436.07 minutes) decide whether the satellite stays above or below the horizon.
+#define ASTRO_PASS_GEO_SAMPLES 24
+#define ASTRO_PASS_GEO_PERIOD_S (1436.07 * 60.0)
+// The sampled elevations must all be beyond +-0.5 degrees: between two samples (1/24 of the day,
+// 7.5 degrees of orbital phase) the elevation can pass an extremum that the samples miss by at
+// most A * (1 - cos(pi / 24)) < 0.1 degree for an elevation swing A of up to 10 degrees.
+#define ASTRO_PASS_GEO_MARGIN_SIN 0.0087265355  // sin(0.5 degrees)
 
 typedef enum {
+  ASTRO_PASS_PHASE_GEO,  // geosynchronous orbits only: 24 samples over a sidereal day
   ASTRO_PASS_PHASE_START,
   ASTRO_PASS_PHASE_SCAN,
   ASTRO_PASS_PHASE_PEAK,
@@ -73,6 +85,8 @@ typedef struct {
   uint32_t evaluations;
   uint8_t phase;
   uint8_t iterations;
+  uint8_t geo_samples;      // geosynchronous phase: samples taken
+  bool geo_above, geo_below;  // geosynchronous phase: every sample so far is above +0.5 / below -0.5
   bool have_pp;
   bool have_los_bracket;
 } AstroPassSearch;
@@ -80,7 +94,9 @@ typedef struct {
 /* Starts a search from `start_jd_utc` for the satellite with propagator `sgp4` and elements
  * `elements` (the epoch, inclination, eccentricity and mean motion are read; the pointer is not
  * kept), `age_limit_days` being astro_satellite_age_limit_days for it. `sgp4` must stay valid and
- * unchanged until the search is done. Decides NEVER_RISES here, before any propagation. */
+ * unchanged until the search is done. Decides NEVER_RISES from the latitude here, before any propagation. A
+ * geosynchronous-class orbit (astro_sat_is_geosynchronous) first runs the 24-sample phase, which
+ * can end the search with GEOSYNCHRONOUS or NEVER_RISES. */
 void astro_pass_begin(AstroPassSearch *search, const AstroSgp4State *sgp4,
                       const AstroSatElements *elements, double age_limit_days,
                       const AstroObserver *observer, double start_jd_utc);

@@ -41,7 +41,6 @@ const char *l10n(StringId id) {
     [STR_ELEMENTS_NEED_REFRESH] = "Elements need refresh",
     [STR_LOADING_ELEMENTS] = "Loading elements",
     [STR_GEOSYNCHRONOUS] = "Geosynchronous",
-    [STR_DEEP_SPACE] = "Deep space",
     [STR_AOS] = "AOS",
     [STR_LOS] = "LOS",
     [STR_PEAK] = "Peak elevation",

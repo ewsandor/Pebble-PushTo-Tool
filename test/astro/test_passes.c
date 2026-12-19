@@ -419,6 +419,113 @@ int main(int argc, char **argv) {
   check(astro_pass_latitude_limit(51.63 * ASTRO_DEG, 6800.0, 51.4778 * ASTRO_DEG) >
         51.4778 * ASTRO_DEG, "the ISS reaches Greenwich");
 
+  // Geosynchronous orbits (DESIGN section 7.12): GOES 18 (NORAD 51850), CelesTrak OMM of
+  // 2026-12-19 (test/astro/data/satellites), at 137 degrees west.
+  {
+    AstroSatElements goes = {
+      .epoch_jd_utc = 2461393.19585166, .bstar = 0,
+      .inclination = 0.081 * ASTRO_DEG, .raan = 95.4304 * ASTRO_DEG,
+      .eccentricity = 4.66e-5, .arg_perigee = 200.188 * ASTRO_DEG,
+      .mean_anomaly = 265.2195 * ASTRO_DEG, .mean_motion = 1.00272185 * 2.0 * ASTRO_PI / 1440.0,
+    };
+    AstroSgp4State state;
+    check(astro_sgp4_init(&goes, &state) && state.deep, "GOES 18 is a deep-space orbit");
+    check(astro_sat_is_geosynchronous(&goes), "GOES 18 is geosynchronous");
+    AstroSatElements gps = goes;
+    gps.mean_motion = 2.00563 * 2.0 * ASTRO_PI / 1440.0;
+    check(!astro_sat_is_geosynchronous(&gps), "a 12 h orbit is not geosynchronous");
+    gps.mean_motion = 1.0 * 2.0 * ASTRO_PI / 1440.0;
+    gps.eccentricity = 0.1;
+    check(!astro_sat_is_geosynchronous(&gps), "e 0.1 is not geosynchronous");
+    gps.eccentricity = 0.7;
+    gps.mean_motion = 2.0 * 2.0 * ASTRO_PI / 1440.0;
+    check(!astro_sat_is_geosynchronous(&gps), "a Molniya orbit is not geosynchronous");
+    double limit = astro_satellite_deep_age_limit_days(
+        astro_satellite_perigee_km(goes.mean_motion, goes.eccentricity));
+    check(fabs(limit - ASTRO_SAT_DEEP_AGE_CAP_DAYS) < 1e-12, "the age limit is the 14 day cap");
+    double start = goes.epoch_jd_utc + 1.0;
+    const AstroObserver kitt_peak = sites[0].observer, greenwich = sites[1].observer;
+    for (unsigned slice = 1; slice <= 1000; slice *= 7) {
+      AstroPassSearch search;
+      astro_pass_begin(&search, &state, &goes, limit, &kitt_peak, start);
+      check(run(&search, slice), "GEO search at Kitt Peak ends");
+      check(astro_pass_result(&search)->kind == ASTRO_PASS_GEOSYNCHRONOUS &&
+            astro_pass_evaluations(&search) == ASTRO_PASS_GEO_SAMPLES,
+            "GOES 18 from Kitt Peak: geosynchronous, 24 evaluations");
+      // Below the horizon all day, from a latitude inside the latitude limit.
+      astro_pass_begin(&search, &state, &goes, limit, &greenwich, start);
+      check(run(&search, slice), "GEO search at Greenwich ends");
+      check(astro_pass_result(&search)->kind == ASTRO_PASS_NEVER_RISES &&
+            astro_pass_evaluations(&search) == ASTRO_PASS_GEO_SAMPLES,
+            "GOES 18 from Greenwich: never rises, by the sampling");
+    }
+    // Beyond the latitude limit (81.3 degrees plus the inclination): no sampling at all.
+    AstroObserver pole = {89.0, 0.0, 0.0};
+    AstroPassSearch search;
+    astro_pass_begin(&search, &state, &goes, limit, &pole, start);
+    check(astro_pass_result(&search)->kind == ASTRO_PASS_NONE ||
+          run(&search, 1), "pole search runs");
+    check(astro_pass_result(&search)->kind == ASTRO_PASS_NEVER_RISES &&
+          astro_pass_evaluations(&search) == 0, "GOES 18 from 89 degrees north: the latitude limit");
+
+    // An inclined geosynchronous orbit (10 degrees) seen near the horizon crosses it: a normal
+    // search with a real AOS and LOS. The sites are found by scanning latitudes and longitudes:
+    // the band where the samples straddle the horizon is a few degrees wide.
+    AstroSatElements inclined = goes;
+    inclined.inclination = 10.0 * ASTRO_DEG;
+    AstroSgp4State inclined_state;
+    check(astro_sgp4_init(&inclined, &inclined_state), "inclined GEO elements");
+    int crossing = 0;
+    for (int cell = 0; cell < 4 * 360; ++cell) {
+      double lon = -180.0 + (cell % 360), lat = 0.0;
+      switch (cell / 360) {
+        case 1: lat = 20.0; break;
+        case 2: lat = -20.0; break;
+        case 3: lat = 40.0; break;
+        default: break;
+      }
+      AstroObserver site = {lat, lon, 0.0};
+      astro_pass_begin(&search, &inclined_state, &inclined, limit, &site, start);
+      check(run(&search, 100), "inclined GEO search ends");
+      const AstroPass *result = astro_pass_result(&search);
+      if (result->kind != ASTRO_PASS_NEXT && result->kind != ASTRO_PASS_ABOVE) {
+        // Grazing the horizon within 0.5 degrees can end as NONE; nothing may fail.
+        // A satellite that grazes the horizon from above all day without dipping below it is not
+        // GEOSYNCHRONOUS (a sample is inside the margin) and has no LOS: the scan gives up
+        // after the window and MAX_PASS_S (about 3265 evaluations), which is FAILED (no footer).
+        check(result->kind != ASTRO_PASS_FAILED || astro_pass_evaluations(&search) > 3000,
+              "an inclined GEO search does not fail early");
+        continue;
+      }
+      crossing++;
+      check(astro_pass_evaluations(&search) > ASTRO_PASS_GEO_SAMPLES, "the normal search follows");
+      double after_los = result->los_jd_utc - start;
+      check(after_los > 0 && after_los < 1.0, "LOS within a day");
+      AstroPass first = *result;
+      // Slices of one evaluation give the same pass.
+      astro_pass_begin(&search, &inclined_state, &inclined, limit, &site, start);
+      check(run(&search, 1), "slice 1 search ends");
+      check(astro_pass_result(&search)->kind == first.kind &&
+            fabs(astro_pass_result(&search)->los_jd_utc - first.los_jd_utc) < 1e-12 &&
+            fabs(astro_pass_result(&search)->aos_jd_utc - first.aos_jd_utc) < 1e-12,
+            "the GEO phase is resumable: slice 1 gives the same pass");
+      // The crossing is real: 30 s after the AOS it is above, just before the LOS too, and
+      // 30 s after the LOS it is below.
+      if (first.kind == ASTRO_PASS_NEXT) {
+        double mid = 0.5 * (first.aos_jd_utc + first.los_jd_utc);
+        astro_pass_begin(&search, &inclined_state, &inclined, limit, &site, mid);
+        check(run(&search, 100) && astro_pass_result(&search)->kind == ASTRO_PASS_ABOVE &&
+              fabs(astro_pass_result(&search)->los_jd_utc - first.los_jd_utc) < 2.0 / 86400.0,
+              "above the horizon between the AOS and the LOS");
+        astro_pass_begin(&search, &inclined_state, &inclined, limit, &site,
+                         first.los_jd_utc + 30.0 / 86400.0);
+        check(run(&search, 100) && astro_pass_result(&search)->kind != ASTRO_PASS_ABOVE,
+              "below the horizon after the LOS");
+      }
+    }
+    check(crossing >= 6, "an inclined geosynchronous orbit crosses the horizon from some sites");
+  }
+
   printf("passes: %d reference events of at least %.1f deg found (%d weaker ones missed), "
          "worst time difference %.2f s, %u searches with %.0f evaluations on average\n",
          compared, MIN_PEAK_DEG, optional, worst_s, searches,

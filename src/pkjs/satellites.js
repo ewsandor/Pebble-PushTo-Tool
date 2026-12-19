@@ -19,7 +19,7 @@ var ELEMENT_VERSION = 1;
 var ELEMENT_HEADER_SIZE = 8;
 var ELEMENT_RECORD_SIZE = 40;
 var ELEMENT_VALID = 1;
-var ELEMENT_DEEP_SPACE = 2;               /* flags bit 1: period of 225 minutes or more */
+var ELEMENT_DEEP_SPACE = 2;               /* flags bit 1: period of 225 minutes or more (informational) */
 var URL_BASE = 'https://celestrak.org/NORAD/elements/gp.php?CATNR=';
 var PERMISSION_NAME = 'Internet/celestrak.org';
 var STALE_MS = 24 * 3600 * 1000;
@@ -40,7 +40,7 @@ var TWO32 = 4294967296;
 var DEFAULT_SATELLITES = [
   [25544, 'ISS'], [48274, 'Tiangong'], [20580, 'Hubble'], [7530, 'AO-7'], [24278, 'FO-29'],
   [27607, 'SO-50'], [39444, 'AO-73'], [44909, 'RS-44'], [43017, 'AO-91'], [43013, 'NOAA 20'],
-  [54234, 'NOAA 21'], [57166, 'Meteor-M2 3']
+  [54234, 'NOAA 21'], [57166, 'Meteor-M2 3'], [51850, 'GOES 18'], [60133, 'GOES 19']
 ];
 
 function defaultIds() {
@@ -152,10 +152,9 @@ function shortName(text) {
 }
 
 /* Checks one CelesTrak answer. Returns {status: 'ok', name, elements}, or {status, reason, name?}
- * with status 'not_found', 'deep_space' or 'invalid'. elements holds the OMM numbers
- * (degrees, rev/day), the epoch as {epoch: UTC seconds, epochMs}. A 'deep_space' answer also has
- * deepSpace: {meanMotion (rev/day), eccentricity}, which the watch uses to tell a geosynchronous
- * orbit from other deep-space ones. */
+ * with status 'not_found' or 'invalid'. elements holds the OMM numbers
+ * (degrees, rev/day), the epoch as {epoch: UTC seconds, epochMs}. Deep-space orbits (period of 225
+ * minutes or more) are accepted like any other: the watch propagates them with SDP4. */
 function parseResponse(httpStatus, text, norad) {
   var body = typeof text === 'string' ? text : '';
   if (httpStatus === 404 || /^\s*No GP data found/i.test(body)) {
@@ -184,8 +183,6 @@ function parseResponse(httpStatus, text, norad) {
   if (omm.ECCENTRICITY < 0 || omm.ECCENTRICITY >= 1) return {status: 'invalid', reason: 'eccentricity out of range'};
   if (omm.MEAN_MOTION <= 0) return {status: 'invalid', reason: 'mean motion out of range'};
   if (omm.INCLINATION < 0 || omm.INCLINATION > 180) return {status: 'invalid', reason: 'inclination out of range'};
-  if (1440 / omm.MEAN_MOTION >= DEEP_SPACE_MINUTES) return {status: 'deep_space', reason: 'period of 225 minutes or more', name: name,
-                                                              deepSpace: {meanMotion: omm.MEAN_MOTION, eccentricity: omm.ECCENTRICITY}};
   if (omm.MEAN_MOTION > MAX_MEAN_MOTION) return {status: 'invalid', reason: 'mean motion out of range'};
   if (Math.abs(omm.BSTAR) >= 3e38) return {status: 'invalid', reason: 'BSTAR out of range'};
   return {status: 'ok', name: name, elements: {
@@ -240,25 +237,18 @@ function sortRows(rows) {
 }
 
 /* Blob 1: the elements, one 40-byte record per row, or null when no row has any. rows:
- * [{id, elements|null, deepSpace|null}]. A deep-space row has flags bit 1 (DEEP_SPACE), VALID
- * clear and only the mean motion (rev/day * 1e8) and eccentricity (* 1e9) filled, so the watch
- * can tell it from "not fetched" and see whether it is geosynchronous (DESIGN.md 8.3). */
+ * [{id, elements|null}]. A row with a period of 225 minutes or more also has flags bit 1
+ * (DEEP_SPACE), which is informational: VALID is set too (DESIGN.md 8.3). */
 function encodeElementsBlob(rows) {
-  if (!rows.some(function(row) { return row.elements || row.deepSpace; })) return null;
+  if (!rows.some(function(row) { return row.elements; })) return null;
   var out = [ELEMENT_MAGIC, ELEMENT_VERSION, ELEMENT_RECORD_SIZE, 0].concat(le(rows.length, 2), le(0, 2));
   rows.forEach(function(row) {
     var e = row.elements;
-    if (!e && row.deepSpace) {
-      out = out.concat(le(row.id, 4), le(0, 4), le(0, 2), [ELEMENT_DEEP_SPACE, 0], le(0, 16),
-                       le(roundHalfEven(row.deepSpace.eccentricity * 1e9), 4),
-                       le(roundHalfEven(row.deepSpace.meanMotion * 1e8), 4), le(0, 4));
-      return;
-    }
     if (!e) {
       out = out.concat(le(row.id, 4), le(0, 36));
       return;
     }
-    out = out.concat(le(row.id, 4), le(e.epoch, 4), le(e.epochMs, 2), [ELEMENT_VALID, 0],
+    out = out.concat(le(row.id, 4), le(e.epoch, 4), le(e.epochMs, 2), [ELEMENT_VALID | (1440 / e.meanMotion >= DEEP_SPACE_MINUTES ? ELEMENT_DEEP_SPACE : 0), 0],
                      le(turns(e.inclination), 4), le(turns(e.raan), 4),
                      le(turns(e.argPerigee), 4), le(turns(e.meanAnomaly), 4),
                      le(roundHalfEven(e.eccentricity * 1e9), 4),
@@ -307,9 +297,7 @@ function createSatellites(services) {
   function rows() {
     return sortRows(ids.map(function(id) {
       var saved = item(id);
-      var deep = saved && saved.status === 'deep_space' && saved.deepSpace ? saved.deepSpace : null;
-      return {id: id, name: nameOf(id), deepSpace: deep,
-              elements: !deep && saved && saved.elements ? saved.elements : null};
+      return {id: id, name: nameOf(id), elements: saved && saved.elements ? saved.elements : null};
     }));
   }
 
@@ -338,10 +326,9 @@ function createSatellites(services) {
     var now = services.now();
     var retryMs = saved.attemptAnswered ? RETRY_MS : NO_ANSWER_RETRY_MS;
     if (saved.attemptAt && saved.attemptAt <= now && now - saved.attemptAt <= retryMs) return false;
+    // A 0.7.x item for a deep-space satellite has no elements: fetch it again.
+    if (saved.status === 'deep_space') return true;
     if (all && saved.fetchedAt) return now - saved.fetchedAt > RETRY_MS;
-    if (saved.status === 'deep_space' && saved.deepSpace && saved.fetchedAt) {
-      return now - saved.fetchedAt > STALE_MS;
-    }
     return !saved.elements || !saved.fetchedAt || now - saved.fetchedAt > STALE_MS;
   }
 
@@ -388,11 +375,7 @@ function createSatellites(services) {
       if (older) services.log('Satellite ' + id + ': older epoch ignored');
       else saved.elements = result.elements;
       saved.fetchedAt = services.now();
-      delete saved.deepSpace;
-    } else if (result.status === 'deep_space') {
-      saved.deepSpace = result.deepSpace;
-      saved.fetchedAt = services.now();
-      services.log('Satellite ' + id + ': ' + result.status + ' (' + result.reason + ')');
+      delete saved.deepSpace;  // a 0.7.x leftover
     } else {
       services.log('Satellite ' + id + ': ' + result.status + ' (' + result.reason + ')');
     }
@@ -505,8 +488,6 @@ function createSatellites(services) {
         text = 'internet access off in the Pebble app';
       } else if (saved && saved.status === 'not_found') {
         text = 'not found';
-      } else if (saved && saved.status === 'deep_space') {
-        text = 'deep space, not supported';
       } else {
         text = 'not fetched yet';
       }
@@ -529,12 +510,6 @@ function createSatellites(services) {
         return;
       }
       var result = parseResponse(200, JSON.stringify([omm]), id);
-      if (result.status === 'deep_space') {
-        accepted.push(id);
-        items[id] = {name: result.name, status: 'deep_space', deepSpace: result.deepSpace,
-                     fetchedAt: services.now(), attemptAt: services.now(), attemptAnswered: true};
-        return;
-      }
       if (result.status !== 'ok') {
         services.log('Satellite test seed ' + id + ' refused: ' + result.reason);
         return;
