@@ -2,9 +2,9 @@
 
 # 12. Performance, Memory and Power Budgets
 
-CPU figures below are preliminary estimates, not measured physical-watch benchmarks. App memory
-and resource sizes are measured from the current SDK build. The host test suite and emulator do not
-replace testing on physical watches.
+CPU figures are estimates and emulator or host timings, not physical-watch benchmarks. App memory
+and resource sizes are measured from the SDK build. The host test suite and emulator do not
+replace testing on physical watches (§14).
 
 Subsections:
 

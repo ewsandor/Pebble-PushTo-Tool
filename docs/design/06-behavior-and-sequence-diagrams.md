@@ -70,22 +70,21 @@ sequenceDiagram
     C->>C: schedule next refresh timer
 ```
 
-Refresh interval (issues #16, #103):
+Refresh interval:
 
 * The digits always have the resolution of the coordinate precision setting, `res` = 0.1° or 0.01°.
-  The readout should stay within half a digit (`res / 2`) of the true value. Stars, planets and DSOs
+  The readout stays within half a digit (`res / 2`) of the true value. Stars, planets and DSOs
   move at most about 0.25°/min (0.004°/s) in alt/az, but azimuth speeds up as 1/cos(El) near the
   zenith.
-* Each recompute also evaluates the horizontal position at `now + 1 s` (positions are computed, not
-  measured, so there is no noise to filter) and keeps the azimuth change (wrapped) and the altitude
+* Each recompute also evaluates the horizontal position at `now + 1 s` (positions are computed, so there is no noise to filter) and keeps the azimuth change (wrapped) and the altitude
   change as two separate rates `r`.
 * For each axis, with the static error `s` (the §7.9 budget without the time-delay term of the
   refresh), `astro_refresh_ms()` allows a drift `d = max(res/2 − s, s/2)` and returns
   `T = 2·d / r`, clamped to 1–60 s and rounded down to whole seconds (60 s when `r` is zero). The
-  drift error is `r·T/2`, the mean over an interval, as in the issue's table. When the static error
+  drift error is `r·T/2`, the mean over an interval. When the static error
   leaves room, the interval spends it, so the total `s + r·T/2` is `res / 2`; when `s` is above `res / 3`
-  the drift is `s / 2` and the total is `1.5·s`. The next `app_timer` fires after the shorter of the two
-  axes' intervals.
+  the drift is `s / 2` and the total is `1.5·s`. The next `app_timer` fires after the shorter of the
+  two axes' intervals.
 * `astro_total_error(s, r, T)` is that total, and the caption label of §9.5 is shown when it exceeds
   `res / 2` or `s` exceeds `res / 3` (`astro_error_label()`, with hysteresis on `s`, because the
   total sits at `res / 2` whenever the refresh fills the budget).
@@ -94,24 +93,24 @@ Refresh interval (issues #16, #103):
 * The OS `MINUTE_UNIT` tick refreshes the clock, weather expiry and rise/set checks, recomputes the
   position and reschedules the timer, so nothing wakes every second. Selecting an object or
   changing settings also recomputes and reschedules immediately.
-* The legacy `refresh_seconds` settings byte is kept as reserved and ignored.
+* The `refresh_seconds` settings byte is reserved and ignored.
 * While a satellite footer shows a countdown (§9.6) the refresh interval is also capped at the time
   to the next displayed change: every second while `m:ss` is shown, at the minute boundary
   (plus 15 ms of slack) while `h:mm` is shown. The clock forms (`AOS 21:34`) change on the minute
-  tick. A satellite is redrawn every second anyway (§12.2), so this adds nothing there; it only
-  matters if the position refresh is longer (it never is for a satellite that moves).
-  A geosynchronous satellite does not move among the Earth-fixed directions: its axis rates are
-  near zero, so `astro_refresh_ms` gives the 60 s maximum (measured on the emery emulator: a
-  refresh every 60 s for GOES-like elements, 14 s for a GPS satellite, 1 s for the ISS) and nothing
-  forces a shorter interval, since a `GEOSYNCHRONOUS` footer has no countdown to redraw.
-* Satellites (#107) bypass the position cache (`position_validity` 0): every refresh runs SGP4
-  (about 85 µs) on the time from `time_ms()`, whole seconds would put the position up to 7 km (a
-  degree near the zenith) off, and the rate comes from a second propagation at `now + 1 s`, because
-  a satellite moves among the stars. The 1 s minimum interval stays even near the zenith: the
-  error label grows instead (it may exceed 1°, best effort). `---.-°` is never caused by motion;
-  it appears only for the reasons of §9.7 (no elements, elements too old). The
-  propagator state is one static `AstroSgp4State` in `catalog.c`, rebuilt only when the object or
-  its element record changes (the record's 40 bytes are compared), not on each call.
+  tick. A satellite is redrawn every second anyway (§12.2), so the cap matters only if the
+  position refresh is longer, which never happens for a moving satellite.
+  A geosynchronous satellite is nearly fixed in Earth-fixed directions: its axis rates are
+  near zero, so `astro_refresh_ms` gives the 60 s maximum (measured on the emery emulator: 60 s
+  for GOES-like elements, 14 s for a GPS satellite, 1 s for the ISS). Nothing forces a shorter
+  interval, since a `GEOSYNCHRONOUS` footer has no countdown to redraw.
+* Satellites bypass the position cache (`position_validity` 0): every refresh runs SGP4
+  (about 85 µs) on the time from `time_ms()`, because whole seconds would put the position up to
+  7 km (a degree near the zenith) off. The rate comes from a second propagation at `now + 1 s`,
+  because a satellite moves among the stars. The 1 s minimum interval stays even near the zenith:
+  the error label grows instead (it may exceed 1°, best effort). `---.-°` is never caused by
+  motion; it appears only for the reasons of §9.7 (no elements, elements too old). The propagator
+  state is one static `AstroSgp4State` in `catalog.c`, rebuilt only when the object or its element
+  record changes (the record's 40 bytes are compared).
 
 ## 6.3 Object and catalog navigation (with filters and banner)
 
@@ -210,11 +209,11 @@ stateDiagram-v2
 last persisted fix is used, so Az/El is shown immediately and the app keeps working when the phone
 is out of range. While a request is pending, the Location icon is shown. A fix older than 75 minutes
 or one without a known altitude is marked with the Warning icon; unknown GPS altitude is treated as
-sea level. There is no separate 12-hour "Old location" state.
+sea level. There is no separate "Old location" state.
 
 | State | Az/El | Status icon |
 |---|---|---|
-| MISSING / ACQUIRING (no fix) | `---.-°` | Location icon while requesting (shown steadily while requesting); otherwise location problem. Rect screens show a short reason. |
+| MISSING / ACQUIRING (no fix) | `---.-°` | Location icon while requesting (steady); otherwise a location problem. Rect screens show a short reason. |
 | ACQUIRING with a persisted fix | live from saved fix | Location icon until a new fix arrives |
 | WARNING | live from saved fix | Warning icon; fix age > 75 min or GPS altitude unknown |
 | VALID | live | No location icon |

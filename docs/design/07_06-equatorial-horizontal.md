@@ -8,5 +8,5 @@ sin h   = sin φ · sin δ + cos φ · cos δ · cos H
 A_N     = (A_s + 180°) mod 360°                        (azimuth from North, DSP-7)
 ```
 
-`atan2` resolves the quadrant. At the zenith (|h| > 89.99°) azimuth is undefined. In that case the
-display keeps the last azimuth. The affected region is a 0.01° cap.
+`atan2` resolves the quadrant. At the zenith (|h| > 89.99°, a 0.01° cap) azimuth is undefined, and
+the display keeps the last azimuth.

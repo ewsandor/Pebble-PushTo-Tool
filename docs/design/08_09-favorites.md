@@ -1,11 +1,11 @@
 [Design index](../DESIGN.md) · [§8 Catalog System](08_00-catalog-system.md)
 
-# 8.9 Favorites (issue #7)
+# 8.9 Favorites
 
 Favorites is the last built-in catalog: a list of references to objects of the other built-in
 catalogs, in the order they were added. It is **on every platform**, flint included, so it is
-small by design: no catalog blob, no chunked transfer, no cache slot (§8.8 is not used). Its
-cost on flint is in §12.2.
+small by design: no catalog blob, no chunked transfer, no cache slot (it does not use §8.8).
+Its cost on flint is in §12.2.
 
 **Catalog entry.** `catalogs/favorites.csv` has only metadata: slug `favorites`, title and
 short title "Favorites", `# provider: favorites` (provider 3, §8.3), `# flags: bypass_filters`
@@ -22,7 +22,7 @@ catalog's ID in bits 0 to 14 and the object's index in that catalog in bits 15 t
 index 0 to 511) can be referenced, on every platform; phone catalogs (§8.8) and objects found by
 lookup are not supported. That is why the builder rejects a catalog of more than 512 objects
 (§8.2). The index is the object's position in the pack, so a release that inserts or moves an
-object changes what a reference points to: the phone re-maps its list by object ID (below), and
+object changes what a reference points to: the phone re-maps its list by object ID (see Phone side), and
 the watch's cached copy is replaced the next time Favorites is opened.
 
 **Limits.** 100 favorites on emery and gabbro, 50 on flint, basalt, chalk and diorite (the
@@ -53,8 +53,8 @@ fails to read (the last would recurse). The source catalog may be hidden: hiding
 only, and a favorite from a hidden catalog still works.
 
 **Long-press Up** (§9.9) on the main screen, with an object shown (an empty Favorites only
-shows the hint banner, below): a short vibration. An object that cannot be referenced (a satellite, or any catalog from the phone)
-only gets the banner "Satellites not supported in Favorites" ("Not supported in Favorites"
+shows the hint banner, see Empty state): a short vibration. An object that cannot be referenced
+(a satellite, or any catalog from the phone) only gets the banner "Satellites not supported in Favorites" ("Not supported in Favorites"
 for another phone catalog). Otherwise
 `favorites_toggle()` flips the object's state in RAM, marks it `CHANGED` and sends it. The banner
 (§9.3 style, 1.5 s) says:
@@ -102,8 +102,8 @@ on its own.
   of the same object) is ignored.
 * `FAV_REQUEST` (watch to phone): sent when Favorites is opened (at launch with Favorites as the
   saved catalog, or by Select), and once 12 confirmed changes wait for a list. The phone answers
-  with `FAV_LIST`: `[count][refs]`, the first 50 or 100 entries of its list in the chosen sort order (§8.9, Clay). It sends one
-  unsolicited only when a settings-page save changes the view (§8.9, Clay).
+  with `FAV_LIST`: `[count][refs]`, the first 50 or 100 entries of its list in the chosen sort order (see Phone side, Clay). It sends one
+  unsolicited only when a settings-page save changes the view.
 * AppMessages arrive in order, so a `FAV_LIST` already includes the `FAV_SET`s sent before the
   `FAV_REQUEST`.
 
@@ -113,13 +113,13 @@ next. A `FAV_REQUEST` is sent when no change is ready or while one awaits its re
 still waiting are applied again over the list that answers. Changes that are not confirmed are sent
 again when the phone reports `JS_READY`, when the Bluetooth connection returns, and when Favorites
 is opened (a lost result or a failed outbox leaves the entry unsent, not lost). Several adds in a
-row therefore cost no flash write and one message in flight at a time.
+row therefore cost no flash write and keep one message in flight at a time.
 
 **`FAV_LIST` handling.** The received list replaces the RAM entries (at most the platform's
 limit). `CHANGED` entries the phone has not confirmed are applied on top of it again; confirmed
 ones are in the list by then. If the list differs from what keys 14 and 15 hold, they are
-written (a key the shorter list no longer needs is deleted), else nothing is written. "Differs" is decided by a 32-bit FNV-1a checksum and the length of the
-stored list, kept in RAM from the last read or write, so no copy of the stored list is held on the
+written (a key the shorter list no longer needs is deleted), else nothing is written. "Differs"
+is decided by a 32-bit FNV-1a checksum and the length of the stored list, kept in RAM from the last read or write, so no copy of the stored list is held on the
 2 KB stack. If Favorites is open, the position of the shown object is found again and the
 selection clamped, and an empty list shows the empty state.
 
@@ -166,12 +166,12 @@ in `wscript`).
     then the object's index) or Name (2: case-insensitive by the label the page shows, ties in
     catalog order). The stored list always stays in the order added; the sorted *view* is derived
     from it. The page's list and the `FAV_LIST` the watch receives are both the view, so a watch
-    that shows the first 50 shows the first 50 of the view, and objects added from the watch or the
+    with a limit of 50 shows the first 50 of the view, and objects added from the watch or the
     page land in their sorted place.
-  * The page returns the boxes in view order, as it was opened (the old sort order, whatever the same save
-    changes it to), so PKJS maps them to entries through that
-    view and applies them only if their count equals the list's, otherwise it logs and ignores them
-    (the list changed while the page was open).
+  * The page returns the boxes in view order as it was opened (the old sort order, even if the same
+    save changes it), so PKJS maps them to entries through that view. It applies them only if their
+    count equals the list's, otherwise it logs and ignores them (the list changed while the page
+    was open).
   * **Add from catalog** (a bulk editor, no round trip to the phone): a catalog select ("None" plus
     each built-in catalog; Favorites is not in the index), one object select per catalog (element
     ID `favorites-add-<id>`, "ID name" labels, name only for the Solar System, value the object's

@@ -7,9 +7,9 @@
 `src/pkjs/config.js` defines the Clay layout and help text; `src/pkjs/index.js` instantiates Clay,
 provides saved values and the last phone GPS fix, opens the generated URL in the Pebble mobile app,
 and handles the returned `webviewclosed` response. Changes are applied after the user presses
-**Save**. PKJS validates the submitted values, persists them to `localStorage`, and sends changed
-watch settings via AppMessage. Invalid values are logged and ignored. Phone-only location fields
-remain in `localStorage`; watch-relevant settings are also persisted by the C app.
+**Save**. PKJS validates the submitted values, persists them to `localStorage` and sends changed
+watch settings via AppMessage. Invalid values are logged and ignored. Phone-only fields (such as
+the manual location) stay in `localStorage`; the C app also persists watch-relevant settings.
 
 | Section | Setting | Type | Default |
 |---|---|---|---|
@@ -48,8 +48,9 @@ remain in `localStorage`; watch-relevant settings are also persisted by the C ap
 Section order: Catalogs, Favorites, Filters, Display, Backlight, Location, Advanced, Save, About. The page
 script (`settingsPageScript`, which receives its data through `clayConfig.meta.userData`) shows or
 hides dependent items by id, following the `REVEALED_BY` table (toggle message key, item ids, and
-whether they show while it is on or off; `{toggle: 'SATELLITES', ids: ['satellite-ids', 'satellite-status']}` is the satellite entry), with `item.show()` and `item.hide()` after the page is
-built and whenever a toggle changes. Hidden items remain in the page, so Clay still serializes and saves their
+whether they show while it is on or off; `{toggle: 'SATELLITES', ids: ['satellite-ids', 'satellite-status']}`
+is the satellite entry), with `item.show()` and `item.hide()` after the page is built and whenever
+a toggle changes. Hidden items remain in the page, so Clay still serializes and saves their
 values. The three satellite items exist only for a watch in `SATELLITE_PLATFORMS`
 (`src/pkjs/index.js`); the status text is built when the page opens, which also starts a fetch of
 due elements (§8.8).
@@ -60,16 +61,14 @@ later release follows its header default. When saved settings exist (the current
 `astroslop.settings.v1`) but have no `catalogs` field, PKJS records only the five catalogs of the
 v0.6.1 registry (`LEGACY_CATALOG_IDS` in `src/pkjs/index.js`, the same fixed IDs as
 `s_legacy_ids` on the watch; a test checks both against the builder) as shown and saves. Any
-other catalog, such as Caldwell, follows its header default. A new install uses the header
-defaults.
+other catalog, such as Caldwell, follows its header default, as does a new install.
 PKJS sends the hidden IDs (`CFG_HIDDEN_CATALOGS`) with the settings when the watch app starts and
 when a save changes the choices.
 
-The defaults point at the Royal Observatory Greenwich (Airy Transit Circle). The manual-location
-fields are kept in phone `localStorage`. PKJS turns them into a `LOCATION` message, so the watch
-does not need to know about manual mode beyond a "manual" source flag. The last successful phone
-GPS fix is also cached in phone `localStorage` for the settings page's "Use last phone GPS fix"
-button.
+The default manual location is the Royal Observatory Greenwich (Airy Transit Circle). The
+manual-location fields are kept in phone `localStorage`. PKJS turns them into a `LOCATION` message,
+so the watch needs to know about manual mode only through the "manual" source flag. The last
+successful phone GPS fix is also cached in `localStorage` for the "Use last phone GPS fix" button.
 
 ## 10.2 AppMessage keys (`package.json → messageKeys`)
 
@@ -103,7 +102,7 @@ button.
 | | `CFG_FILTER_LISTS` | uint8 | 0/1, "Apply filters to Favorites" (§8.6) |
 | | `CFG_PASS_ALERTS` | uint8 | 0/1, "Vibrate for satellite passes" (§7.12); default 1 |
 
-The inbox and outbox are opened with 512 and 64 bytes, respectively.
+The inbox and outbox are opened with 512 and 64 bytes.
 
 ## 10.3 Persistent storage (watch)
 
@@ -132,7 +131,7 @@ if they differ, `show_filter_banner()` clears `FILTER_NOTICE_ACK` only when a no
 the phone-catalog cache writes nothing for a directory or catalog whose checksum matches
 (`selection_forget` deletes a key only if it exists), and
 Favorites writes keys 14 and 15 only when a received list differs from the stored one (compared
-by a checksum kept in RAM) and key 16 once at exit.
-(`location.c` still writes the fix on each update and is left as it is.)
+by a checksum kept in RAM) and key 16 once at exit. The exception is `location.c`, which writes the
+fix on each update.
 
 The flashlight state is **not** persisted. Every launch starts with the flashlight off.

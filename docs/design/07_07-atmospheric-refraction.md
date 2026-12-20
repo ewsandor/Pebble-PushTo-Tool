@@ -24,20 +24,20 @@ for local conditions by `P/1010 × 283/(273 + T)` [Meeus Ch. 16, p. 107]:
     (great-circle, haversine on a 6371 km sphere). With no match, a missing reading or an error
     from either source, PKJS sends `WX_CLEAR`. It picks again when either source updates, after
     each GPS fix and when the manual coordinates change; switching between GPS and manual
-    resubscribes. A web weather service for the exact coordinates was not used: it would need
+    resubscribes. A web weather service for the exact coordinates is not used: it would need
     another `Internet` domain and a third-party dependency.
   * **Refresh.** The weather plugin decides how often it sends updates (its
     `suggestedRefreshIntervalSec`); the SDK gives the subscriber no interval or force-refresh
-    control. PKJS also unsubscribes and subscribes again at every location request (launch, hourly
-    and long-press Down, §6.4), which gives the plugin a chance to send newer data.
+    control. PKJS unsubscribes and resubscribes at every location request (launch, hourly and
+    long-press Down, §6.4), which gives the plugin a chance to send newer data.
   * **Expiry.** `WX_EXPIRES` is the update's `validUntilMs` converted to UTC seconds. If the update
     has no `validUntilMs`, PKJS uses the time of receipt plus 3 hours. The watch drops the reading
     once the watch clock passes `WX_EXPIRES`.
   Turning the option on first checks and, if needed, requests the `Location` permission that guards
-  the source (§3.5). If the permission is missing or not yet granted, the source is unavailable, a
-  read fails, or the reading has expired, refraction uses 10°C and the status bar shows
-  no temperature. The weather source is part of the SDK's
-  Plugins (Preview), so it requires plugins to be turned on in the Pebble mobile app.
+  the source (§3.5). If the permission is not granted, the source is unavailable, a read fails or
+  the reading has expired, refraction uses 10°C and the status bar shows no temperature. The
+  weather source is part of the SDK's Plugins (Preview), so plugins must be turned on in the Pebble
+  mobile app.
 
-Refraction is applied only for apparent altitudes above −1°. Below that, the object is not visible
+Refraction is applied only for apparent altitudes above −1°. Below that the object is not visible,
 and the uncorrected value is shown. It can be turned off under Advanced (AST-8).

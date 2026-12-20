@@ -2,7 +2,7 @@
 
 # 3. Platform Constraints
 
-Constraints are based on SDK 4.44 documentation, platform definitions, build flags and emulator
+Constraints come from the SDK 4.44 documentation, platform definitions, build flags and emulator
 probe builds.
 
 | Platform | Display | Shape | Colors | App RAM (code + heap) | Backlight | Support |
@@ -21,8 +21,8 @@ probe builds.
   flint, emery and gabbro is not used. Forcing FPU flags would depend on undocumented firmware
   behavior, and these FPUs are single-precision only.
 * `libm` is linked by default. Double-precision `sin`, `cos`, `tan`, `asin`, `acos`, `atan2`,
-  `fmod`, `sqrt` and `floor`, including the soft-float routines, were estimated at **about 14 KB**
-  of code. The implemented app's complete measured footprint is substantially larger; see §12.2.
+  `fmod`, `sqrt` and `floor`, including the soft-float routines, are about **14 KB** of code
+  (estimate). The app's complete measured footprint is in §12.2.
 * The SDK trig lookups were measured on the emulator against double-precision `libm`:
 
   | Function | Max error |
@@ -33,16 +33,16 @@ probe builds.
 
   A 0.1° display needs a computational error below 0.05°, so the lookups are not used (D-1). They
   would not save meaningful power either: about 17 µs per tick with `libm`.
-* The astronomy core therefore uses double-precision soft-float math. Since issue #120 it links
-  no `libm` function on any platform: `src/c/astro/astro_math.[ch]` is the only home of math
-  functions (§12.2). The caching pipeline (§7.1) keeps the CPU cost negligible, and no work is
+* The astronomy core therefore uses double-precision soft-float math and links no `libm`
+  function on any platform: `src/c/astro/astro_math.[ch]` is the only home of math functions
+  (§12.2). The caching pipeline (§7.1) keeps the CPU cost negligible, and no work is
   offloaded to the phone.
 
 ## 3.2 ⚠️ Aplite not supported (PLT-3)
 
 Aplite has 24 KB for code and heap and is not in `targetPlatforms`. Basalt, chalk and diorite are
-supported, but their measured remaining heap is limited; see §12.2. Their inclusion does not
-change the required emery, flint or gabbro targets.
+supported, but their remaining heap is limited (§12.2). They do not change the required emery,
+flint or gabbro targets.
 
 ## 3.3 ⚠️ Backlight (UX-4, UX-5, UX-11)
 
@@ -51,8 +51,8 @@ change the required emery, flint or gabbro targets.
 * The Light API (`light_enable_interaction`, `light_enable`, `light_set_color_rgb888`,
   `light_set_system_color`) has **no brightness control and cannot suppress the backlight**. On
   white-LED models only the system settings can disable or dim it.
-* On emery the tint is **Red** (default) or **System**. The tint code is compiled only for `PBL_RGB_BACKLIGHT`, and the settings
-  page shows the tint only for emery.
+* On emery the tint is **Red** (default) or **System**. The tint code is compiled only for
+  `PBL_RGB_BACKLIGHT`, and the settings page shows the tint only for emery.
 * The flashlight (§6.8) uses `light_enable()` with an `AppTimer` and works on every platform. On
   non-emery models it is white, which affects dark adaptation, so it is disabled by default there.
   The app always calls `light_enable(false)` when it exits.
@@ -86,16 +86,16 @@ change the required emery, flint or gabbro targets.
   ]
   ```
 
-  * **Internet (satellites, #106).** Without `Internet` the phone cannot send anything out, so the
+  * **Internet (satellites).** Without `Internet` the phone cannot send anything out, so the
     app uses it only when the user turns on **Satellites** (emery and gabbro, §10.1). Each request
     carries a NORAD number only, never the location. Before a fetch batch PKJS calls
     `Pebble.permissions.query('Internet/celestrak.org')` when the API exists: `denied` makes no
     request (the settings page says "internet access off in the Pebble app"); `granted`,
     `prompt` and a missing API attempt the request, and a network or permission failure is a
     temporary failure that keeps the cached elements (§8.8). Declaring `Internet` may change how
-    the Pebble mobile app treats `Location`: it can no longer assume that the app is offline, so
-    the install-time prompt and the wording of the Location permission may differ. This has not
-    been checked on a real phone.
+    the Pebble mobile app treats `Location`, because it can no longer assume that the app is
+    offline: the install-time prompt and the wording of the Location permission may differ. This
+    is unverified on a real phone.
   * Until the user answers a permission request, `getCurrentPosition` fails with
     `PERMISSION_DENIED`. The app treats this as temporary and retries (§6.4).
     `Pebble.permissions.query()` distinguishes "prompt" from "denied", and only "denied" is shown
@@ -103,18 +103,16 @@ change the required emery, flint or gabbro targets.
   * Emulator testing: `pebble emu-permission Location --deny/--grant/--reset`.
   * **Weather permission and plugin.** The optional "Use local weather" setting subscribes to
     `weather/location` and `preferences/weather_location` through `Pebble.subscribeToSource`
-    and picks the weather location for the observer (§7.7). Both sources need `Location`. This is separate from standard
-    phone geolocation and depends on the Plugins preview being available and enabled. If the
-    subscription API or permission is unavailable, no temperature is shown and refraction uses
-    10°C. Invalid or expired readings are also discarded. Standard
-    `navigator.geolocation.getCurrentPosition` remains the location mechanism; weather-plugin
-    availability does not determine whether that API exists.
+    and picks the weather location for the observer (§7.7). Both sources need `Location`. This is
+    separate from standard phone geolocation and depends on the Plugins preview being available
+    and enabled. If the subscription API or permission is unavailable, or a reading is invalid or
+    expired, no temperature is shown and refraction uses 10°C. Standard
+    `navigator.geolocation.getCurrentPosition` remains the location mechanism.
   * **Manual location (LOC-4, LOC-5).** No map picker is implemented. Editable latitude, longitude
     and elevation are stored in PKJS `localStorage`; a button can copy the last saved phone GPS fix
     into the fields. The page shows the stored `manual` flag inverted, as **Use phone GPS** (page
     key `USE_GPS`, on by default), so saved settings need no migration.
-  * **Settings page (UX-9).** The implementation uses `@rebble/clay` 1.1.0, following the later
-    decision to use Clay. `package.json` declares the configurable capability, not a `configPage`.
+  * **Settings page (UX-9).** The app uses `@rebble/clay` 1.1.0. `package.json` declares the configurable capability, not a `configPage`.
     `src/pkjs/index.js` handles `showConfiguration`, builds the layout from `src/pkjs/config.js`,
     opens it with `Pebble.openURL(clay.generateUrl())`, then reads the response on `webviewclosed`.
     The page has a **Save** action. PKJS validates and stores values in `localStorage`, sends

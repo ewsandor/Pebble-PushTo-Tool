@@ -17,21 +17,21 @@ and already says the type: a galaxy named with "galax", a planetary nebula with 
 globular cluster with "globular", a nebula with "nebula", or any named `other` object. All other
 objects keep the type line (open clusters, "Ring Nebula", "Hercules Cluster", "Eagle Nebula",
 "Centaurus A"). `TYPE_SHOWN_OVERRIDES` forces a show or hide for one ID. Messier: 29 named
-objects hide the type, 32 show it; RASC Finest NGC 22 and 28; Caldwell 32 and 30. The watch prints the type label
-itself where it is useful and the catalog does not hide it (§9.2, §9.3). Brightest Stars hides
+objects hide the type and 32 show it; RASC Finest NGC 22 and 28; Caldwell 32 and 30. The watch
+prints the type label itself where the catalog does not hide it (§9.2, §9.3). Brightest Stars hides
 `star`, Solar System hides `planet`, `moon` and `star`, and IAU Constellations hides
 `constellation` (`# hide_types:`, §8.2).
 
 Position precision of these sources is ample for the display. BSC5 J2000 positions are given to
 0.1 s in RA and 1″ in Dec (≤ 0.0005°). The HEASARC Messier positions are rounded to about 1′
-(≈ 0.02°), which is smaller than most of the objects themselves. If finer centers are wanted for
-the 0.01° mode, `tools/fetch` can take them from SIMBAD (CDS).
+(≈ 0.02°), smaller than most of the objects themselves. Finer centers for the 0.01° mode can be
+taken from SIMBAD (CDS) by the `tools/fetch/` scripts.
 
-HEASARC renamed the NGC 2000.0 `object_type` column to `source_type` (codes such as `Gx`, `OC`,
-`Pl`, `C+N`); `tools/fetch_catalogs.py` maps them in one helper, with per-object type overrides
-for the `C+N` objects. HEASARC's table has since been revised (corrected positions; its
-magnitudes mix visual and photographic values), which is why the magnitude rule above exists.
+The HEASARC NGC 2000.0 table gives the object type in a `source_type` column (codes such as `Gx`,
+`OC`, `Pl`, `C+N`); `tools/fetch_catalogs.py` maps them in one helper, with per-object type
+overrides for the `C+N` objects. Its magnitudes mix visual and photographic values, which is why
+the magnitude rule above exists.
 
-The `tools/fetch/` scripts document exactly how each CSV was derived (queries, filters, merges), so
-the data is reproducible and can be refreshed. The generated CSVs are committed, so a normal build
+The `tools/fetch/` scripts document how each CSV is derived (queries, filters, merges), so the
+data is reproducible and can be refreshed. The generated CSVs are committed, so a normal build
 needs no network access.

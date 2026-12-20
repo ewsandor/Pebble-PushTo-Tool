@@ -2,9 +2,8 @@
 
 # 2. Requirements
 
-Requirement status indicates current implementation: ✅ implemented, ⚠️ implemented with a
-limitation or partial deviation, 🔮 future. The tables record the current state; the approved
-design intent is retained where it differs.
+Status: ✅ implemented, ⚠️ implemented with a limitation or partial deviation, 🔮 future.
+Where the implementation differs from the approved intent, the Status column records the difference.
 
 ## 2.1 Platform
 
@@ -81,16 +80,17 @@ design intent is retained where it differs.
 | UX-6 | Down = next object, Up = previous object, Select = next catalog | ✅ | §9.9 |
 | UX-7 | On a change of object or catalog, briefly show the catalog title and the selected object's ID and name in large text (can be turned off) | ✅ | §9.3 |
 | UX-8 | Filters set on the phone: minimum elevation and faintest magnitude | ✅ | §8.6 |
-| UX-9 | Configure the app in the Pebble mobile app, with an "Advanced" section | ⚠️ implemented with Clay and an explicit Save action, not the proposed bundled `configPage` | §3.5, §10.1 |
+| UX-9 | Configure the app in the Pebble mobile app, with an "Advanced" section | ⚠️ implemented with Clay and an explicit Save action, not a bundled `configPage` | §3.5, §10.1 |
 | UX-10 | en_US by default; use a localization mechanism | ⚠️ English string lookup exists; SDK locale-framework integration and additional locales are not implemented | §11 |
-| UX-11 | Long-press Select toggles a configurable timed flashlight (1, 2, 5 or 10 min; default 5 min). Enabled by default on emery, disabled elsewhere. | ✅ white light on non-emery models | §6.8, §9.9 |
+| UX-11 | Long-press Select toggles a configurable timed flashlight (1, 2, 5 or 10 min; default 5 min). Enabled by default on emery, disabled elsewhere | ✅ white light on non-emery models | §6.8, §9.9 |
+
 ## 2.7 Non-functional (in priority order)
 
 | ID | Requirement | How it is addressed |
 |---|---|---|
 | NFR-1 | Stable | Host unit tests for the astronomy core; bounded resource reads; no dynamic allocation in hot paths; versioned persisted structs |
 | NFR-2 | Maintainable, extendable and modular | Separate UI, services, catalog, ephemeris and portable astronomy modules; orchestration remains in `src/c/pebble_pushto_tool.c` |
-| NFR-3 | Human-readable code | Descriptive names and SDK `prv_`/`s_` conventions; not all proposed Doxygen headers were added |
+| NFR-3 | Human-readable code | Descriptive names; `prv_`/`s_` naming conventions; Doxygen headers cover the astronomy core |
 | NFR-4 | Well documented | This document, header documentation, README and CREDITS |
 | NFR-5 | Minimal | No background worker, timeline or AppGlance; Clay is used for the configuration UI |
 | NFR-6 | Use standard Pebble infrastructure | AppMessage, PebbleKit JS geolocation, persistent storage and Light API |

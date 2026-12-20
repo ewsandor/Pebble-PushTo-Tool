@@ -49,11 +49,10 @@ flowchart LR
 
 ## 5.2 Watch module architecture (layered)
 
-The implementation has distinct UI, service, catalog and astronomy modules, but the original
-separate application-controller, layout, banner-layer, resource-reader and provider modules were
-not created. `src/c/pebble_pushto_tool.c` coordinates app state, navigation, timers,
-calculations and service callbacks. The astronomy files are portable C and do not
-include `pebble.h`.
+The app has distinct UI, service, catalog and astronomy modules. `src/c/pebble_pushto_tool.c`
+coordinates app state, navigation, timers, calculations and service callbacks; there are no
+separate controller, layout, banner, resource-reader or provider modules. The astronomy files
+are portable C and do not include `pebble.h`.
 
 ```
 ┌───────────────────────────────────────────────────────────────────┐
@@ -145,9 +144,9 @@ Pebble-PushTo-Tool/
   this.
 * No heap allocation in `astro/`. The app allocates only at window load.
 * Logging goes through `ASTRO_LOG` and `ASTRO_LOG_CODE` (`src/c/logging.h`). Debug builds print
-  every message, errors with the prefix `ASTRO_ERROR`, without the file name and line (`pebble
-  logs` shows `:0>`); a module can opt back in with `#define ASTRO_LOG_FILE_LINE` before it
-  includes the header. Release builds print only errors and drop their text: `ASTRO_ERROR`, or
+  every message (errors with the prefix `ASTRO_ERROR`) without the file name and line (`pebble
+  logs` shows `:0>`); a module can opt in with `#define ASTRO_LOG_FILE_LINE` before it includes
+  the header. Release builds print only errors and drop their text: `ASTRO_ERROR`, or
   `ASTRO_ERROR <code>` for `ASTRO_LOG_CODE` (an AppMessage, dictionary or persist result), after
   the SDK's `file.c:line`, which identifies the call. Every message text in `src/c` is unique
   (`test/tools/test_log_messages.py`), so a debug line names its call site. The emulator runner

@@ -10,7 +10,7 @@
 | Pebble tool | 5.2.0 | — (tooling, not shipped) | CLI |
 | arm-none-eabi GCC + newlib | bundled with SDK | GPL (compiler, not shipped) / BSD-style (newlib) | Compiler, C library (no `libm`, §12.2) |
 | fdlibm 5.3 (`e_sqrt.c`, `e_atan2.c`, `s_atan.c`) | ported into `astro_math.c` | Sun Microsystems notice ([LICENSES/fdlibm.txt](../../LICENSES/fdlibm.txt)) | `astro_sqrt`, `astro_atan2` |
-| Python 3 (stdlib only) | ≥ 3.8 | PSF | Build-time catalog and ephemeris tools |
+| Python 3 (stdlib only) | 3.10–3.13 | PSF | Build-time catalog and ephemeris tools |
 | Host GCC/Clang | any C99 | — | Host unit tests (not shipped) |
 
 `@rebble/clay` 1.1.0 is a PKJS dependency used to generate the mobile settings page. The watch
@@ -32,18 +32,17 @@ application has no third-party runtime library.
 | Constellation centers | IAU boundaries, digitized by Davenhall & Leggett, CDS VizieR VI/49 |
 | Cross-checks | SIMBAD at CDS; NASA/JPL Horizons test vectors |
 | Satellite orbital elements | CelesTrak (celestrak.org), GP data from the US Space Force 18th Space Defense Squadron, downloaded on the phone at the user's request (§3.5, §8.8) |
-| Satellite reference trajectories | NASA/JPL Horizons (ISS -125544, HST -48; TLE-based trajectories) for the SGP4 element-age error model (§7.11); element sets from CelesTrak |
+| Satellite reference trajectories | NASA/JPL Horizons (ISS -125544, HST -48) for the SGP4 element-age error model (§7.11); element sets from CelesTrak |
 | Time | IERS leap-second notices; Espenak–Meeus ΔT polynomial |
 | Optional weather | User's Pebble mobile app weather plugin |
 | Status icons | PebbleOS and Rebble icons from Pebble iconography |
 | Settings UI | Clay for Pebble (`@rebble/clay`) |
 
-The phone About page acknowledges bundled data sources and states: "Catalog data are for personal
-and scientific use only; review each source's terms." Catalog source text and stated terms are
-generated from metadata in the registered CSV files.
+The phone About page acknowledges the bundled data sources and states: "Catalog data are for personal
+and scientific use only; review each source's terms." Source text and terms are generated from
+metadata in the registered CSV files.
 
 ## 13.3 Code and credits
 
 The application code is MIT-licensed. Source acknowledgements are shown in the phone settings and
-in `CREDITS.md`. `astro_sqrt` and `astro_atan2` in `src/c/astro/astro_math.c` are ports of fdlibm
-and keep its Sun Microsystems notice (`LICENSES/fdlibm.txt`).
+in `CREDITS.md`. The fdlibm ports (§13.1) keep the Sun Microsystems notice (`LICENSES/fdlibm.txt`).

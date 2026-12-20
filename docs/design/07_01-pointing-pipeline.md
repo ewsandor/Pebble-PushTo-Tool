@@ -2,16 +2,17 @@
 
 # 7.1 Pointing pipeline (two-rate)
 
-The expensive part, the apparent RA/Dec, changes slowly. The app coordinator caches the selected
-object's apparent position and uses a separate 14-entry solar-system cache (48 B entries, doubles
-as computed, so a cache hit is bit-identical to the calculation; §7.9). After a Solar System
-selection settles, an idle prefetch computes the positions of the next and previous catalog
-entries (raw neighbours, filters not applied) into that cache, one per timer callback, so the next
-single step is normally a cache hit. It starts 300 ms after the selection (100 ms without
-animations) and waits (40 ms retries, computing nothing) during a screen transition, while the
-rise/set job is still running, during a pending or `...` step and while a button is held. It runs
-once per selection and stops quietly on any failure. The app recomputes
-horizontal coordinates at the adaptive refresh interval (§6.2):
+The apparent RA/Dec is the expensive part and changes slowly, so the app coordinator caches it for
+the selected object. A separate 14-entry solar-system cache (48 B entries, doubles as computed, so
+a cache hit is bit-identical to the calculation; §7.9) supports prefetch. After a Solar System
+selection settles, an idle prefetch computes the next and previous catalog entries (raw
+neighbours, filters not applied) into that cache, one per timer callback, so the next single step
+is normally a cache hit. It starts 300 ms after the selection (100 ms without animations). It
+retries every 40 ms, computing nothing, during a screen transition, while the rise/set job is
+running, during a pending or `...` step and while a button is held. It runs once per selection and
+stops quietly on any failure.
+
+The app recomputes horizontal coordinates at the adaptive refresh interval (§6.2):
 
 ```mermaid
 flowchart TB
@@ -36,6 +37,6 @@ flowchart TB
 | Sun, planets, Pluto, minor planets | 60 s | Sun ≈ 0.0007°; fastest planet (Mercury) < 0.0015° |
 | Moon | 10 s | ≈ 0.0015° |
 
-Selecting a different catalog object changes the current position cache. Observer changes do not
-invalidate geocentric RA/Dec because observer parallax and horizontal coordinates are applied
+Selecting a different catalog object replaces the cached position. Observer changes do not
+invalidate geocentric RA/Dec, because observer parallax and horizontal coordinates are applied
 afterward.

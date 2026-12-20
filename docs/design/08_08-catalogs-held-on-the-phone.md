@@ -1,25 +1,25 @@
 [Design index](../DESIGN.md) · [§8 Catalog System](08_00-catalog-system.md)
 
-# 8.8 Catalogs held on the phone (issue #101)
+# 8.8 Catalogs held on the phone
 
-Catalogs from the phone (a custom list, satellite elements) use IDs 0x8000 to 0xFFFF and
-the same version-3 blob as one pack entry (§8.3: 20-byte header with `hidden_types`, record
-flag bit 0, BodyRecord type byte); built-in IDs stop at 0x7FFF, so the two never collide.
-Built-in catalogs stay in the resource pack, and #101 itself did not change the pack format
-(`PACK_VERSION` 3 is the object-type change of §8.3). The watch keeps
-the phone's catalogs in persist storage and reads them through the same `Catalog` API.
+Catalogs from the phone (a custom list, satellite elements) use IDs 0x8000 to 0xFFFF and the
+same version-3 blob as one pack entry (§8.3: 20-byte header with `hidden_types`, record flag
+bit 0, BodyRecord type byte). Built-in IDs stop at 0x7FFF, so the two never collide. Built-in
+catalogs stay in the resource pack. The watch keeps the phone's catalogs in persist storage and
+reads them through the same `Catalog` API.
+
 **Platforms: emery and gabbro only.** The code costs 4.7 KB on flint (§12.2), which does not fit
-(the debug build no longer links and the release build falls under the heap gate), so flint,
+(the debug build does not link and the release build falls under the heap gate), so flint,
 basalt, chalk and diorite hold no phone catalogs. `PHONE_CATALOG_PLATFORMS` in `wscript` defines
 `CATALOG_PHONE` for emery and gabbro, as `SATELLITE_PLATFORMS` does for `ASTRO_SATELLITES`. App
 code asks `catalog_phone_supported()` (a constant in `catalog.h`), never the macro, so the
-compiler drops the loading, "Phone needed" and transfer code elsewhere; `catalog_cache.c` and
-`catalog_sync.c` compile to empty stubs without the macro. There, `catalog_count()`,
-`catalog_entry()`, `catalog_find()` and `catalog_open()` behave as before #101 and the `CAT_*`
-messages are ignored. The phone side (`src/pkjs/index.js`, `PHONE_CATALOG_PLATFORMS`, checked
-against `wscript` in `test/pkjs/companion.test.js`) sends no directory and no catalog to a
-watch whose `Pebble.getActiveWatchInfo().platform` is not listed. The list of favorites that the
-64 KB platforms keep is a separate, much smaller mechanism (§8.9, #7); it uses none of this cache.
+compiler drops the loading, "Phone needed" and transfer code elsewhere. Without the macro,
+`catalog_cache.c` and `catalog_sync.c` compile to empty stubs, `catalog_count()`,
+`catalog_entry()`, `catalog_find()` and `catalog_open()` serve built-in catalogs only, and the
+`CAT_*` messages are ignored. The phone side (`src/pkjs/index.js`, `PHONE_CATALOG_PLATFORMS`,
+checked against `wscript` in `test/pkjs/companion.test.js`) sends no directory and no catalog to
+a watch whose `Pebble.getActiveWatchInfo().platform` is not listed. The favorites list that the
+64 KB platforms keep is a separate, much smaller mechanism (§8.9) and uses none of this cache.
 
 Code: `src/c/catalog/catalog_cache.c` (persist cache and directory), `catalog_sync.c`
 (AppMessage protocol), `catalog.c` (one read function selected by `Catalog.source`);
@@ -28,7 +28,7 @@ Code: `src/c/catalog/catalog_cache.c` (persist cache and directory), `catalog_sy
 **Directory.** The phone sends a directory (`CAT_DIRECTORY`) at start and whenever it changes:
 `[count u8]` then up to 8 packed 44-byte entries: `id u16, provider u8, flags u8, length[2] u32,
 checksum[2] u32, short_title[24]`. The second length and checksum belong to an optional second
-blob per catalog (satellite elements, below). The watch accepts
+blob per catalog (see Satellite elements). The watch accepts
 a directory only if the ID is at least 0x8000 and unique, the provider is 0 to 2 (2, satellite,
 only when `astro_satellites_supported()`), the first length is not 0, and the size matches the
 count; otherwise it is dropped whole. It writes only the entries that differ from the stored ones.
@@ -42,12 +42,12 @@ header at `0x20100 + s * 0x400` with chunk `i` of blob `b` at `header + 1 + b * 
 and each blob's length and checksum; chunks are 128 bytes. A slot is used only if its complete
 bit is set. The write order is: header with the bit clear, chunks, read-back of the stored
 chunks against the FNV-1a 32 checksum, then the header with the bit set. A transfer cut off at any
-point, a flipped bit or a missing chunk therefore never opens: at start `catalog_cache_init()`
+point, a flipped bit or a missing chunk therefore never opens. At start `catalog_cache_init()`
 verifies each complete blob once and keeps the result in a RAM bitmap, and a catalog whose slot is
-incomplete counts as not cached. Slots: 4 (`CATALOG_CACHE_SLOTS`); a new catalog replaces a free slot, else the least recently used
-(the stamp is bumped on each open). A catalog that does not fit (blob lengths over
-`CATALOG_CACHE_CHUNKS` = 128 chunks of one slot, 16 KB) is refused
-at `CAT_BEGIN`, before anything is written or deleted, with status `TOO_LARGE`. Removing a
+incomplete counts as not cached. There are 4 slots (`CATALOG_CACHE_SLOTS`); a new catalog replaces a free slot, else the least
+recently used (the stamp is bumped on each open), so the open catalog's slot is never replaced.
+A catalog that does not fit (blob lengths over `CATALOG_CACHE_CHUNKS` = 128 chunks of one slot,
+16 KB) is refused at `CAT_BEGIN`, before anything is written or deleted, with status `TOO_LARGE`. Removing a
 catalog from the directory leaves its slot until it is replaced.
 
 **Reading.** `catalog_cache_read()` reads through one static 128-byte chunk buffer: no stack
@@ -64,8 +64,7 @@ writes nothing). On success the catalog opens. If the phone is not connected or 
 (5 s of silence), a stale copy opens with a "May be out of date" banner and a missing one shows
 "Phone needed" ("Catalog too large" or "Catalog unavailable" if the watch or phone refused).
 If the open catalog is removed from the directory the first shown catalog opens. All strings are
-in `services/l10n`. With four slots the most recently used slot, the open catalog's, is never
-replaced.
+in `services/l10n`.
 
 **Protocol** (stop-and-wait; byte arrays are little-endian; a chunk plus its 2-byte sequence fits
 the 512-byte inbox): the watch sends `CAT_REQUEST` `[id u16, blob mask u8]`; the phone answers with
@@ -80,13 +79,12 @@ ack, up to 3 tries; a repeated chunk or END is acknowledged without a second wri
 7 unavailable, 8 timeout (watch only). `CAT_DELETE` `[id u16]` removes a cached copy.
 
 **Phone side.** `catalog_blob.js` turns a catalog CSV into the builder's version-3 bytes (including `# hide_types:`,
-`hide_type` and the Solar System `type` column)
-(`test/pkjs/catalog_blob.test.js` compares them with `tools/build_catalogs.py` on a fixture and
-five built-in catalogs). `catalog_phone.js` keeps the catalogs in localStorage, sends the
+`hide_type` and the Solar System `type` column); `test/pkjs/catalog_blob.test.js` compares them
+with `tools/build_catalogs.py` on a fixture and five built-in catalogs. `catalog_phone.js` keeps the catalogs in localStorage, sends the
 directory on ready and when it changes, and runs the transfers through the send queue in
 `index.js`. A settings-page response holding `{"phoneCatalogs": [{"id", "csv"}], "mute": bool}`
 replaces the stored catalogs (test hook; the settings page never produces one; `mute` makes the
-phone ignore requests). Nothing in the app lets a user add a CSV phone catalog yet.
+phone ignore requests). No app feature lets a user add a CSV phone catalog yet.
 
 **List changes and the default object.** `catalog_cache_begin` for blob 0 of a slot whose blob 0 is
 complete and whose checksum differs from the new one calls `selection_forget(id)` once the new
@@ -94,7 +92,7 @@ header is written: from that point the old list is gone even if the transfer is 
 fetch, a repeat of the same checksum and a transfer after an incomplete copy forget nothing (there
 is no old list to compare). `test/astro/test_catalog_cache.c` covers it.
 
-**Satellite elements (phone, #106).** `src/pkjs/satellites.js` owns the satellite catalog `0xFFF0`
+**Satellite elements (phone).** `src/pkjs/satellites.js` owns the satellite catalog `0xFFF0`
 (provider 2, flags 7: `BYPASS_FILTERS | FAST_MOVER | HIDDEN_BY_DEFAULT`) and installs it in
 `catalog_phone.js` (`setSatellite`, `removeSatellite`) only while the **Satellites** setting is on
 and the watch is an emery or gabbro (`SATELLITE_PLATFORMS` in `src/pkjs/index.js`, checked against
@@ -112,7 +110,7 @@ the list. A satellite is due when it has no elements or they were fetched more t
 and its last attempt (success or failure) was more than 2 h ago. Validation: the answer's
 `NORAD_CAT_ID` equals the request; all numeric fields are finite; 0 <= e < 1; 0 <= inclination
 <= 180°; mean motion > 0 and at most 40 rev/day; |BSTAR| < 3e38 (periods of 225 min or more are
-accepted like any other: the watch uses SDP4 for them, §7.11.1; flags bit 1 marks them); the EPOCH is parsed by hand as UTC (never
+accepted like any other; the watch uses SDP4 for them, §7.11.1, and flags bit 1 marks them); the EPOCH is parsed by hand as UTC (never
 `new Date(text)`, which some engines read as local time); an epoch older than the cached one is
 ignored. HTTP 404 or "No GP data found" is `not_found`. Any failure keeps the cached elements.
 The name is the built-in short name of a default satellite, else the OMM `OBJECT_NAME` (at most 31
@@ -122,14 +120,14 @@ dropped. Tests: `test/pkjs/satellites.test.js`.
 
 *Defaults and list.* Fourteen satellites: ISS 25544, Tiangong 48274, Hubble 20580, AO-7 7530, FO-29
 24278, SO-50 27607, AO-73 39444, RS-44 44909, AO-91 43017, NOAA 20 43013, NOAA 21 54234, Meteor-M2 3
-57166 (checked against CelesTrak groups on 2026-12-12; NOAA 15, 18 and 19 are retired) and, since
-#125, the geosynchronous weather satellites GOES 18 51850 and GOES 19 60133 (the popular targets of
-amateur reception, and the app's examples of deep-space orbits). The user list holds up to 32 NORAD
+57166 (checked against CelesTrak groups on 2026-12-12; NOAA 15, 18 and 19 are retired) and the
+geosynchronous weather satellites GOES 18 51850 and GOES 19 60133 (popular targets of amateur
+reception, and the app's examples of deep-space orbits). The user list holds up to 32 NORAD
 numbers (§10.1). The default list applies only while the stored settings hold no `satelliteIds`:
 the phone saves its whole settings object (the list included) when the settings page is saved, so
-a customized list, and a list saved unchanged by an earlier version, keep what they hold and do
-not gain the two GOES; they are added by NORAD number (51850, 60133) or by clearing the field, which restores the
-defaults. The default names (`GOES 18`, `GOES 19`) apply wherever the numbers are listed.
+a customized list, or one saved unchanged by an earlier version, keeps what it holds and does
+not gain the two GOES. They are added by NORAD number (51850, 60133), or by clearing the field,
+which restores the defaults. The default names (`GOES 18`, `GOES 19`) apply wherever the numbers are listed.
 
 *Order.* The catalog is sorted by name, case-insensitive, then by NORAD number (`sortRows`); a
 satellite with no name yet (outside the defaults, before its first fetch) goes last, by NORAD
@@ -147,7 +145,7 @@ has elements. Fixed-point error: angles 4.2e-8°, e 5e-10, mean motion 5e-9 rev/
 changes only when the list or a name changes.
 
 *Transfer.* `CAT_REQUEST` mask bit 0 asks for blob 0 and bit 1 for blob 1 (both: blob 0 first; bit 2 is the
-refresh request of the next section, with no blob),
+refresh request, with no blob, see the watch side),
 each sent as `CAT_BEGIN/CHUNK/END` with its blob byte. A blob-1 request with no elements is
 answered `CAT_END [id, 1, 7, 0, 0]` (unavailable) and starts a fetch if one is due; the directory
 sent after that fetch makes the watch ask again. With elements, the cached blob 1 is sent however
@@ -155,7 +153,7 @@ old, and a refresh starts if due. The directory holds at most 8 entries: with th
 catalog present, stored CSV catalogs beyond the 7th are left out, and a CSV catalog may not use
 id 0xFFF0.
 
-**Satellite elements (watch, #106).**
+**Satellite elements (watch).**
 
 * Opening a catalog fetches blob 0 only. `catalog_dir_state` and `catalog_availability` judge
   freshness on blob 0 alone: a changed or missing blob 1 never makes a catalog stale ("May be out
@@ -177,14 +175,14 @@ id 0xFFF0.
   `catalog_apparent` with one static `AstroSgp4State`, rebuilt only when the 40-byte record
   changes (TT converted back to UTC with the constant offset of `astro_julian_tt`). Other
   platforms link no SGP4. `catalog_satellite_state` gives the display state: OK, NO_ELEMENTS (blob
-  1 missing or VALID clear, whatever the DEEP_SPACE bit: a 0.7.x flag-only record is "no elements"
-  and is requested again) or TOO_OLD (age above `astro_satellite_age_limit_days`, or
+  1 missing or VALID clear, whatever the DEEP_SPACE bit: a flag-only record from 0.7.x is "no
+  elements" and is requested again) or TOO_OLD (age above `astro_satellite_age_limit_days`, or
   `astro_satellite_deep_age_limit_days` for a period of 225 minutes or more, §7.9). A stored phone
   item with status `deep_space` (0.7.x, no elements) is due at once and is replaced by the next
   answer. Blob 1 is sent when any row has elements.
 * The app re-requests blob 1 when the phone reconnects and the selected satellite has no usable
   elements (`satellite_needs_elements`).
-* **Refresh triggers (#131).** Request mask bit 2 (0x04) asks the phone to fetch new elements
+* **Refresh triggers.** Request mask bit 2 (0x04) asks the phone to fetch new elements
   now. It names no blob, starts no transfer and gets no answer: new elements arrive as a changed
   directory (`catalog_sync_refresh_elements`). The watch sends it (a) once per object selection,
   when the satellite on the main screen has no elements or too old ones (`TOO_OLD`, `NO_ELEMENTS`):
@@ -203,22 +201,22 @@ id 0xFFF0.
   Internet permission still being asked) never reached it: the next trigger may repeat it after
   1 min (`NO_ANSWER_RETRY_MS`); the first fetch after enabling often ends this way. The first
   HTTP error other than 200 ends the batch and pauses every query for 2 h (4xx) or 15 min (5xx),
-  kept across restarts (`blockedUntil`). Not done: CSV and compressed answers (smaller than the
-  JSON used now), which the policy asks for.
+  kept across restarts (`blockedUntil`). Not implemented: CSV and compressed answers (smaller than
+  the JSON used), which the policy asks for.
 * Debug builds (`ASTRO_DEBUG`) log `SAT req 2` when a blob-1 request is sent, and
   `SAT <norad> age=<h.h>h req=<0|1> el=<deg.dd> az=<deg.dd>` once 1 s after an object change if
   blob 1 is present, and again after a blob-1 transfer ends OK (`req` = a request was sent since
   the object changed).
-* A satellite does not use the rise/set search (it treats an object as a fixed star at its current
-  geocentric place, which for a satellite printed "Circumpolar" or a false time): its event line is
+* A satellite does not use the rise/set search (which treats an object as a fixed star at its current
+  geocentric place and would print "Circumpolar" or a false time for a satellite): its event line is
   the next-pass search of §7.12, shown as AOS or LOS (§9.6).
 
-**Persist overhead (basalt emulator).** Measured when the 4 KB platforms were still planned:
-filling persist with 128 B keys next to the app's own keys stopped after 42 to 43 keys; 1-byte
-keys after 462; 44-byte keys after 107. That gives about 12 B per key and about 5.9 KB of space,
-more than the documented 4 KB. One slot of 20 chunks would have been 2,560 B of data plus 20 keys
-and a header (about 2.8 KB) and, with the directory (8 entries, about 0.5 KB), about 3.3 KB.
-Whether flint, emery and gabbro use the same page allocation was not checked; they have 1 MB.
+**Persist overhead (basalt emulator).** Filling persist with 128 B keys next to the app's own keys
+stopped after 42 to 43 keys; 1-byte keys after 462; 44-byte keys after 107. That is about 12 B
+per key and about 5.9 KB of space, more than the documented 4 KB. One 20-chunk slot (2,560 B of
+data plus 20 keys and a header, about 2.8 KB) with the directory (8 entries, about 0.5 KB) would
+have needed about 3.3 KB. Whether flint, emery and gabbro (1 MB) use the same page allocation
+was not checked.
 
 **Tests.** `test/astro/test_catalog_cache.c` (host, run with 4 slots and with 1 slot and 20
 chunks) covers directory validation, transfers, write counts, restart, cut-off writes at each
@@ -227,7 +225,7 @@ ElementRecord conversion. The emulator case `ui-phone-catalog`
 (navigation, sanity) injects catalogs through the phone test hook and checks: the catalog loads
 and survives an app restart; reopening writes nothing; a re-sent directory and cycling past an
 uncached catalog write nothing; an unanswered request shows "Phone needed"; the second catalog
-is fetched once the phone answers again. On the other platforms the same case checks that the
+is fetched once the phone answers again. On the other platforms the case checks that the
 phone sends no directory and Select cycles the built-in catalogs only. The write count is the
 `TEST_PERSIST` log line of `TEST_CAPTURE`. The emulator's Bluetooth switch (`emu-bt-connection`) is not used: with
 the link down the pebble tool cannot reach the watch (no buttons, captures or logs), and turning
@@ -255,4 +253,4 @@ ignored: no directory arrives, Select cycles the built-ins only and `TEST_PERSIS
 The first run on a fresh emulator has no elements on the watch; later runs keep the previous run's
 elements, which stay in use while the new ones are requested. A satellite whose position cannot be
 computed (no elements yet) stays selectable with an unknown position, so its elements can be
-requested (#106).
+requested.

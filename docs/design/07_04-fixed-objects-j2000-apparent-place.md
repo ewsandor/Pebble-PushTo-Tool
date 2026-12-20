@@ -16,8 +16,8 @@ For stars, Messier objects and constellation centers:
 
 On the 64 KB targets, `ASTRO_LOW_MEMORY` omits annual aberration and nutation corrections but
 still computes mean obliquity for coordinate rotations. Host comparisons across four epochs and a
-full-sky star grid observed a maximum 0.010370° difference (stars); the low-memory app therefore
-uses 0.1° display precision even if the 0.01° option is selected. Emery and Gabbro retain the
-full-accuracy path.
+full-sky star grid found a maximum difference of 0.010370° (stars; solar-system bodies in §7.5), so
+the low-memory app uses 0.1° display precision even if the 0.01° option is selected. Emery and
+Gabbro use the full-accuracy path.
 
 Annual parallax (< 1″) and light deflection by the Sun are ignored.
