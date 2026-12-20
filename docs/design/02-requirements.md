@@ -22,7 +22,7 @@ Where the implementation differs from the approved intent, the Status column rec
 | AST-2 | Meeus algorithms preferred; references cited in the code and in this document | ✅ | §7, §16 |
 | AST-3 | Use hardware acceleration and SDK lookup tables where appropriate | ⚠️ neither is usable: the SDK ABI is soft-float, and the SDK trig lookups are not accurate enough | §3.1 |
 | AST-4 | Flag hardware limitations early | ✅ | §3 |
-| AST-5 | Algorithm complexity matches the display resolution (≥ 0.1°) | ✅ | §7.9 |
+| AST-5 | Algorithm complexity matches the display resolution (0.01°) | ✅ | §7.9 |
 | AST-6 | Astronomy core reusable as a library | ✅ portable C99, no `pebble.h` | §5.3 |
 | AST-7 | Support minor-planet positions through 2036 using a precomputed element table; default spacing is 60 days and configurable at build time | ✅ | §7.5 |
 | AST-8 | Apply atmospheric refraction by default; use elevation-derived pressure and standard temperature unless an unexpired local weather reading is enabled | ✅ | §7.7 |

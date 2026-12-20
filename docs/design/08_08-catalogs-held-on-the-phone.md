@@ -28,7 +28,7 @@ Code: `src/c/catalog/catalog_cache.c` (persist cache and directory), `catalog_sy
 **Directory.** The phone sends a directory (`CAT_DIRECTORY`) at start and whenever it changes:
 `[count u8]` then up to 8 packed 44-byte entries: `id u16, provider u8, flags u8, length[2] u32,
 checksum[2] u32, short_title[24]`. The second length and checksum belong to an optional second
-blob per catalog (see Satellite elements). The watch accepts
+blob per catalog (Satellite elements, below). The watch accepts
 a directory only if the ID is at least 0x8000 and unique, the provider is 0 to 2 (2, satellite,
 only when `astro_satellites_supported()`), the first length is not 0, and the size matches the
 count; otherwise it is dropped whole. It writes only the entries that differ from the stored ones.
@@ -84,7 +84,8 @@ with `tools/build_catalogs.py` on a fixture and five built-in catalogs. `catalog
 directory on ready and when it changes, and runs the transfers through the send queue in
 `index.js`. A settings-page response holding `{"phoneCatalogs": [{"id", "csv"}], "mute": bool}`
 replaces the stored catalogs (test hook; the settings page never produces one; `mute` makes the
-phone ignore requests). No app feature lets a user add a CSV phone catalog yet.
+phone ignore requests). No app feature lets a user add a CSV phone catalog; satellites are the
+only phone catalog the app produces.
 
 **List changes and the default object.** `catalog_cache_begin` for blob 0 of a slot whose blob 0 is
 complete and whose checksum differs from the new one calls `selection_forget(id)` once the new
@@ -120,14 +121,15 @@ dropped. Tests: `test/pkjs/satellites.test.js`.
 
 *Defaults and list.* Fourteen satellites: ISS 25544, Tiangong 48274, Hubble 20580, AO-7 7530, FO-29
 24278, SO-50 27607, AO-73 39444, RS-44 44909, AO-91 43017, NOAA 20 43013, NOAA 21 54234, Meteor-M2 3
-57166 (checked against CelesTrak groups on 2026-12-12; NOAA 15, 18 and 19 are retired) and the
+57166 (NOAA 15, 18 and 19 are retired and not listed) and the
 geosynchronous weather satellites GOES 18 51850 and GOES 19 60133 (popular targets of amateur
 reception, and the app's examples of deep-space orbits). The user list holds up to 32 NORAD
 numbers (§10.1). The default list applies only while the stored settings hold no `satelliteIds`:
 the phone saves its whole settings object (the list included) when the settings page is saved, so
-a customized list, or one saved unchanged by an earlier version, keeps what it holds and does
-not gain the two GOES. They are added by NORAD number (51850, 60133), or by clearing the field,
-which restores the defaults. The default names (`GOES 18`, `GOES 19`) apply wherever the numbers are listed.
+a list that was ever saved keeps what it holds, even if it equals an older default list. A
+saved list gains a default satellite (such as a GOES) only by adding its NORAD number or by
+clearing the field, which restores the defaults. The default names (`GOES 18`, `GOES 19`) apply
+wherever the numbers are listed.
 
 *Order.* The catalog is sorted by name, case-insensitive, then by NORAD number (`sortRows`); a
 satellite with no name yet (outside the defaults, before its first fetch) goes last, by NORAD
@@ -145,7 +147,7 @@ has elements. Fixed-point error: angles 4.2e-8°, e 5e-10, mean motion 5e-9 rev/
 changes only when the list or a name changes.
 
 *Transfer.* `CAT_REQUEST` mask bit 0 asks for blob 0 and bit 1 for blob 1 (both: blob 0 first; bit 2 is the
-refresh request, with no blob, see the watch side),
+refresh request, with no blob, see Refresh triggers below),
 each sent as `CAT_BEGIN/CHUNK/END` with its blob byte. A blob-1 request with no elements is
 answered `CAT_END [id, 1, 7, 0, 0]` (unavailable) and starts a fetch if one is due; the directory
 sent after that fetch makes the watch ask again. With elements, the cached blob 1 is sent however
@@ -175,10 +177,10 @@ id 0xFFF0.
   `catalog_apparent` with one static `AstroSgp4State`, rebuilt only when the 40-byte record
   changes (TT converted back to UTC with the constant offset of `astro_julian_tt`). Other
   platforms link no SGP4. `catalog_satellite_state` gives the display state: OK, NO_ELEMENTS (blob
-  1 missing or VALID clear, whatever the DEEP_SPACE bit: a flag-only record from 0.7.x is "no
-  elements" and is requested again) or TOO_OLD (age above `astro_satellite_age_limit_days`, or
+  1 missing or VALID clear, whatever the DEEP_SPACE bit: a flag-only record is "no elements" and
+  is requested again) or TOO_OLD (age above `astro_satellite_age_limit_days`, or
   `astro_satellite_deep_age_limit_days` for a period of 225 minutes or more, §7.9). A stored phone
-  item with status `deep_space` (0.7.x, no elements) is due at once and is replaced by the next
+  item with status `deep_space` (no elements) is due at once and is replaced by the next
   answer. Blob 1 is sent when any row has elements.
 * The app re-requests blob 1 when the phone reconnects and the selected satellite has no usable
   elements (`satellite_needs_elements`).
@@ -194,15 +196,15 @@ id 0xFFF0.
   fetches the satellites that are missing or older than 24 h; bit 3 (`trigger(true)`) also those
   that are not stale, but only if the last fetch was over 2 h ago, CelesTrak's update interval. The
   phone also fetches when satellites become enabled and at app launch when they are enabled.
-* **CelesTrak's rules** (usage policy and GP FAQ, read 2026-12-15): GP data updates every 2 hours,
-  one download per update is allowed, and an IP address with 50 HTTP errors in 2 hours goes to
-  the firewall. So an attempt that CelesTrak answered (data or an HTTP error) is not repeated for
+* **CelesTrak's rules** (its usage policy and GP FAQ; standing constraints on the fetch design): GP
+  data updates every 2 hours, one download per update is allowed, and an IP address with 50 HTTP
+  errors in 2 hours goes to the firewall. So an attempt that CelesTrak answered (data or an HTTP error) is not repeated for
   2 h (`RETRY_MS`), whatever the trigger. An attempt that got no answer (timeout, network error,
   Internet permission still being asked) never reached it: the next trigger may repeat it after
   1 min (`NO_ANSWER_RETRY_MS`); the first fetch after enabling often ends this way. The first
   HTTP error other than 200 ends the batch and pauses every query for 2 h (4xx) or 15 min (5xx),
-  kept across restarts (`blockedUntil`). Not implemented: CSV and compressed answers (smaller than
-  the JSON used), which the policy asks for.
+  kept across restarts (`blockedUntil`). Limit: the fetch uses JSON answers, not the CSV or
+  compressed answers (smaller) that the policy prefers.
 * Debug builds (`ASTRO_DEBUG`) log `SAT req 2` when a blob-1 request is sent, and
   `SAT <norad> age=<h.h>h req=<0|1> el=<deg.dd> az=<deg.dd>` once 1 s after an object change if
   blob 1 is present, and again after a blob-1 transfer ends OK (`req` = a request was sent since
@@ -211,12 +213,11 @@ id 0xFFF0.
   geocentric place and would print "Circumpolar" or a false time for a satellite): its event line is
   the next-pass search of §7.12, shown as AOS or LOS (§9.6).
 
-**Persist overhead (basalt emulator).** Filling persist with 128 B keys next to the app's own keys
-stopped after 42 to 43 keys; 1-byte keys after 462; 44-byte keys after 107. That is about 12 B
-per key and about 5.9 KB of space, more than the documented 4 KB. One 20-chunk slot (2,560 B of
-data plus 20 keys and a header, about 2.8 KB) with the directory (8 entries, about 0.5 KB) would
-have needed about 3.3 KB. Whether flint, emery and gabbro (1 MB) use the same page allocation
-was not checked.
+**Persist overhead (measured on the basalt emulator).** Persist holds 42 to 43 keys of 128 B next
+to the app's own keys, 462 keys of 1 B, or 107 keys of 44 B. That is about 12 B per key and about
+5.9 KB of space, more than the documented 4 KB. One 20-chunk slot (2,560 B of data plus 20 keys
+and a header, about 2.8 KB) with the directory (8 entries, about 0.5 KB) needs about 3.3 KB. The
+page allocation of flint, emery and gabbro (1 MB) is not characterized.
 
 **Tests.** `test/astro/test_catalog_cache.c` (host, run with 4 slots and with 1 slot and 20
 chunks) covers directory validation, transfers, write counts, restart, cut-off writes at each
@@ -242,15 +243,15 @@ the debug build (`SAT req <mask>` and `SAT <norad> age= req= el= az=` log lines)
 satellites off nothing is fetched (no CelesTrak line in the log) and Select cycles only the built-in
 catalogs; (b) with the phone holding satellites but no elements, cycling past the Satellites catalog
 faster than the hold time requests nothing and writes nothing, and staying on it opens blob 0 only,
-with no elements request; (e) with the phone muted, staying on a satellite sends exactly one `SAT
-req 2`, the request times out and writes nothing, and the app keeps running; (c) with the phone
+with no elements request; (c) with the phone muted, staying on a satellite sends exactly one `SAT
+req 2`, the request times out and writes nothing, and the app keeps running; (d) with the phone
 answering again, a single further `SAT req 2` follows an object change plus the 1 s hold, the
 elements arrive, and a `SAT 25544` line (the ISS, the catalog's default object) with a plausible elevation and azimuth is logged and the
-elements are written; (d) after an app restart the `SAT 25544` line reappears with `req=0`, no new
+elements are written; (e) after an app restart the `SAT 25544` line reappears with `req=0`, no new
 request is sent and `TEST_PERSIST` shows 0 writes. The release build runs only (a) and the opening
 of the catalog (no SAT stub there). On flint (and basalt, chalk, diorite) the hook is accepted and
 ignored: no directory arrives, Select cycles the built-ins only and `TEST_PERSIST` never appears.
-The first run on a fresh emulator has no elements on the watch; later runs keep the previous run's
+A fresh emulator has no elements on the watch; later runs keep the previous run's
 elements, which stay in use while the new ones are requested. A satellite whose position cannot be
 computed (no elements yet) stays selectable with an unknown position, so its elements can be
 requested.

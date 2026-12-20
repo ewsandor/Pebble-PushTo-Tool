@@ -49,7 +49,7 @@ r_TEME --astro_satellite_equatorial--> RA, Dec of date, distance (AU) --astro_ho
   `Dec' = atan2((sinδ − ρ sinφ' sinπ)·cosΔα, cosδ − ρ cosφ' sinπ cosH)`, which returns the
   antipodal declination when `cos Δα < 0` (Δα > 90°, which never happens for the Moon, π ≈ 1°).
   `astro_horizontal` therefore uses `atan2(sinδ − ρ sinφ' sinπ, hypot(parallax_y, parallax_x))`,
-  which is identical when `cos Δα > 0`. The eq. 40.3 form was wrong by more than 0.01° (up to 168°)
+  which is identical when `cos Δα > 0`. The eq. 40.3 form is wrong by more than 0.01° (up to 168°)
   in 1,214 of 20,000 random geometries at 6,700 to 7,500 km range; `test_sgp4` agrees with a direct
   ECEF/ENU computation to 1e-12°.
 * **Accuracy.** The implementation reproduces Vallado's reference vectors, all 33 cases
@@ -60,12 +60,12 @@ r_TEME --astro_satellite_equatorial--> RA, Dec of date, distance (AU) --astro_ho
   sets and 6e-9 km over 20,000 random deep-space ones (geosynchronous, 12 h and 24 h resonance,
   Molniya-like and other orbits) out to 14 days (`test_sgp4_sweep.py`).
 
-  The model error dominates and grows with the age of the elements. It was measured with
+  The model error dominates and grows with the age of the elements. It is measured with
   `tools/measure_satellite_age_error.py` (data in `test/astro/data/satellites/`). CelesTrak serves
   only current element sets, so the sets for the ISS (25544) and HST (20580), epoch 2026-12-11,
-  retrieved 2026-12-12, were propagated *backward* 0.25 to 14 days and compared with JPL Horizons,
-  whose TLE-based trajectories join the published element sets near their own epochs (about 1 km).
-  The comparison uses 4020 geocentric ICRF vectors (200-minute windows, more than two orbits,
+  are propagated *backward* 0.25 to 14 days and compared with JPL Horizons, whose TLE-based
+  trajectories join the published element sets near their own epochs (about 1 km). The comparison
+  uses 4020 geocentric ICRF vectors (200-minute windows, more than two orbits,
   1-minute steps) and 2770 airless az/el samples of passes above 0° at Greenwich and Kitt Peak (HST
   never rises at Greenwich). The error is almost all along-track (cross-track at most 2.8 km,
   radial 0.5 km at 14 days) and grows roughly as age²:
@@ -107,13 +107,13 @@ r_TEME --astro_satellite_equatorial--> RA, Dec of date, distance (AU) --astro_ho
 Geosynchronous, navigation (12 h) and Molniya-type orbits use the deep-space part of the same
 reference code: `dscom` and `dsinit` at initialization, `dspace` and `dpper` at each propagation.
 
-* **Why SDP4.** Two-body or secular-J2 propagation of the published elements, which would serve
-  geostationary objects only, was compared with SDP4 against JPL Horizons (GOES 18 and GOES 1, ages
-  0 to 7 days, same element sets and Horizons vectors as the element-age measurement below; a
-  one-off comparison, not kept as a test). Two-body is 24 to 28 km off at the epoch and 43 to 55 km
-  at 7 days (0.07 to 0.09° at 37,000 km), secular J2 19 to 116 km, SDP4 0.4 to 15 km. Published
-  elements are SDP4's own mean elements (lunar-solar periodics removed), so another model starts
-  with a large error. SDP4 also covers 12 h and Molniya orbits with no extra code.
+* **Why SDP4.** Alternative: two-body or secular-J2 propagation of the published elements, which
+  would serve geostationary objects only. Against JPL Horizons (GOES 18 and GOES 1, ages 0 to 7
+  days, the element sets and vectors of **Element age** below) two-body is 24 to 28 km off at the
+  epoch and 43 to 55 km at 7 days (0.07 to 0.09° at 37,000 km), secular J2 19 to 116 km, SDP4 0.4
+  to 15 km. Published elements are SDP4's own mean elements (lunar-solar periodics removed), so
+  another model starts with a large error. SDP4 also covers 12 h and Molniya orbits with no extra
+  code.
 * **Model.** Lunar and solar secular rates (dedt, didt, dmdt, domdt, dnodt) and long-period
   periodics (`dpper`, improved mode, with Lyddane's modification below 0.2 rad of inclination,
   which is the geosynchronous case), and the geopotential resonance terms for the one-day band
@@ -122,7 +122,7 @@ reference code: `dscom` and `dsinit` at initialization, `dspace` and `dpper` at 
 * **Constant state.** Vallado's code caches the resonance integral (atime, xli, xni) in the
   satellite record. `astro_sgp4_propagate` keeps its `const` state and restarts the integral at
   the epoch on every call. The steps are the same 720 min steps, so the result is the same (the
-  vectors and the sweep above), and the cost is one step per 12 h of element age (28 at 14 days,
+  vectors and the sweep under **Accuracy**), and the cost is one step per 12 h of element age (28 at 14 days,
   each 3 or 10 `astro_sincos`). Times more than 10^5 min from the epoch return error 7.
 * **Representation of the node.** Vallado's C++ code wraps the node with `fmod`, which keeps the
   sign, and `dpper`'s Lyddane branch mixes the node into the argument of perigee with a factor that
@@ -144,7 +144,7 @@ reference code: `dscom` and `dsinit` at initialization, `dspace` and `dpper` at 
   all along-track: GOES 1 stays below 6.5 km at 14 days; GOES 18 grows from 0.5 km to 15 km at 7
   days and 90 km at 14 days, because it maneuvered about 6.5 days before the element epoch (a
   change of mean motion: the along-track error then grows about 10 km a day). The LEO envelope
-  above does not cover that (1.17 of it at 13.5 days), so deep-space orbits get their own envelope,
+  of **Accuracy** does not cover that (1.17 of it at 13.5 days), so deep-space orbits get their own envelope,
   `e_km = 2 + 4·|age| + 0.4·age²` (every point at or below 0.63 of it). A forward prediction meets
   maneuvers the same way, so the maneuver stays in the data. §7.9 uses the envelope and the 14-day
   age cap; the display and the footer for these orbits are in §7.12 and §9.7.

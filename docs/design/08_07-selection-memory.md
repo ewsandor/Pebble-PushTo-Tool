@@ -27,10 +27,10 @@ is persisted under key 13 (§10.3), apart from `Settings`, and is replaced by th
 (`CFG_HIDDEN_CATALOGS`, §10.2). At load:
 
 * key 13 present: use it;
-* absent, and the settings key exists (an upgrade from a release that predates catalog
-  visibility): hide the `HIDDEN_BY_DEFAULT` catalogs except the five of the v0.6.1 registry
-  (`selection_is_legacy()`, the fixed ID table in `selection.c`), which stay shown so an upgrade
-  keeps what the user had. A catalog added since follows its header default;
+* absent, and the settings key exists (an existing install with no saved visibility list):
+  hide the `HIDDEN_BY_DEFAULT` catalogs except the five of the original registry
+  (`selection_is_legacy()`, the fixed ID table in `selection.c`), which stay shown so the user
+  keeps what they had. Any other catalog follows its header default;
 * absent, and no settings (a new install): hide the catalogs with the `HIDDEN_BY_DEFAULT` flag.
 
 A received list must be an even number of bytes, at most 32. A list that would hide every catalog
@@ -39,9 +39,9 @@ stays on screen until the next Select. If the saved active catalog is hidden at 
 shown catalog opens. Hiding a catalog never deletes its selection key, so a catalog shown again
 returns to its last object (only `selection_forget` deletes one).
 
-**Migration.** Pack format 1 (v0.6.1 and earlier) keyed both by catalog position. At every
-launch, `selection_migrate()` moves any such keys to the IDs of the catalogs at those positions in the
-v0.6.1 registry (a fixed table in `selection.c`, checked against the builder by
+**Migration.** Selections saved under the original pack format are keyed by catalog position.
+At every launch, `selection_migrate()` moves any such keys to the IDs of the catalogs at those
+positions in the original registry (a fixed table in `selection.c`, checked against the builder by
 `test/tools/test_build_catalogs.py`) and deletes them. A selection already saved by ID is kept.
 A key that cannot be written stays and is moved at a later launch. Once the old keys are gone the
-migration costs six `persist_exists` calls. `test/astro/test_selection.c` covers it on the host.
+migration costs six `persist_exists` calls per launch. `test/astro/test_selection.c` covers it on the host.

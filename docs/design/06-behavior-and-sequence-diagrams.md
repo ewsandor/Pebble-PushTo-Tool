@@ -209,7 +209,7 @@ stateDiagram-v2
 last persisted fix is used, so Az/El is shown immediately and the app keeps working when the phone
 is out of range. While a request is pending, the Location icon is shown. A fix older than 75 minutes
 or one without a known altitude is marked with the Warning icon; unknown GPS altitude is treated as
-sea level. There is no separate "Old location" state.
+sea level.
 
 | State | Az/El | Status icon |
 |---|---|---|

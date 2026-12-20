@@ -15,8 +15,8 @@ For stars, Messier objects and constellation centers:
 5. Nutation applied to α and δ [Meeus eq. 23.1].
 
 On the 64 KB targets, `ASTRO_LOW_MEMORY` omits annual aberration and nutation corrections but
-still computes mean obliquity for coordinate rotations. Host comparisons across four epochs and a
-full-sky star grid found a maximum difference of 0.010370° (stars; solar-system bodies in §7.5), so
+still computes mean obliquity for coordinate rotations. In host comparisons across four epochs and a
+full-sky star grid the maximum difference is 0.010370° (stars; solar-system bodies in §7.5), so
 the low-memory app uses 0.1° display precision even if the 0.01° option is selected. Emery and
 Gabbro use the full-accuracy path.
 

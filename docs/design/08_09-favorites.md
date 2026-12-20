@@ -22,7 +22,7 @@ catalog's ID in bits 0 to 14 and the object's index in that catalog in bits 15 t
 index 0 to 511) can be referenced, on every platform; phone catalogs (§8.8) and objects found by
 lookup are not supported. That is why the builder rejects a catalog of more than 512 objects
 (§8.2). The index is the object's position in the pack, so a release that inserts or moves an
-object changes what a reference points to: the phone re-maps its list by object ID (see Phone side), and
+object changes what a reference points to: the phone re-maps its list by object ID (Phone side, below), and
 the watch's cached copy is replaced the next time Favorites is opened.
 
 **Limits.** 100 favorites on emery and gabbro, 50 on flint, basalt, chalk and diorite (the
@@ -53,7 +53,7 @@ fails to read (the last would recurse). The source catalog may be hidden: hiding
 only, and a favorite from a hidden catalog still works.
 
 **Long-press Up** (§9.9) on the main screen, with an object shown (an empty Favorites only
-shows the hint banner, see Empty state): a short vibration. An object that cannot be referenced
+shows the hint banner, see Empty state below): a short vibration. An object that cannot be referenced
 (a satellite, or any catalog from the phone) only gets the banner "Satellites not supported in Favorites" ("Not supported in Favorites"
 for another phone catalog). Otherwise
 `favorites_toggle()` flips the object's state in RAM, marks it `CHANGED` and sends it. The banner
@@ -102,7 +102,7 @@ on its own.
   of the same object) is ignored.
 * `FAV_REQUEST` (watch to phone): sent when Favorites is opened (at launch with Favorites as the
   saved catalog, or by Select), and once 12 confirmed changes wait for a list. The phone answers
-  with `FAV_LIST`: `[count][refs]`, the first 50 or 100 entries of its list in the chosen sort order (see Phone side, Clay). It sends one
+  with `FAV_LIST`: `[count][refs]`, the first 50 or 100 entries of its list in the chosen sort order (Phone side, Clay, below). It sends one
   unsolicited only when a settings-page save changes the view.
 * AppMessages arrive in order, so a `FAV_LIST` already includes the `FAV_SET`s sent before the
   `FAV_REQUEST`.

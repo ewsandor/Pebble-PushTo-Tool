@@ -30,7 +30,7 @@ Catalog blob (at offset):
   default_object 0 = none, else object index + 1: where the catalog opens when no selection is
                  saved (§8.7). Built-in catalogs and CSV phone catalogs write 0; the satellite
                  catalog points it at the ISS (NORAD 25544) when the list has it (§8.8). A value
-                 above `count` is ignored. Watches that predate the field ignore it (it was `reserved`).
+                 above `count` is ignored.
   Records        record_size × count
   String table   UTF-8, NUL-terminated; referenced by uint16 offsets; no source-credit string
 
@@ -79,7 +79,7 @@ order of the blob-0 records. Header: uint8 magic 0x53 ('S'), uint8 version 1, ui
 | 0 | uint32 | NORAD number |
 | 4 | uint32 | epoch, UTC seconds since 1970-01-01 |
 | 8 | uint16 | epoch milliseconds, 0..999 |
-| 10 | uint8 | flags; bit 0 VALID (0 = no elements: not fetched or not found), bit 1 DEEP_SPACE (period of 225 minutes or more; informational, VALID is set too). Version 0.7.x phones sent deep-space satellites as flag-only records (DEEP_SPACE set, VALID clear, only eccentricity and mean motion filled); they read as no elements, so the watch asks for elements again |
+| 10 | uint8 | flags; bit 0 VALID (0 = no elements: not fetched or not found), bit 1 DEEP_SPACE (period of 225 minutes or more; informational, VALID is set too). A flag-only record (DEEP_SPACE set, VALID clear) reads as no elements, so the watch asks for elements again |
 | 11 | uint8 | reserved |
 | 12, 16, 20, 24 | uint32 | inclination, RAAN, argument of perigee, mean anomaly: turns × 2³² (deg/360 × 2³², rounded, mod 2³²; resolution 8.4e-8°) |
 | 28 | uint32 | eccentricity × 1e9, rounded |
@@ -96,10 +96,7 @@ elements by at most 1e-6° (topocentric, ISS, 3 days, `test_satellite_decode`), 
 requirement.
 `catalog_apparent` propagates satellites wherever `astro_satellites_supported()` (§8.8).
 The watch does not read the DEEP_SPACE bit: a record is usable if VALID is set, and SGP4 or SDP4
-is chosen from the mean motion (§7.11). The blob version stays 1 for compatibility with 0.7.x. A
-0.7.x watch, whose `astro_sgp4_init` refuses periods of 225 minutes or more, reads a deep-space
-record as one SGP4 refuses ("Elements need refresh"). A newer watch reads a 0.7.x phone's
-flag-only record as no elements.
+is chosen from the mean motion (§7.11). The blob version is 1.
 
 Object type codes (`OBJECT_TYPES` in `tools/build_catalogs.py`; the 16-bit `hidden_types` mask
 allows at most 16): 0 star, 1 galaxy, 2 open_cluster, 3 globular_cluster, 4 nebula,
@@ -112,9 +109,7 @@ The catalog layout is implemented in `tools/build_catalogs.py` and decoded in
 They change together: the decoder accepts only its own version, so an app never reads a pack
 from another version. The builder rejects a duplicate slug and two slugs whose IDs collide; the
 hash algorithm is fixed by a test, because changing it would orphan every saved selection.
-Version 2 added `catalog_id` (in the `reserved` field) and the flags. Version 3 grew
-`CatalogHeader` from 16 to 20 bytes (`hidden_types`), added the type byte to `BodyRecord` and
-widened the type codes to 16. The catalog pack is **18,738 bytes**.
+The catalog pack is **18,738 bytes**.
 
 The ephemeris pack is **version 3**, little-endian. The decoder accepts only its own version, as
 the catalog pack does. Its 44-byte header stores the magic and version, planet, axis and power
@@ -131,8 +126,8 @@ Pluto table    <bbbx6f> (3 integer multipliers, padding, 6 floats; 28 B)
 ```
 
 The builder puts each series' wide terms first (§7.5). The minor-element epoch is
-`first_epoch + index × step`. Storing the narrow terms as float32 instead of double shrinks the
-pack from 109,120 B to 28,700 B.
+`first_epoch + index × step`. Storing the narrow terms as float32 instead of double keeps the
+pack at 28,700 B (109,120 B with all terms in double).
 
 | Part | Encoding | Rows | Bytes |
 |---|---|---:|---:|

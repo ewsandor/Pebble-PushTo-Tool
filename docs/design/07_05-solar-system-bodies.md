@@ -8,25 +8,25 @@
 | **Mercury … Neptune** | VSOP87D heliocentric L, B, R for the planet and for Earth → geocentric rectangular, with **light-time iteration**, FK5 correction, nutation and aberration | [Meeus Ch. 32, 33]; Bretagnon & Francou (1988) | ≤ 5″; truncation and storage add at most 0.002° (bound), measured ≤ 0.00012° |
 | **Moon** | Meeus Ch. 47: the first 54 of 60 longitude/radius terms and 54 of 60 latitude terms, plus A1–A3 additive terms and the E eccentricity factor; the coefficient tables are stored in `ephemeris.bin` and streamed in batches of at most four | [Meeus Ch. 47]; coefficient transcription from Sonia Keys' MIT-licensed `meeus` implementation | ~10″ in longitude, ~4″ in latitude; truncation adds less than 0.002° in apparent position |
 | **Pluto** | Periodic series (21 of the 43 rows, float32 coefficients), heliocentric J2000 → geocentric with light-time, then precession to the date; coefficients are stored in `ephemeris.bin` and streamed in batches of at most three | [Meeus Ch. 37]; coefficient transcription from Sonia Keys' MIT-licensed `meeus` implementation | ~1″; the dropped rows add at most 0.0018° (bound), measured 0.00035°. **Valid 1885–2099 only**; outside that range the calculation returns unavailable. |
-| **Vesta, Juno, Ceres, Pallas** | Two-body Kepler orbit from **JPL Horizons osculating elements** (a, e, i, Ω, ω, M as float32; the epoch follows from the table start and spacing), taken from a compile-time table with one element set **every 90 days for ~10 years** (2026–2036; the spacing is a build parameter). The set with the nearest epoch is used. Kepler's equation is solved by Newton iteration [Meeus Ch. 30], then J2000 ecliptic → equatorial, light-time, precession and nutation. | [Meeus Ch. 30, 33] | With at most 45 days from the epoch: 0.1″–0.6″ at the Horizons test dates; the element age adds up to 0.0012° (§7.9). After the table ends, accuracy decays (see the element-table paragraph below). |
+| **Vesta, Juno, Ceres, Pallas** | Two-body Kepler orbit from **JPL Horizons osculating elements** (a, e, i, Ω, ω, M as float32; the epoch follows from the table start and spacing), taken from a compile-time table with one element set **every 90 days for ~10 years** (2026–2036; the spacing is a build parameter). The set with the nearest epoch is used. Kepler's equation is solved by Newton iteration [Meeus Ch. 30], then J2000 ecliptic → equatorial, light-time, precession and nutation. | [Meeus Ch. 30, 33] | With at most 45 days from the epoch: 0.1″–0.6″ at the Horizons test dates; the element age adds up to 0.0012° (§7.9). After the table ends, accuracy decays (see "Minor-planet element table" below). |
 
 `ASTRO_LOW_MEMORY` also omits nutation and annual aberration for solar-system apparent places
-(§7.4); mean obliquity remains in use. In the host comparison grid the maximum differences were
+(§7.4); mean obliquity remains in use. In the host comparison grid (four epochs, full-sky star grid) the maximum differences are
 0.009872° for the Sun, 0.004859° for the Moon, 0.009757° for planets, 0.009480° for Pluto and
 0.010179° for minor planets. Across the sky grid and all bodies the maximum was 0.010370°, below
 the low-memory build's 0.1° display step. These are sampled maxima, not a bound for every date or
-position. Sampled rise/set events changed by at most 42.19 s.
+position. Sampled rise/set events differ by at most 42.19 s.
 
 **Minor-planet element table.** Osculating elements describe the two-body orbit at one instant;
 planetary perturbations (mainly Jupiter) make the real orbit drift from it, reaching about 0.1°
 within months. `tools/fetch_ephemeris.py` takes element sets from JPL Horizons at a fixed spacing,
 and `build_ephemeris.py` stores them in `ephemeris.bin` as six float32 values (a, e, i, Ω, ω, M; four
-bodies × 46 epochs × 24 bytes = 4,416 bytes in the current build). The epoch is not stored: it is
+bodies × 46 epochs × 24 bytes = 4,416 bytes). The epoch is not stored: it is
 the first epoch plus the index times the spacing. The fetch script accepts `--epoch-step-days`
 (default **90**) and `--end-year` (default 2036). The spacing and epoch count are stored in the
 resource header, so rebuilding the table needs no watch code change. A 90-day spacing keeps the
 element-age error at 0.0012° (half the spacing, 45 days), so the static error stays below `res/3`
-at 0.01° and no error label appears (§7.9); 120 days would save about 0.9 KB but show the label.
+at 0.01° and no error label appears (§7.9); a 120-day spacing would save about 0.9 KB but would show the label, so it is not used.
 float32 storage moves a position by at most 0.0003° (the builder checks every record at its epoch
 and up to 45 days away, at the closest possible distance from Earth). The table stays in resource
 flash: when a minor planet is selected, only the nearest 24-byte record is read with
@@ -67,29 +67,29 @@ the 0.002° share of §7.9. For a planet the share is split into 0.001° for its
 
 This differs from the Moon's method (a guaranteed bound, below). The Moon drops a 6-row suffix of
 a 60-row table, where the bound is cheap. A planet drops thousands of small terms whose phases
-never line up, so the bound is 3–11 times the real error (table below) and would keep about
-twice the terms. The sampled criterion is verified by the host regression below, which checks
+never line up, so the bound is 3–11 times the real error (term table below) and would keep about
+twice the terms. The sampled criterion is verified by the VSOP host regression (below), which checks
 every day of 1900–2100 against the full series.
 
-| Body | Terms (prior build) | Wide | Sampled maximum (builder) | Criterion | Guaranteed bound | Daily maximum, 1900–2100 |
+| Body | Terms | Wide | Sampled maximum (builder) | Criterion | Guaranteed bound | Daily maximum, 1900–2100 |
 |---|---:|---:|---:|---:|---:|---:|
-| Mercury | 137 (237) | 8 | 0.000399° | 0.000982° | 0.001280° | 0.000278° |
-| Venus | 99 (149) | 3 | 0.000389° | 0.000930° | 0.001766° | 0.000402° |
-| Earth | 156 (176) | 2 | 0.000393° | 0.000965° | 0.002195° | 0.000388° |
-| Mars | 462 (436) | 5 | 0.000392° | 0.000969° | 0.003429° | 0.000391° |
-| Jupiter | 217 (506) | 0 | 0.000387° | 0.000944° | 0.003197° | 0.000404° |
-| Saturn | 329 (875) | 0 | 0.000393° | 0.000911° | 0.003818° | 0.000355° |
-| Uranus | 273 (951) | 0 | 0.000400° | 0.000933° | 0.003423° | 0.000386° |
-| Neptune | 94 (394) | 0 | 0.000369° | 0.000841° | 0.001771° | 0.000364° |
-| **Total** | **1,767 (3,724)** | **18** | | | | |
+| Mercury | 137 | 8 | 0.000399° | 0.000982° | 0.001280° | 0.000278° |
+| Venus | 99 | 3 | 0.000389° | 0.000930° | 0.001766° | 0.000402° |
+| Earth | 156 | 2 | 0.000393° | 0.000965° | 0.002195° | 0.000388° |
+| Mars | 462 | 5 | 0.000392° | 0.000969° | 0.003429° | 0.000391° |
+| Jupiter | 217 | 0 | 0.000387° | 0.000944° | 0.003197° | 0.000404° |
+| Saturn | 329 | 0 | 0.000393° | 0.000911° | 0.003818° | 0.000355° |
+| Uranus | 273 | 0 | 0.000400° | 0.000933° | 0.003423° | 0.000386° |
+| Neptune | 94 | 0 | 0.000369° | 0.000841° | 0.001771° | 0.000364° |
+| **Total** | **1,767** | **18** | | | | |
 
 All errors are at the body's closest distance (Earth at 0.26 AU). The daily maximum is the whole
 stored series, float32 included, against the full series; it is at most 0.00002° above the
-builder's sampled maximum (which leaves out float32) and well inside half the 0.001° share. A
-guaranteed-bound selection would keep 3,669 terms and a 51,524-byte resource, and was about 1.4
-times slower for Mars and the Sun on the emery emulator. The selection saves 67,956 bytes on VSOP
-terms: about two thirds from dropped terms and one third from the 12-byte float32 terms. Wide terms exist only for Mercury, Venus, Earth and Mars: the L0 constant, the L1
-mean motion and the large fast Mercury terms. Terms are **streamed** from the resource into a
+builder's sampled maximum (which leaves out float32) and well inside half the 0.001° share. Alternative: a
+guaranteed-bound selection would keep 3,669 terms and a 51,524-byte resource and be about 1.4
+times slower for Mars and the Sun on the emery emulator; it is rejected for that cost. Wide terms
+exist only for Mercury, Venus, Earth and Mars: the L0 constant, the L1 mean motion and the large
+fast Mercury terms. Terms are **streamed** from the resource into a
 96-byte stack buffer (four wide or eight float32 terms per read), so RAM use does not depend on
 series length. The format is in §8.3.
 
@@ -123,11 +123,11 @@ asserts 0.001° per heliocentric series and 0.002° per body. Max/RMS absolute d
 Moon table on every platform; the resource header carries the resulting counts, which the runtime
 uses for its streaming loops. The six-row suffix is omitted from both tables. Across 1900–2100, the omitted absolute coefficient sums are bounded by 0.001578° in longitude
 and 0.000805° in latitude after allowing for the largest E factor in that interval. Their
-root-sum-square bound is 0.001772°, below the 0.002° all-platform decision threshold. The omitted
+root-sum-square bound is 0.001772°, below the 0.002° all-platform threshold. The omitted
 radius coefficient absolute sum is at most 9.923 km. Including the largest topocentric parallax
 amplification at lunar perigee gives a conservative apparent-position bound below 0.00184°. The
 truncation is the same on every platform: the measured apparent-position error is well below the
-0.01° display step, and this avoids a second build variant or shared macro.
+0.01° display step, and a single truncation avoids a second build variant.
 
 The host regression compares the generated truncated resource with a full-series reference:
 daily ecliptic samples cover 1900–2100; daily apparent and topocentric samples cover 2026–2036
@@ -149,5 +149,6 @@ Max/RMS absolute differences:
 | Lunar magnitude | 0.000145 mag | 0.000044 mag |
 | Moon rise/set time | 0.49 s | 0.14 s |
 
-Azimuth is not compared near the zenith, where it is undefined or ill-conditioned. Rise/set sampling uses two non-polar sites; grazing events near a polar boundary have no finite universal timing
+Azimuth is not compared near the zenith, where it is undefined or ill-conditioned. 
+Rise/set sampling uses two non-polar sites; grazing events near a polar boundary have no finite universal timing
 bound. The sampled Moon phase and illumination differences are below display precision.

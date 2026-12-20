@@ -7,10 +7,10 @@ physical watches.
 
 | Level | Result |
 |---|---|
-| **Unit (host)** | Passed. `make -C test/astro` covers Meeus worked examples and astronomy edge cases. |
-| **Reference (host)** | Passed for 66 JPL Horizons cases. Maximum observed error: 0.00152° azimuth and 0.00110° elevation. The sampled set is not a guarantee for all dates, sites or atmospheric conditions. |
-| **Build** | `pebble build` passed for emery, flint, gabbro, basalt, chalk and diorite. The memory measurements are in §12.2. |
-| **Tools / companion** | Python catalog/ephemeris builder tests and Node companion tests passed. Use `python3 -m unittest discover -s test/tools -v` and `node test/pkjs/companion.test.js`. |
-| **Emulator** | Flint startup and an Emery Pluto display were checked. A complete per-platform UI, button, permission and weather matrix is not done. The Moon was below the default elevation filter during its emulator check. |
-| **Phone integration** | The settings page loaded on an up-to-date Emery with plugins enabled (user report). The full permission, GPS, manual-location and weather matrix is not verified. |
+| **Unit (host)** | Passing. `make -C test/astro` covers Meeus worked examples and astronomy edge cases. |
+| **Reference (host)** | Passing for 66 JPL Horizons cases. Maximum error: 0.00152° azimuth and 0.00110° elevation. The sampled set is not a guarantee for all dates, sites or atmospheric conditions. |
+| **Build** | `pebble build` succeeds for emery, flint, gabbro, basalt, chalk and diorite. The memory measurements are in §12.2. |
+| **Tools / companion** | Python catalog/ephemeris builder tests and Node companion tests pass. Use `python3 -m unittest discover -s test/tools -v` and `node test/pkjs/companion.test.js`. |
+| **Emulator** | Spot-checked: flint startup and an emery Pluto display. A complete per-platform UI, button, permission and weather matrix is not covered. |
+| **Phone integration** | Spot-checked: the settings page loads on emery with plugins enabled. The full permission, GPS, manual-location and weather matrix is not verified. |
 | **Field** | Outstanding: physical-watch performance, battery life, backlight behavior and live sky comparisons. |

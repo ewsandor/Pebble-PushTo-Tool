@@ -27,11 +27,10 @@ is tested on the host (`test/astro/test_passes.c`).
   above the horizon, so a short pass that falls between two 60 s samples is still found. The AOS
   and LOS brackets are the sample interval ends (always below the horizon) and are bisected to at
   most 1 s; the reported time is the middle of the last bracket. The LOS of a pass already in
-  progress is found by a 60 s scan. By construction, and in a Python prototype with random sites
-  and synthetic orbits (ISS-like and high-eccentricity, 48 h each), no pass with a peak of 0.5
-  degrees or more is missed; lower passes may be. The prototype without the peak refinement missed
-  8 passes below 0.5 degrees and none above. The reference test requires every pass of 0.5 degrees
-  or more to be found.
+  progress is found by a 60 s scan. By construction, no pass with a peak of 0.5 degrees or more is
+  missed; lower passes may be. A Python prototype with random sites and synthetic orbits (ISS-like
+  and high-eccentricity, 48 h each) confirms this, and without the peak refinement it misses passes
+  below 0.5 degrees. The reference test requires every pass of 0.5 degrees or more to be found.
 * **Result.** `AstroPass`: `ABOVE` (LOS only: the satellite is above the horizon now), `NEXT` (AOS
   and LOS), `NONE` (no pass in the window), `NEVER_RISES` or `GEOSYNCHRONOUS` (see **Never rises** and
   **Geosynchronous orbits**), plus the window length searched. `FAILED` marks propagation errors
@@ -43,7 +42,7 @@ is tested on the host (`test/astro/test_passes.c`).
   reports the higher of the last two points. That takes 20 to 21 evaluations for the passes of the
   reference (2 start points, then 0.618 per step from 600 s down to 0.1 s; about 26 for a pass of
   6 h), in the same resumable slices as the rest. It reuses the golden-section fields of the peak
-  refinement, so it adds one phase and no fields beyond the result. The interval is that narrow
+  refinement, so it needs no fields beyond the result. The interval is that narrow
   because a pass near the zenith has a sharp top (about 1 degree of elevation per second), where a
   2 s bracket would put the maximum elevation off by degrees, while the flat top of a low pass costs
   nothing. A pass under way whose maximum is at the start of the search (already descending: the
@@ -104,14 +103,14 @@ is tested on the host (`test/astro/test_passes.c`).
 * **Coordinator.** The search runs from `pebble_pushto_tool.c` in timer slices of 150 evaluations
   (`PASS_EVALUATIONS_PER_SLICE`, 13 to 14 ms each on the emery emulator; slices of 40 for a
   deep-space orbit, `PASS_EVALUATIONS_PER_SLICE_DEEP`, see §12.1). A full search is nine slices and
-  1,284 evaluations, with a 1 ms gap between slices so buttons and animations are served. The first slice waits 300 ms after the selection. It is deferred while a transition or
-  a banner covers the screen (the same rule as the rise/set sampling, §12.1), and restarted when
+  1,284 evaluations, with a 1 ms gap between slices so buttons and animations are served. The first slice waits 300 ms after the selection. The
+  search is deferred while a transition or a banner covers the screen (the same rule as the rise/set sampling, §12.1), and restarted when
   the object, the location, the element record or the settings change. The footer follows the
   `show_event` setting, and there is no search while the elements are missing, loading or too old
   (§9.7). A `GEOSYNCHRONOUS` result shows "Geosynchronous" in the footer (by analogy with "Circumpolar"
   for a fixed object: it does not rise or set, for another reason), and `NEVER_RISES` shows
-  "Never rises". The result is kept while the same orbit is shown: at AOS the footer changes to the stored LOS without a new search,
-  at LOS a new search starts, and the search is repeated every 10 minutes (new elements, a drifted
+  "Never rises". The result is kept while the same orbit is shown: at AOS the footer changes to
+  the stored LOS without a new search, at LOS a new search starts, and the search is repeated every 10 minutes (new elements, a drifted
   location) and at the end of the window of a `NONE` result. A running search never replaces the
   shown result until it finishes, except after LOS. The static `s_pass_*` state in the coordinator is
   about 340 B.

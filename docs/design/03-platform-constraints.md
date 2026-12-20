@@ -17,45 +17,53 @@ probe builds.
 
 ## 3.1 ⚠️ No hardware floating point (AST-3)
 
-* The SDK compiles every platform with `-mcpu=cortex-m3 -mthumb`, a soft-float ABI, so the FPU on
-  flint, emery and gabbro is not used. Forcing FPU flags would depend on undocumented firmware
-  behavior, and these FPUs are single-precision only.
-* `libm` is linked by default. Double-precision `sin`, `cos`, `tan`, `asin`, `acos`, `atan2`,
-  `fmod`, `sqrt` and `floor`, including the soft-float routines, are about **14 KB** of code
-  (estimate). The app's complete measured footprint is in §12.2.
-* The SDK trig lookups were measured on the emulator against double-precision `libm`:
+**Constraint.** The SDK compiles every platform with `-mcpu=cortex-m3 -mthumb`, a soft-float ABI, so
+the FPU on flint, emery and gabbro is not used. Forcing FPU flags would depend on undocumented
+firmware behavior, and these FPUs are single-precision only. `libm` is linked by default:
+double-precision `sin`, `cos`, `tan`, `asin`, `acos`, `atan2`, `fmod`, `sqrt` and `floor`, including
+the soft-float routines, are about **14 KB** of code (estimate). The app's complete measured
+footprint is in §12.2.
 
-  | Function | Max error |
-  |---|---|
-  | `sin_lookup` / `cos_lookup` | ≈ 0.0014° |
-  | `atan2_lookup` | **0.22°** |
-  | Equatorial → horizontal using lookups | **El 0.23°, Az·cos(El) 0.22°** |
+**Decision.** The SDK trig lookups are not used. Measured on the emulator against double-precision
+`libm`:
 
-  A 0.1° display needs a computational error below 0.05°, so the lookups are not used (D-1). They
-  would not save meaningful power either: about 17 µs per tick with `libm`.
-* The astronomy core therefore uses double-precision soft-float math and links no `libm`
-  function on any platform: `src/c/astro/astro_math.[ch]` is the only home of math functions
-  (§12.2). The caching pipeline (§7.1) keeps the CPU cost negligible, and no work is
-  offloaded to the phone.
+| Function | Max error |
+|---|---|
+| `sin_lookup` / `cos_lookup` | ≈ 0.0014° |
+| `atan2_lookup` | **0.22°** |
+| Equatorial → horizontal using lookups | **El 0.23°, Az·cos(El) 0.22°** |
+
+**Rationale.** A 0.1° display needs a computational error below 0.05° (D-1), which the lookups do not
+meet. They would not save meaningful power either: about 17 µs per tick with `libm`.
+
+**Consequence.** The astronomy core uses double-precision soft-float math and links no `libm`
+function on any platform: `src/c/astro/astro_math.[ch]` is the only home of math functions
+(§12.2). The caching pipeline (§7.1) keeps the CPU cost negligible, and no work is offloaded to the
+phone.
 
 ## 3.2 ⚠️ Aplite not supported (PLT-3)
 
-Aplite has 24 KB for code and heap and is not in `targetPlatforms`. Basalt, chalk and diorite are
-supported, but their remaining heap is limited (§12.2). They do not change the required emery,
+**Constraint.** Aplite has 24 KB for code and heap.
+
+**Decision.** Aplite is not in `targetPlatforms`. Basalt, chalk and diorite are supported on a best-effort
+basis.
+
+**Consequence.** Their remaining heap is limited (§12.2), and they must not change the required emery,
 flint or gabbro targets.
 
 ## 3.3 ⚠️ Backlight (UX-4, UX-5, UX-11)
 
-* Only **emery** has an RGB backlight (`PBL_RGB_BACKLIGHT`). The other models have white LEDs, so a
-  red tint is not possible on them.
-* The Light API (`light_enable_interaction`, `light_enable`, `light_set_color_rgb888`,
-  `light_set_system_color`) has **no brightness control and cannot suppress the backlight**. On
-  white-LED models only the system settings can disable or dim it.
-* On emery the tint is **Red** (default) or **System**. The tint code is compiled only for
-  `PBL_RGB_BACKLIGHT`, and the settings page shows the tint only for emery.
-* The flashlight (§6.8) uses `light_enable()` with an `AppTimer` and works on every platform. On
-  non-emery models it is white, which affects dark adaptation, so it is disabled by default there.
-  The app always calls `light_enable(false)` when it exits.
+**Constraint.** Only **emery** has an RGB backlight (`PBL_RGB_BACKLIGHT`). The other models have
+white LEDs, so a red tint is not possible on them. The Light API
+(`light_enable_interaction`, `light_enable`, `light_set_color_rgb888`, `light_set_system_color`) has **no brightness control and cannot suppress the backlight**. On
+white-LED models only the system settings can disable or dim it.
+
+**Decision.** On emery the tint is **Red** (default) or **System**. The tint code is compiled only for
+`PBL_RGB_BACKLIGHT`, and the settings page shows the tint only for emery. The flashlight (§6.8)
+uses `light_enable()` with an `AppTimer` and works on every platform.
+
+**Consequence.** On non-emery models the flashlight is white, which affects dark adaptation, so it is
+disabled by default there. The app always calls `light_enable(false)` when it exits.
 
 ## 3.4 Time source (TIM-1)
 

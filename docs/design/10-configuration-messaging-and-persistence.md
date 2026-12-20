@@ -56,11 +56,12 @@ values. The three satellite items exist only for a watch in `SATELLITE_PLATFORMS
 due elements (§8.8).
 
 **Catalog choices.** PKJS stores `catalogs: {"<id>": 0|1}` in its settings, keyed by catalog ID. A
-catalog without a choice uses `default_shown` from `catalog_credits.json`, so a catalog added by a
-later release follows its header default. When saved settings exist (the current key or the legacy
-`astroslop.settings.v1`) but have no `catalogs` field, PKJS records only the five catalogs of the
-v0.6.1 registry (`LEGACY_CATALOG_IDS` in `src/pkjs/index.js`, the same fixed IDs as
-`s_legacy_ids` on the watch; a test checks both against the builder) as shown and saves. Any
+catalog without a choice uses `default_shown` from `catalog_credits.json`, so a catalog added later
+follows its header default. Saved settings (the current key or the legacy
+`astroslop.settings.v1`) without a `catalogs` field are treated as coming from the original
+five-catalog registry: PKJS records exactly those five catalogs (`LEGACY_CATALOG_IDS` in
+`src/pkjs/index.js`, the same fixed IDs as `s_legacy_ids` on the watch; a test checks both against
+the builder) as shown and saves. Any
 other catalog, such as Caldwell, follows its header default, as does a new install.
 PKJS sends the hidden IDs (`CFG_HIDDEN_CATALOGS`) with the settings when the watch app starts and
 when a save changes the choices.
@@ -88,19 +89,19 @@ successful phone GPS fix is also cached in `localStorage` for the "Use last phon
 | | `WX_EXPIRES` | uint32 | UTC seconds after which the reading is dropped: the update's `validUntilMs`, else receipt + 3 h |
 | | `WX_CLEAR` | uint8 | Clear the current weather reading |
 | phone → watch (settings page via PKJS) | `CFG_*` | ints | One per watch-relevant setting in §10.1 (including `CFG_FLASHLIGHT_ENABLED`, `CFG_FLASHLIGHT_MIN`) |
-| test runner → watch | `TEST_CAPTURE` | uint32 | Log a one-frame renderer report for acceptance checks (README) |
 | | `CFG_HIDDEN_CATALOGS` | byte array | Catalogs hidden from Select: up to 16 little-endian uint16 catalog IDs (§8.7); ID 0 is ignored, and PKJS sends `[0, 0]` alone when nothing is hidden, because a phone may drop an empty array. A catalog not listed is shown |
+| | `CFG_FILTER_LISTS` | uint8 | 0/1, "Apply filters to Favorites" (§8.6) |
+| | `CFG_PASS_ALERTS` | uint8 | 0/1, "Vibrate for satellite passes" (§7.12); default 1 |
 | phone → watch (catalogs, §8.8; emery and gabbro only: the phone sends none to other watches, which ignore them) | `CAT_DIRECTORY` | byte array | Up to 8 phone catalogs: `[count]` and 44-byte entries |
 | | `CAT_BEGIN`, `CAT_CHUNK`, `CAT_END` | byte array | Start, 128-byte data chunks, and end of one blob transfer |
 | | `CAT_DELETE` | byte array | `[id u16]`: remove the cached copy |
 | watch → phone | `CAT_REQUEST`, `CAT_ACK` | byte array | Ask for a catalog; acknowledge each transfer message |
-| | `TEST_CATALOG_FLAGS` | uint32 | Replace the loaded catalog's flags (§8.3) until a catalog is opened again; for acceptance checks |
 | watch → phone (Favorites, §8.9; every platform) | `FAV_SET` | byte array | One change: `[ref(3), state(1)]`, state 1 = favorite, 0 = not. Absolute, not a toggle. The phone accepts up to 8 changes per message |
 | | `FAV_REQUEST` | uint8 | 1: send the list; sent when Favorites is opened, after the unsent changes |
 | phone → watch | `FAV_RESULT` | byte array | `[ref(3), status(1)]`, one per change, in order: 0 not a favorite, 1 favorite, 2 full (not added), 3 invalid reference |
 | | `FAV_LIST` | byte array | `[count u8][count × ref(3)]`: the first 50 (64 KB platforms) or 100 entries; count 0 is a 1-byte array, because a phone may drop an empty one. Sent only in answer to `FAV_REQUEST` |
-| | `CFG_FILTER_LISTS` | uint8 | 0/1, "Apply filters to Favorites" (§8.6) |
-| | `CFG_PASS_ALERTS` | uint8 | 0/1, "Vibrate for satellite passes" (§7.12); default 1 |
+| test runner → watch (acceptance checks, README) | `TEST_CAPTURE` | uint32 | Log a one-frame renderer report |
+| | `TEST_CATALOG_FLAGS` | uint32 | Replace the loaded catalog's flags (§8.3) until a catalog is opened again |
 
 The inbox and outbox are opened with 512 and 64 bytes.
 
@@ -111,7 +112,7 @@ features.
 
 | Key | Content | Notes |
 |---|---|---|
-| 1 `SETTINGS` | `Settings` struct with version 1 | Invalid size/version/value → log a warning and use defaults (per-platform flashlight default); no migration is implemented. Fields appended after the first release (`animations`, `filter_lists`, `pass_alerts`) are optional: a struct saved before one ends at its offset and keeps the defaults for it and the fields after it (`pass_alerts` default on) |
+| 1 `SETTINGS` | `Settings` struct with version 1 | Invalid size/version/value → log a warning and use defaults (per-platform flashlight default); no migration is implemented. Fields appended after the first layout (`animations`, `filter_lists`, `pass_alerts`) are optional: a struct saved before one ends at its offset and keeps the defaults for it and the fields after it (`pass_alerts` default on) |
 | 2 `LOCATION` | lat/lon ×10⁶, alt, source, UTC timestamp of the fix | Used at launch (marked stale until refreshed) |
 | 13 `HIDDEN_CATALOGS` | Hidden catalog count and up to 16 IDs (34 bytes, fixed size) | Separate from `Settings` (no version bump). Missing: see §8.7. Invalid or hiding every catalog: nothing hidden |
 | 11 `FILTER_NOTICE_ACK` | Whether the filter notice (§8.6) was acknowledged | |

@@ -7,8 +7,8 @@
 | **Author** | Sandor Laboratories |
 | **License** | Application code: MIT; source acknowledgements: §13 |
 
-This document records the requirements, design rationale and as-built state of application
-version 0.1.0. Remaining limitations are identified explicitly.
+This document records the requirements, design rationale and as-built state of the application
+at the version in `package.json`. Remaining limitations are identified explicitly.
 
 ---
 
