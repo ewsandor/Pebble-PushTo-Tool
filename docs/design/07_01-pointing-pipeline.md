@@ -36,6 +36,7 @@ flowchart TB
 | Stars, Messier, constellations | 60 min | < 0.0002° (nutation/aberration drift) |
 | Sun, planets, Pluto, minor planets | 60 s | Sun ≈ 0.0007°; fastest planet (Mercury) < 0.0015° |
 | Moon | 10 s | ≈ 0.0015° |
+| Satellites | none: recomputed at every refresh (time with milliseconds, §6.2) | not applicable |
 
 Selecting a different catalog object replaces the cached position. Observer changes do not
 invalidate geocentric RA/Dec, because observer parallax and horizontal coordinates are applied

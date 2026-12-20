@@ -4,11 +4,11 @@
 
 | Body | Method | Reference | Expected accuracy |
 |---|---|---|---|
-| **Sun** | Earth's heliocentric L, B, R from VSOP87D, inverted, then FK5 correction, nutation and aberration (−20.4898″/R) | [Meeus Ch. 25 "higher accuracy", Ch. 32] | ~1″; truncation and storage add at most 0.002° (bound), measured 0.00003° |
-| **Mercury … Neptune** | VSOP87D heliocentric L, B, R for the planet and for Earth → geocentric rectangular, with **light-time iteration**, FK5 correction, nutation and aberration | [Meeus Ch. 32, 33]; Bretagnon & Francou (1988) | ≤ 5″; truncation and storage add at most 0.002° (bound), measured ≤ 0.00012° |
+| **Sun** | Earth's heliocentric L, B, R from VSOP87D, inverted, then FK5 correction, nutation and aberration (−20.4898″/R) | [Meeus Ch. 25 "higher accuracy", Ch. 32] | ~1″; truncation and storage add at most 0.002° (bound), measured 0.00007° |
+| **Mercury … Neptune** | VSOP87D heliocentric L, B, R for the planet and for Earth → geocentric rectangular, with **light-time iteration**, FK5 correction, nutation and aberration | [Meeus Ch. 32, 33]; Bretagnon & Francou (1988) | ≤ 5″; truncation and storage add at most 0.002° (bound), measured ≤ 0.00033° |
 | **Moon** | Meeus Ch. 47: the first 54 of 60 longitude/radius terms and 54 of 60 latitude terms, plus A1–A3 additive terms and the E eccentricity factor; the coefficient tables are stored in `ephemeris.bin` and streamed in batches of at most four | [Meeus Ch. 47]; coefficient transcription from Sonia Keys' MIT-licensed `meeus` implementation | ~10″ in longitude, ~4″ in latitude; truncation adds less than 0.002° in apparent position |
 | **Pluto** | Periodic series (21 of the 43 rows, float32 coefficients), heliocentric J2000 → geocentric with light-time, then precession to the date; coefficients are stored in `ephemeris.bin` and streamed in batches of at most three | [Meeus Ch. 37]; coefficient transcription from Sonia Keys' MIT-licensed `meeus` implementation | ~1″; the dropped rows add at most 0.0018° (bound), measured 0.00035°. **Valid 1885–2099 only**; outside that range the calculation returns unavailable. |
-| **Vesta, Juno, Ceres, Pallas** | Two-body Kepler orbit from **JPL Horizons osculating elements** (a, e, i, Ω, ω, M as float32; the epoch follows from the table start and spacing), taken from a compile-time table with one element set **every 90 days for ~10 years** (2026–2036; the spacing is a build parameter). The set with the nearest epoch is used. Kepler's equation is solved by Newton iteration [Meeus Ch. 30], then J2000 ecliptic → equatorial, light-time, precession and nutation. | [Meeus Ch. 30, 33] | With at most 45 days from the epoch: 0.1″–0.6″ at the Horizons test dates; the element age adds up to 0.0012° (§7.9). After the table ends, accuracy decays (see "Minor-planet element table" below). |
+| **Vesta, Juno, Ceres, Pallas** | Two-body Kepler orbit from **JPL Horizons osculating elements** (a, e, i, Ω, ω, M as float32; the epoch follows from the table start and spacing), taken from a compile-time table with one element set **every 90 days for ~11 years** (46 epochs from 2026-01-01 to 2037-02-02, nominal coverage 2026–2036; the spacing is a build parameter). The set with the nearest epoch is used. Kepler's equation is solved by Newton iteration [Meeus Ch. 30], then J2000 ecliptic → equatorial, light-time, precession and nutation. | [Meeus Ch. 30, 33] | With at most 45 days from the epoch: 0.02″–0.5″ at the Horizons test dates; the element age adds up to 0.0012° (§7.9). After the table ends, accuracy decays (see "Minor-planet element table" below). |
 
 `ASTRO_LOW_MEMORY` also omits nutation and annual aberration for solar-system apparent places
 (§7.4); mean obliquity remains in use. In the host comparison grid (four epochs, full-sky star grid) the maximum differences are
@@ -26,8 +26,8 @@ the first epoch plus the index times the spacing. The fetch script accepts `--ep
 (default **90**) and `--end-year` (default 2036). The spacing and epoch count are stored in the
 resource header, so rebuilding the table needs no watch code change. A 90-day spacing keeps the
 element-age error at 0.0012° (half the spacing, 45 days), so the static error stays below `res/3`
-at 0.01° and no error label appears (§7.9); a 120-day spacing would save about 0.9 KB but would show the label, so it is not used.
-float32 storage moves a position by at most 0.0003° (the builder checks every record at its epoch
+at 0.01° and no error label appears (§7.9); a 120-day spacing would save about 1 KB but would show the label, so it is not used.
+float32 storage moves a position by at most 0.00034° (the builder checks every record at its epoch
 and up to 45 days away, at the closest possible distance from Earth). The table stays in resource
 flash: when a minor planet is selected, only the nearest 24-byte record is read with
 `resource_load_byte_range`. Outside the table's epochs, the nearest endpoint is used and the

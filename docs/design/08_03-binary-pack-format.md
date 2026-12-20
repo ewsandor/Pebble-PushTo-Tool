@@ -109,7 +109,7 @@ The catalog layout is implemented in `tools/build_catalogs.py` and decoded in
 They change together: the decoder accepts only its own version, so an app never reads a pack
 from another version. The builder rejects a duplicate slug and two slugs whose IDs collide; the
 hash algorithm is fixed by a test, because changing it would orphan every saved selection.
-The catalog pack is **18,738 bytes**.
+The catalog pack is **18,781 bytes**.
 
 The ephemeris pack is **version 3**, little-endian. The decoder accepts only its own version, as
 the catalog pack does. Its 44-byte header stores the magic and version, planet, axis and power
@@ -127,12 +127,12 @@ Pluto table    <bbbx6f> (3 integer multipliers, padding, 6 floats; 28 B)
 
 The builder puts each series' wide terms first (§7.5). The minor-element epoch is
 `first_epoch + index × step`. Storing the narrow terms as float32 instead of double keeps the
-pack at 28,700 B (109,120 B with all terms in double).
+pack at 28,700 B (49,688 B with every kept term in double).
 
 | Part | Encoding | Rows | Bytes |
 |---|---|---:|---:|
 | Header and VSOP directory | | 144 | 1,196 |
-| VSOP87D terms | `<ddd>` / `<fff>` | 3,724 / 1,767 (18 wide) | 21,420 |
+| VSOP87D terms | `<ddd>` / `<fff>` | 1,767 (18 wide, 1,749 narrow) | 21,420 |
 | Minor-planet elements | `<6f>` | 4 × 46 | 4,416 |
 | Moon longitude and radius | `<bbbbii>` | 54 | 648 |
 | Moon latitude | `<bbbbi>` | 54 | 432 |
@@ -141,7 +141,7 @@ pack at 28,700 B (109,120 B with all terms in double).
 
 Moon rows are read four at a time, Pluto rows three at a time (84 B) and VSOP terms four wide or
 eight float32 at a time. The `--full-moon-series` and `--full-vsop` host reference resources are
-109,240 B and 765,744 B. Both packs are read from Pebble resources on demand rather than copied
+28,820 B and 765,744 B. Both packs are read from Pebble resources on demand rather than copied
 into RAM.
 
 The ephemeris is the same on every platform. What the watch receives on install (Pebble SDK 4.44,
@@ -149,9 +149,9 @@ release):
 
 | Platform | `app_resources.pbpack` | `pebble-app.bin` | Install total |
 |---|---:|---:|---:|
-| basalt | 52,684 B | 54,080 B | 106,764 B |
-| chalk | 52,684 B | 53,704 B | 106,388 B |
-| diorite | 52,684 B | 54,080 B | 106,764 B |
-| emery | 52,684 B | 59,888 B | 112,572 B |
-| flint | 52,684 B | 54,184 B | 106,868 B |
-| gabbro | 52,684 B | 59,728 B | 112,412 B |
+| basalt | 52,571 B | 55,400 B | 107,971 B |
+| chalk | 52,571 B | 55,044 B | 107,615 B |
+| diorite | 52,571 B | 55,400 B | 107,971 B |
+| emery | 52,571 B | 95,172 B | 147,743 B |
+| flint | 52,571 B | 55,504 B | 108,075 B |
+| gabbro | 52,571 B | 95,208 B | 147,779 B |

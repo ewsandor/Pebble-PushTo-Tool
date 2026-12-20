@@ -37,7 +37,8 @@ Where the implementation differs from the approved intent, the Status column rec
 | CAT-4 | **Messier**: the 110 objects, in order M1…M110 | ✅ | §8.5 |
 | CAT-5 | **IAU Constellations**: the centers of all 88 | ✅ | §8.5 |
 | CAT-9 | **RASC Finest NGC**: the 110-object visual observing list | ✅ | §8.5 |
-| CAT-6 | Catalogs stored on the watch if they fit | ✅ packed on watch; 14,665-byte catalog pack | §8.3 |
+| CAT-10 | **Caldwell**: the 109 objects of Moore's list, hidden by default (selectable in settings) | ✅ | §8.5 |
+| CAT-6 | Catalogs stored on the watch if they fit | ✅ packed on watch; 18,781-byte catalog pack | §8.3 |
 | CAT-7 | Extendable: a catalog file plus a registration step | ✅ CSV + one line in `catalogs.json` | §8.2 |
 | CAT-8 | Future: imported files, observation plans, dynamic catalogs (favorites: §8.9) | 🔮 extension points defined | §15 |
 

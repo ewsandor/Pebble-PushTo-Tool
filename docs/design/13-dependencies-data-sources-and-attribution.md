@@ -11,6 +11,7 @@
 | arm-none-eabi GCC + newlib | bundled with SDK | GPL (compiler, not shipped) / BSD-style (newlib) | Compiler, C library (no `libm`, §12.2) |
 | fdlibm 5.3 (`e_sqrt.c`, `e_atan2.c`, `s_atan.c`) | ported into `astro_math.c` | Sun Microsystems notice ([LICENSES/fdlibm.txt](../../LICENSES/fdlibm.txt)) | `astro_sqrt`, `astro_atan2` |
 | Python 3 (stdlib only) | 3.10–3.13 | PSF | Build-time catalog and ephemeris tools |
+| Node.js | 24 (CI) | MIT | PebbleKit JS tests and npm tooling (not shipped) |
 | Host GCC/Clang | any C99 | — | Host unit tests (not shipped) |
 
 `@rebble/clay` 1.1.0 is a PKJS dependency used to generate the mobile settings page. The watch

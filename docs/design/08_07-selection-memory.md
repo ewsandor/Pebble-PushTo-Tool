@@ -20,8 +20,8 @@ ignored (a RAM list of four IDs in `selection.c`) until the user moves in it
 (`selection_resume`) or it is opened again, so the old index is not written back at exit or when
 leaving. A blob 0 with the same checksum forgets nothing.
 
-**Hidden catalogs.** Select, and long-press Select while the banner is open, step to the next
-shown catalog in pack order, wrapping, using `catalog_entry()` (the directory entry only, not
+**Hidden catalogs.** Select steps to the next shown catalog in pack order, wrapping, and
+long-press Select while the banner is open steps to the previous one, using `catalog_entry()` (the directory entry only, not
 `catalog_open`). `src/c/services/visibility.c` keeps at most 16 hidden catalog IDs in RAM. The list
 is persisted under key 13 (§10.3), apart from `Settings`, and is replaced by the phone's list
 (`CFG_HIDDEN_CATALOGS`, §10.2). At load:

@@ -61,7 +61,7 @@ is tested on the host (`test/astro/test_passes.c`).
   `epoch + limit`) so no time is predicted from elements that are too old; the cut length is
   reported (`window_days`) and printed in the footer text for `NONE` ("No pass within the next 30h").
   A pass that straddles the window end gets its LOS beyond the end. A full empty 48 h search takes
-  about 1,280 evaluations (each is one SGP4 propagation plus the rotation, about 130 us on the emery
+  about 1,260 evaluations (each is one SGP4 propagation plus the rotation, about 130 us on the emery
   emulator); a pass is usually found in 25 to 160, of which the peak takes 20 to 21.
 * **Never rises.** Before searching, `astro_pass_latitude_limit()` compares the observer's latitude
   with the highest latitude from which the orbit can be seen: inclination i' (folded to at most 90
@@ -101,9 +101,9 @@ is tested on the host (`test/astro/test_passes.c`).
   and 343 evaluations (resumability), and Hubble at Greenwich is `NEVER_RISES`. A mutation that
   uses 400 s steps without the peak refinement makes the test fail.
 * **Coordinator.** The search runs from `pebble_pushto_tool.c` in timer slices of 150 evaluations
-  (`PASS_EVALUATIONS_PER_SLICE`, 13 to 14 ms each on the emery emulator; slices of 40 for a
+  (`PASS_EVALUATIONS_PER_SLICE`, about 20 ms each on the emery emulator; slices of 40 for a
   deep-space orbit, `PASS_EVALUATIONS_PER_SLICE_DEEP`, see §12.1). A full search is nine slices and
-  1,284 evaluations, with a 1 ms gap between slices so buttons and animations are served. The first slice waits 300 ms after the selection. The
+  about 1,260 evaluations, with a 1 ms gap between slices so buttons and animations are served. The first slice waits 300 ms after the selection. The
   search is deferred while a transition or a banner covers the screen (the same rule as the rise/set sampling, §12.1), and restarted when
   the object, the location, the element record or the settings change. The footer follows the
   `show_event` setting, and there is no search while the elements are missing, loading or too old

@@ -19,25 +19,26 @@ the manual location) stay in `localStorage`; the C app also persists watch-relev
 | | Vibrate for satellite passes (`CFG_PASS_ALERTS`; emery and gabbro only; hidden while Satellites is off; the watch alerts only for the shown satellite and not in Quiet Time, §7.12) | toggle | **on** |
 | | (status, hidden while off) one line per satellite, `name (NORAD): ` then the element age (`5h old` up to 48 h, then `2.3d old`), "not found", "not fetched yet" or "internet access off in the Pebble app" | text | — |
 | **Filters** | Skip objects below elevation | toggle + slider −10…60° (slider hidden while off) | **on, 0° (horizon)** |
-| | Faintest magnitude | toggle + slider −2…15 (slider hidden while off; its hint says larger magnitudes are dimmer) | off (8.0) |
+| | Limit faintest magnitude | toggle + "Faintest magnitude" slider −2…15 (slider hidden while off; its hint says larger magnitudes are dimmer) | off (8) |
 | **Display** | Object label | select: ID / Name / ID + Name | ID + Name |
 | | Show local time | toggle | on |
-| | Show next rise/set | toggle | on |
+| | Show next rise or set | toggle | on |
 | | Show magnitude | toggle | on |
-| | Show name banner when switching | toggle | on |
-| | Colors | select: Black on white / White on black | Black on white |
-| **Backlight** | Tint (emery only; hidden on other models) | select: Red / System | Red |
+| | Show object banner | toggle | on |
+| | Invert colors | toggle (off: black on white, on: white on black) | off |
+| | Animations (`CFG_ANIMATIONS`; screen transitions) | toggle | on |
+| **Backlight** | Red backlight (tint; emery only, hidden on other models; off uses the system color) | toggle | on |
 | | Flashlight ("Hold Select to toggle the flashlight on and off.") | toggle | **on (emery) / off (others)** |
 | | Flashlight duration (long-press Select again to turn off early; hidden while the flashlight is off) | select: 1 / 2 / 5 / 10 min | 5 min |
 | **Location** | Use phone GPS (phone-only key `USE_GPS`, the stored `manual` flag inverted; off reveals the four items below and hides the GPS note) | toggle | **on** |
 | | (help text, GPS only) "Hold Down to refresh location." | text | — |
-| | Latitude (°, +N) | number | **51.4778** |
-| | Longitude (°, +E) | number | **−0.0015** |
-| | Elevation (m) | number | **46** |
+| | Latitude (degrees, +N; −90…90) | number | **51.4778** |
+| | Longitude (degrees, +E; −180…180) | number | **−0.0015** |
+| | Elevation (meters; −500…12000; also sets the air pressure used for refraction) | number | **46** |
 | | "Use last phone GPS fix" | button: asks PKJS for its last fix and fills the three fields | — |
 | | (note, shown only after copying a fix without altitude, until GPS is turned on) "That fix has no altitude; elevation was not changed." | text | — |
-| | Use local weather (temperature in the status bar, also used for refraction; here because it shares the Location permission) | toggle. Requires the weather plugin and an available Location permission; denied permission, unavailable or expired data falls back to 10°C for refraction, and the settings page warns when Location is denied. Uses the current location in GPS mode, else the saved weather location nearest the observer within 50 km; none in range clears the weather (§7.7). | on |
-| **Favorites** (second section, after Catalogs) | One checkbox per favorite, in the order added, labelled `<object ID> <name> (<catalog short title>)` (the name is left out when it equals the ID) and all checked: unchecking one and saving removes it (§8.9). Empty list: the text "Hold Up on the watch to add the selected object." If the list is longer than the watch's limit: "This watch shows the first <limit>." Phone key `FAVORITES` (an array of booleans, not a watch key) | checkbox group | the phone's list |
+| | Use local weather (temperature in the status bar, also used for refraction; here because it shares the Location permission) | toggle (on in the phone settings; the watch's own default, before it first receives settings, is off). Requires the weather plugin and an available Location permission; denied permission, unavailable or expired data falls back to 10°C for refraction, and the settings page warns when Location is denied. Uses the current location in GPS mode, else the saved weather location nearest the observer within 50 km; none in range clears the weather (§7.7). | on |
+| **Favorites** (second section, after Catalogs) | One checkbox per favorite, in the order added, labelled `<object ID> <name> (<catalog short title>)` (the name is left out when it equals the ID) and all checked: unchecking one and saving removes it (§8.9). Empty list: the text "Hold Up on the watch to add the selected object." If the list is longer than the watch's limit: "This watch shows only the first <limit> favorites." Phone key `FAVORITES` (an array of booleans, not a watch key) | checkbox group | the phone's list |
 | **Advanced** | Show advanced settings (phone-only key `ADVANCED`; reveals the items below, so the section starts collapsed) | toggle | off |
 | | Coordinate precision (the number of decimals shown; when the estimated error is larger than the last digit, it is shown next to AZ or EL, e.g. `AZ (±0.025)`; omitted on the 64 KB platforms, which use 0.1°) | select: 0.1° / 0.01° | 0.1° |
 | | Atmospheric refraction | toggle | on |
@@ -48,7 +49,7 @@ the manual location) stay in `localStorage`; the C app also persists watch-relev
 Section order: Catalogs, Favorites, Filters, Display, Backlight, Location, Advanced, Save, About. The page
 script (`settingsPageScript`, which receives its data through `clayConfig.meta.userData`) shows or
 hides dependent items by id, following the `REVEALED_BY` table (toggle message key, item ids, and
-whether they show while it is on or off; `{toggle: 'SATELLITES', ids: ['satellite-ids', 'satellite-status']}`
+whether they show while it is on or off; `{toggle: 'SATELLITES', ids: ['satellite-ids', 'satellite-pass-alerts', 'satellite-status']}`
 is the satellite entry), with `item.show()` and `item.hide()` after the page is built and whenever
 a toggle changes. Hidden items remain in the page, so Clay still serializes and saves their
 values. The three satellite items exist only for a watch in `SATELLITE_PLATFORMS`
@@ -99,7 +100,7 @@ successful phone GPS fix is also cached in `localStorage` for the "Use last phon
 | watch → phone (Favorites, §8.9; every platform) | `FAV_SET` | byte array | One change: `[ref(3), state(1)]`, state 1 = favorite, 0 = not. Absolute, not a toggle. The phone accepts up to 8 changes per message |
 | | `FAV_REQUEST` | uint8 | 1: send the list; sent when Favorites is opened, after the unsent changes |
 | phone → watch | `FAV_RESULT` | byte array | `[ref(3), status(1)]`, one per change, in order: 0 not a favorite, 1 favorite, 2 full (not added), 3 invalid reference |
-| | `FAV_LIST` | byte array | `[count u8][count × ref(3)]`: the first 50 (64 KB platforms) or 100 entries; count 0 is a 1-byte array, because a phone may drop an empty one. Sent only in answer to `FAV_REQUEST` |
+| | `FAV_LIST` | byte array | `[count u8][count × ref(3)]`: the first 50 (64 KB platforms) or 100 entries; count 0 is a 1-byte array, because a phone may drop an empty one. Sent in answer to `FAV_REQUEST`, and unasked when a settings-page save changes the list the watch would receive (§8.9) |
 | test runner → watch (acceptance checks, README) | `TEST_CAPTURE` | uint32 | Log a one-frame renderer report |
 | | `TEST_CATALOG_FLAGS` | uint32 | Replace the loaded catalog's flags (§8.3) until a catalog is opened again |
 

@@ -58,7 +58,7 @@
    duplicates, encoding, required header metadata, unique catalog IDs, known flags and object
    types, and names that equal a type label) and regenerates:
 
-   * `resources/catalogs.bin`.
+   * `resources/generated/catalogs.bin`.
    * `resources/generated/catalog_credits.json`: each catalog's `id`, `title`, `short_title`,
      `default_shown`, `source` and `license` in pack order, for the settings page.
    * `resources/generated/catalog_index.json` (`tools/build_catalog_index.py`): per catalog, in

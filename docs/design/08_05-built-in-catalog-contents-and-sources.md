@@ -25,13 +25,13 @@ prints the type label itself where the catalog does not hide it (§9.2, §9.3). 
 Position precision of these sources is ample for the display. BSC5 J2000 positions are given to
 0.1 s in RA and 1″ in Dec (≤ 0.0005°). The HEASARC Messier positions are rounded to about 1′
 (≈ 0.02°), smaller than most of the objects themselves. Finer centers for the 0.01° mode can be
-taken from SIMBAD (CDS) by the `tools/fetch/` scripts.
+taken from SIMBAD (CDS) by the `tools/fetch_catalogs.py` tool.
 
 The HEASARC NGC 2000.0 table gives the object type in a `source_type` column (codes such as `Gx`,
 `OC`, `Pl`, `C+N`); `tools/fetch_catalogs.py` maps them in one helper, with per-object type
 overrides for the `C+N` objects. Its magnitudes mix visual and photographic values, which is why
 the magnitude rule above exists.
 
-The `tools/fetch/` scripts document how each CSV is derived (queries, filters, merges), so the
+The `tools/fetch_catalogs.py` and `tools/fetch_ephemeris.py` tools document how each data file is derived (queries, filters, merges), so the
 data is reproducible and can be refreshed. The generated CSVs are committed, so a normal build
 needs no network access.

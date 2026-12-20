@@ -63,7 +63,7 @@ white-LED models only the system settings can disable or dim it.
 uses `light_enable()` with an `AppTimer` and works on every platform.
 
 **Consequence.** On non-emery models the flashlight is white, which affects dark adaptation, so it is
-disabled by default there. The app always calls `light_enable(false)` when it exits.
+disabled by default there. The flashlight is turned off (`light_enable(false)`) when the app exits.
 
 ## 3.4 Time source (TIM-1)
 
@@ -127,7 +127,7 @@ disabled by default there. The app always calls `light_enable(false)` when it ex
     watch-relevant settings over AppMessage, and responds to manual-location changes. Help text
     appears only where a control's behavior is not obvious from its label or visible on the watch
     (for example the magnitude scale, the Down long-press, refraction and the weather source).
-    Sections, in order: Catalogs, Filters, Display, Backlight, Location (GPS or manual
+    Sections, in order: Catalogs, Favorites, Filters, Display, Backlight, Location (GPS or manual
     coordinates, then local weather, which shares the Location permission), Advanced, **Save**,
     then About with the catalog sources and terms collapsed in a `<details>` block. Items that
     depend on a toggle carry an `id` and are hidden while it is off (`REVEALED_BY` in the page

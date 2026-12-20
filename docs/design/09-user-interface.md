@@ -109,7 +109,8 @@ drawn either as the main screen or as a banner, so the two share storage in a un
 
 The strings are copied in, so a snapshot is a struct copy and holds no pointers except to static
 `l10n` strings (`reason`, `banner_type`). The three `ScreenState` buffers (the coordinator's, the
-shown screen and the one a transition replaces) are 288 B each. The `TEST_SCREEN` and
+shown screen and the one a transition replaces) are 284 B each, or 320 B where satellites add
+their footer fields. The `TEST_SCREEN` and
 `TEST_DETAIL` capture lines print the label, coordinates, markers, rise/set and magnitude as empty
 while a banner is shown; `test/emulator/store_screenshots.py` checks a banner scene's label and
 coordinates on the main screen after the banner closes. Durations and curves of the four
@@ -129,8 +130,8 @@ off.
 | Footer | Next event; `mag` (Gothic 18) | Next event and `Magnitude`, centered (Gothic 18) |
 
 * **Flint** shows the same information as emery, with the magnitude abbreviated to "mag". The
-  temperature fits in the status bar in both time formats. At 0.01° precision the font ladder
-  (§9.5) steps down so the text fits in 144 px.
+  temperature fits in the status bar in both time formats. Flint always shows 0.1°, as every
+  64 KB platform does (§10.1).
 * **Gabbro** always shows Az/El, centered. The round layout centers the time (and temperature on
   displays at least 200 px wide) above the object label. It displays the rise/set and magnitude
   footer only when they fit. One icon is shown: the highest-priority status icon, otherwise the
@@ -157,7 +158,7 @@ including at 0.01°. On other platforms the app picks the first font in the ladd
 | Platform | Ladder (largest → smallest) |
 |---|---|
 | flint / basalt / diorite | LECO 38 Bold → LECO 32 Bold → LECO 28 Light |
-| chalk | LECO 38 Bold → LECO 32 Bold |
+| chalk | the same ladder, in the 40 px narrower width that round layouts allow |
 
 The ladder is evaluated once, when the layout is built or the coordinate precision changes, and
 never on each tick or when the error label appears. The widest string depends only on the
@@ -293,10 +294,10 @@ red.
 | **Down** (click) | Next object in the catalog that passes the filters |
 | **Up** (click) | Previous object that passes the filters |
 | **Select** (click) | Next catalog (wraps) |
-| **Select** (long press, ≥ 700 ms) | **Toggle the flashlight** on or off (short vibration; banner). Does nothing if the flashlight is disabled. |
-| **Down** (long press, ≥ 700 ms) | **Force a GPS refresh** (short vibration; "Updating location…" banner; the location icon shows while acquiring) |
+| **Select** (long press, ≥ 700 ms) | **Toggle the flashlight** on or off (short vibration; banner). Does nothing if the flashlight is disabled. While the object banner shows its controls, it steps to the previous catalog instead (Select click steps to the next) |
+| **Down** (long press, ≥ 700 ms) | **Force a GPS refresh** (short vibration; "Updating location…" banner; the location icon shows while acquiring). On a satellite it also asks the phone to refresh the orbital elements (§8.8) |
 | **Up** (long press, ≥ 700 ms) | **Add the selected object to Favorites, or remove it** (short vibration; banner "Added to Favorites" / "Removed from Favorites", §8.9). Only on the main screen: while the object banner shows its controls, Up and Down are the banner's scroll buttons and there is no long-press action |
-| **Back** | Exit the app (system default; the flashlight turns off) |
+| **Back** | Exit the app (the flashlight turns off); while the object banner shows its controls, it closes the banner instead |
 
 ## 9.10 About and Credits (phone)
 

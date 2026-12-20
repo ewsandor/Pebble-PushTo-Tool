@@ -27,11 +27,11 @@ Release, LTO. Flint: `.text` 54,735 B, `.data` 400 B, `.bss` 3,460 B.
 
 | Platform | RAM | Release free heap at load | Debug free heap at load |
 |---|---:|---:|---:|
-| flint | 64 KB | 6,941 B | 1,476 B |
-| basalt, diorite | 64 KB | 7,049 B | 1,584 B |
-| chalk | 64 KB | 7,366 B | 2,096 B |
-| emery | 128 KB | 31,678 B | 56,600 B |
-| gabbro | 128 KB | 31,659 B | 56,808 B |
+| flint | 64 KB | 6,941 B | 2,119 B |
+| basalt, diorite | 64 KB | 7,049 B | 2,227 B |
+| chalk | 64 KB | 7,366 B | 2,552 B |
+| emery | 128 KB | 31,357 B | 21,238 B |
+| gabbro | 128 KB | 31,282 B | 21,302 B |
 
 All six debug builds link. The release figures include every feature in the standing-cost table
 below; the margin over the 3,168 B gate on flint is 3,773 B.
@@ -40,9 +40,9 @@ below; the margin over the 3,168 B gate on flint is 3,773 B.
 
 | Resource | Size |
 |---|---|
-| `catalogs.bin` | 18,892 B |
+| `catalogs.bin` | 18,781 B |
 | `ephemeris.bin` (VSOP87D + Moon/Pluto coefficients + 4 × 46 minor-body records, version 3) | 28,700 B |
-| `app_resources.pbpack` (all registered app resources, including icons) | 52,684 B |
+| `app_resources.pbpack` (all registered app resources, including icons) | 52,571 B |
 | Pebble resource limit | 256 KB |
 
 The truncated, compact ephemeris is described in §8.3. Keeping the Moon and Pluto tables in
@@ -80,7 +80,7 @@ Emery and gabbro cost figures differ by under 60 B unless two values are given.
 
 | Feature | Flint | Emery / gabbro | Notes |
 |---|---:|---:|---|
-| Object types on the banner | 364 B | 348 B (emery) | 16 type label strings, their pointers and a larger `Catalog`; the catalog pack is 156 B smaller (18,738 B) because type labels are not stored as names |
+| Object types on the banner | 364 B | 348 B (emery) | 16 type label strings, their pointers and a larger `Catalog`; the catalog pack is 156 B smaller because type labels are not stored as names |
 | Display precision from an estimated error | 2,164 B | 2,092-2,220 B | `accuracy.c` (error estimate, refresh rule, label decision), per-axis error state and label text |
 | Catalog IDs and flags | about 290 B | about 290 B | selection memory keyed by catalog ID, pack format 1 migration (about 180 B), `BYPASS_FILTERS` checks (56 B), `TEST_CATALOG_FLAGS` hook (36 B) |
 | Hidden catalogs | 1,000 B | 1,000 B | hidden-ID list (`visibility.c`), directory accessor, Select skipping |
@@ -128,20 +128,18 @@ depth shown in parentheses where it differs):
 | Chain | Depth | Platform |
 |---|---:|---|
 | Satellite position: `main` > ... > `catalog_satellite_position` > `astro_sgp4_propagate` > `prv_dspace` > `astro_sincos` (no syscall below it) | 1,284 B | emery, gabbro |
-| Moon apparent place (deepest ephemeris chain) from `select_click` (from `main`) | 1,064 B (1,152 B); 1,144 B (1,160 B) | flint; emery |
-| Ephemeris read: `select_click` to `__indirect_call` (from `main`) | 888 B (976 B); 944 B (960 B) | flint; emery |
+| Moon apparent place (deepest ephemeris chain) from `select_click` (from `main`) | 1,028 B (1,132 B); 1,084 B (1,140 B) | flint and basalt; emery |
+| Ephemeris read: `select_click` to `__indirect_call` (from `main`) | 832 B (936 B); 888 B (944 B) | flint; emery |
 | Pass search: `pass_callback` > `prv_bisect` > `prv_sample` > `astro_sgp4_propagate` (top phase `prv_golden` > `prv_sample` is the same depth) | 956 B | emery, gabbro |
 | `pass_start` | 816 B | emery, gabbro |
-| Catalog read: `select_click` to `resource_load_byte_range` | 352 B; 448 B | flint and basalt; emery |
-| Satellite catalog read to `resource_load_byte_range` | 512 B | emery, gabbro |
-| Element request: `deferred_step` to `resource_load_byte_range` | 416 B | emery |
+| Catalog read: `select_click` to `resource_load_byte_range` (from `main`) | 360 B (464 B); 456 B (512 B) | flint and basalt; emery and gabbro |
+| Satellite element read: `select_click` to `catalog_extra_read` (from `main`) | 664 B (720 B) | emery, gabbro |
 
 The flint and basalt catalog read chain is `select_click`(0) > `cycle_catalog`(24) >
-`select_catalog`(72) > `find_object`(120) > `catalog_object`(40) > `read_string`(72) >
-`catalog_resource_read`(24). Notable frames: `canvas_update` 272 B on 64 KB platforms, 376 B on
-emery and 392 B on gabbro (the footer fit, `draw_round_event` > `fit_event` > `text_width`);
-`pass_footer` 328 B; `pass_alert_poll` 96 B; `catalog_satellite_elements` 64 B,
-`catalog_extra_read` and `catalog_satellite_decode` 48 B each. SDP4 frames (emery):
+`select_catalog`(32) > `find_object`(112) > `catalog_object`(48) > `catalog_open`(48) >
+`read_string`(72) > `catalog_resource_read`(24). Notable frames: `canvas_update` 272 B on 64 KB
+platforms, 312 B on emery and 296 B on gabbro (336 B, 376 B and 360 B with `draw_icon` and
+`draw_text` below it); `pass_footer` 328 B with its callees; `pass_alert_poll` 96 B. SDP4 frames (emery):
 `astro_sgp4_propagate` 344 B, `prv_dspace` 240 B, `prv_dpper` 152 B, `prv_secular` 80 B, and at
 initialization `prv_init_near` and `prv_init_deep` 304 B each (never stacked), `prv_deep_body` 232 B
 and `prv_deep_half_day` 208 B. `prv_dspace` is called from `astro_sgp4_propagate` after
