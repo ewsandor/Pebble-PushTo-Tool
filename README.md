@@ -81,7 +81,7 @@ name; the watch gets the list in that order), the favorites to uncheck and remov
 and **Add from catalog**: pick a catalog, pick an object and tap **Add** to stage
 it (as many as you like, with **Undo last add**); **Save** applies them all,
 because the settings page can only hand its values back when it closes. See
-[design §8.9](docs/DESIGN.md#89-favorites-issue-7).
+[design §8.9](docs/design/08_09-favorites.md).
 
 Open the app's settings from its gear icon in the Pebble mobile app. The first
 section, **Catalogs**, chooses which catalogs Select cycles
@@ -110,7 +110,7 @@ They use the same scale; live values and text vary with the selected object.
 | Main screen | <img src="docs/images/readme/emery_main.png" alt="Emery main screen showing M31 azimuth and elevation" width="200"> | <img src="docs/images/readme/gabbro_main.png" alt="Gabbro main screen showing M31 azimuth and elevation" width="260"> |
 | Object banner | <img src="docs/images/readme/emery_banner.png" alt="Emery object banner for M31 Andromeda Galaxy" width="200"> | <img src="docs/images/readme/gabbro_banner.png" alt="Gabbro object banner for M31 Andromeda Galaxy" width="260"> |
 
-More platform and state mockups are in the [design document](docs/DESIGN.md#911-emulator-renderings).
+More platform and state mockups are in the [design document](docs/design/09-user-interface.md#911-design-mockups).
 
 Native-resolution app store screenshots are available as workflow artifacts;
 see [release screenshots](#release-screenshots).
@@ -128,7 +128,7 @@ default, using observer elevation and optionally a weather temperature. The
 display also computes the next rise or set event when enabled.
 
 The algorithms are based in part on Jean Meeus, *Astronomical Algorithms*,
-2nd edition. See the [astronomy design](docs/DESIGN.md#7-astronomy-algorithms)
+2nd edition. See the [astronomy design](docs/design/07_00-astronomy-algorithms.md)
 for models, assumptions and accuracy targets.
 
 **Solar safety:** Never look at the Sun through a telescope or finder without a
@@ -153,7 +153,7 @@ properly installed, purpose-made solar filter.
   trajectories are the reference for the satellite error model.
 
 Source acknowledgements are in [CREDITS.md](CREDITS.md) and the
-[design document](docs/DESIGN.md#13-dependencies-data-sources-and-attribution).
+[design document](docs/design/13-dependencies-data-sources-and-attribution.md).
 
 ## Building and testing
 
@@ -648,7 +648,7 @@ Create a CSV under `catalogs/` using an existing file as a template. Supply
 and the provider's columns; register the filename in `catalogs/catalogs.json`.
 The `id` is a permanent slug (`a-z`, `0-9`, `_`): the watch saves selections
 under it, so never change or reuse one. An optional `flags` header sets
-`bypass_filters` or `fast_mover` ([design §8.3](docs/DESIGN.md#83-binary-pack-format-version-2-little-endian-packed)).
+`bypass_filters` or `fast_mover` ([design §8.3](docs/design/08_03-binary-pack-format.md)).
 A catalog holds at most 512 objects (a favorite refers to an object by a 9-bit
 index), and `favorites.csv` stays last in the registry.
 Fixed-object coordinates are J2000 degrees. IDs, names, titles, short titles
@@ -677,5 +677,5 @@ headers. Edit catalog headers rather than the generated credits document.
 
 ## Design documentation
 
-Read the [Design and As-Built Document 0.2](docs/DESIGN.md) for requirements,
+Read the [Design and As-Built Document 0.2](docs/DESIGN.md) (an index of one file per section) for requirements,
 architecture, algorithms, mockups and verification status.

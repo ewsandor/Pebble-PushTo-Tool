@@ -57,5 +57,5 @@ apply to third-party data.
 - `astro_sqrt` and `astro_atan2` are ports of fdlibm (Sun Microsystems, 1993);
   see [its notice](LICENSES/fdlibm.txt).
 - Weather is supplied at runtime by the user's Pebble weather plugin.
-See the [design](docs/DESIGN.md#13-dependencies-data-sources-and-attribution)
+See the [design](docs/design/13-dependencies-data-sources-and-attribution.md)
 for further source references.
