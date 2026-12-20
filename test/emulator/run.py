@@ -1135,7 +1135,15 @@ hold()
             """Labels of the next `n` entries, moving down from the one shown."""
             labels = []
             for _ in range(n):
-                labels.append(self.capture()[0][3])
+                # A step to an uncached Solar System object shows the `...` loading banner,
+                # which hides the label (a step takes about a second on a 64 KB platform):
+                # capture again until it has cleared.
+                deadline = time.monotonic() + 15
+                screen = self.capture()[0]
+                while screen[0] != "0" and time.monotonic() < deadline:
+                    time.sleep(0.5)
+                    screen = self.capture()[0]
+                labels.append(screen[3])
                 self.quick_interactions([("click", "down", 0.1)])
             return labels
 
