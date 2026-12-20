@@ -589,6 +589,11 @@ try:
             time.sleep(action[2])
             send_data_to_qemu(pebble.transport, QemuButton(state=0))
             time.sleep(0.15)
+        elif action[0] == "press":
+            send_data_to_qemu(pebble.transport, QemuButton(state=buttons[action[1]]))
+        elif action[0] == "release":
+            send_data_to_qemu(pebble.transport, QemuButton(state=0))
+            time.sleep(0.15)
         elif action[0] == "wait":
             time.sleep(action[1])
         elif action[0] == "assert-stopped":
@@ -1025,12 +1030,31 @@ inject()
             raise AssertionError(f"Select did not reach catalog {catalog}: {self.selection}")
 
     def long_up(self):
-        """Hold Up (700 ms) and capture: returns the banner message."""
+        """Hold Up and capture while it is held: returns the banner message.
+
+        The button stays down until the long-press notice has been seen. A fixed hold
+        (the app's threshold is 700 ms) is flaky on a loaded emulator: if the long-click
+        timer fires late the release arrives first and the app treats it as a short press.
+        """
         before = self.selection
-        banner = self.quick_interactions([("click", "up", 0.9), ("capture",)])[0][4]
-        if self.selection != before and banner is not None:
+        actions = [("press", "up"), ("wait", 0.85)]
+        for _ in range(4):
+            actions += [("capture",), ("wait", 0.25)]
+        actions.append(("release",))
+        captures = self.quick_interactions(actions)
+        # Judge the capture that shows the notice; later ones may be after it closed.
+        seen = next((c for c in captures if c[4] is not None), None)
+        if seen is None:
+            if self.selection != before:
+                raise AssertionError(
+                    f"Hold Up was not seen as a long press: the selection moved {before} -> {self.selection}")
+            return None
+        self.selection = tuple(seen[1][:2])
+        self.details = seen[3]
+        self.banner_message = seen[4]
+        if self.selection != before:
             raise AssertionError(f"Hold Up moved the selection: {before} -> {self.selection}")
-        return banner
+        return seen[4]
 
     def long_press_screenshot(self, button, image, scale=2):
         """Holds `button` for a long press and screenshots while the notice is up.
