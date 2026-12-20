@@ -68,8 +68,9 @@ A successful build is not enough: build, run it, look at it and read the logs.
 Step-by-step procedures are in `.claude/skills/<name>/SKILL.md`. Claude Code
 loads them as skills, and any other agent can read them as plain Markdown:
 `pebble-build` (build, size), `pebble-debug` (emulator, screenshots, logs,
-connection problems), `pebble-test` (host checks, acceptance suites) and
-`pebble-stack` (stack budget).
+connection problems), `pebble-test` (host checks, acceptance suites),
+`pebble-stack` (stack budget) and `babysit` (open-PR follow-up: CI flake
+signatures, re-run rules).
 
 ```bash
 pebble build                                   # release; debug: pebble build -- --mode=debug
