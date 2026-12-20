@@ -255,7 +255,7 @@ async function satelliteTests() {
   assert.match(keys, /Orbital elements are downloaded from CelesTrak/);
   assert.match(keys, /celestrak\.org\), GP data from the US Space Force 18th Space Defense Squadron/);
   assert.equal(page.settings.SATELLITES, false);
-  assert.equal(page.settings.SATELLITE_IDS, '25544, 48274, 20580, 7530, 24278, 27607, 39444, 44909, 43017, 43013, 54234, 57166');
+  assert.equal(page.settings.SATELLITE_IDS, '25544, 48274, 20580, 7530, 24278, 27607, 39444, 44909, 43017, 43013, 54234, 57166, 51850, 60133');
   // Enabling and saving: the first fetch starts at once, the directory follows.
   c.page({SATELLITES: true, SATELLITE_IDS: '25544, 25544, abc, 20580'});
   assert.equal(directories(c).length, 1);

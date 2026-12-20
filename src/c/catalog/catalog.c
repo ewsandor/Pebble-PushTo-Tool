@@ -276,7 +276,6 @@ bool catalog_object(const Catalog *catalog, uint16_t index, CatalogObject *objec
 #define ELEMENT_HEADER_SIZE 8u
 #define ELEMENT_RECORD_SIZE 40u
 #define ELEMENT_FLAG_VALID 0x01u
-#define ELEMENT_FLAG_DEEP_SPACE 0x02u
 #define TURN_RAD (2.0 * ASTRO_PI / 4294967296.0)
 
 bool catalog_satellite_decode(const uint8_t record[40], AstroSatElements *out) {
@@ -321,28 +320,7 @@ bool catalog_satellite_elements(const Catalog *catalog, uint16_t element_index, 
          catalog_satellite_decode(buffer, out);
 }
 
-// The DEEP_SPACE record (flags bit 1): the mean motion in rev/day and the eccentricity.
-static bool decode_deep_space(const uint8_t record[ELEMENT_RECORD_SIZE], double *rev_per_day,
-                              double *eccentricity) {
-  if (!(record[10] & ELEMENT_FLAG_DEEP_SPACE)) return false;
-  if (rev_per_day) *rev_per_day = bytes_u32(record + 32) * 1e-8;
-  if (eccentricity) *eccentricity = bytes_u32(record + 28) * 1e-9;
-  return true;
-}
-
-bool catalog_satellite_deep_space(const Catalog *catalog, uint16_t element_index, uint32_t norad,
-                                  double *mean_motion_rev_day, double *eccentricity) {
-  uint8_t buffer[ELEMENT_RECORD_SIZE];
-  return read_element_record(catalog, element_index, norad, buffer) &&
-         decode_deep_space(buffer, mean_motion_rev_day, eccentricity);
-}
-
 #if defined(ASTRO_SATELLITES)
-// A geosynchronous orbit: about one revolution per day and nearly circular (DESIGN §8.3).
-static bool is_geosynchronous(double rev_per_day, double eccentricity) {
-  return rev_per_day >= 0.9 && rev_per_day <= 1.1 && eccentricity < 0.1;
-}
-
 /* The propagator state of the current satellite. The state is static (248 B, not on the stack)
  * and rebuilt only when the record it came from changes: another satellite (the NORAD number is
  * the record's first field) or newer elements. `s_record_ok` stays false if the record has no
@@ -360,8 +338,9 @@ static bool prepare_state(const uint8_t record[ELEMENT_RECORD_SIZE]) {
   s_record_ok = catalog_satellite_decode(record, &s_elements) &&
                 astro_sgp4_init(&s_elements, &s_sgp4);
   if (s_record_ok) {
-    s_age_limit_days = astro_satellite_age_limit_days(
-        astro_satellite_perigee_km(s_elements.mean_motion, s_elements.eccentricity));
+    double perigee_km = astro_satellite_perigee_km(s_elements.mean_motion, s_elements.eccentricity);
+    s_age_limit_days = s_sgp4.deep ? astro_satellite_deep_age_limit_days(perigee_km) :
+                                     astro_satellite_age_limit_days(perigee_km);
   }
   return s_record_ok;
 }
@@ -370,13 +349,8 @@ static bool prepare_state(const uint8_t record[ELEMENT_RECORD_SIZE]) {
 static __attribute__((noinline)) CatalogSatelliteState satellite_load(
     const Catalog *catalog, const CatalogObject *object, double jd_utc, double *age_days) {
   uint8_t record[ELEMENT_RECORD_SIZE];
-  double rev_per_day, eccentricity;
   if (!read_element_record(catalog, object->element_index, object->norad, record)) {
     return CATALOG_SAT_NO_ELEMENTS;
-  }
-  if (decode_deep_space(record, &rev_per_day, &eccentricity)) {
-    return is_geosynchronous(rev_per_day, eccentricity) ? CATALOG_SAT_GEOSYNCHRONOUS :
-                                                          CATALOG_SAT_DEEP_SPACE;
   }
   if (!prepare_state(record)) return CATALOG_SAT_NO_ELEMENTS;
   double age = jd_utc - s_elements.epoch_jd_utc;
@@ -414,12 +388,18 @@ bool catalog_satellite_propagator(const AstroSgp4State **state, const AstroSatEl
   return true;
 }
 
+bool catalog_satellite_is_deep(void) {
+  return s_record_known && s_record_ok && s_sgp4.deep;
+}
+
 CatalogSatelliteState catalog_satellite_state(const Catalog *catalog, const CatalogObject *object,
                                               double jd_utc, double *age_days) {
   return catalog && object ? satellite_load(catalog, object, jd_utc, age_days) :
                              CATALOG_SAT_NO_ELEMENTS;
 }
 #else
+bool catalog_satellite_is_deep(void) { return false; }
+
 bool catalog_satellite_propagator(const AstroSgp4State **state, const AstroSatElements **elements,
                                   double *age_limit_days) {
   (void)state; (void)elements; (void)age_limit_days;

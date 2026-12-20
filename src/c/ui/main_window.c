@@ -386,11 +386,6 @@ static void draw_footer(GContext *context, GRect bounds, const Layout *item) {
       draw_text(context, reason, item->footer_font,
                 GRect(4, text_y, width - 8, 24), GTextAlignmentCenter);
     }
-#if defined(ASTRO_SATELLITES)
-    else if (s_screen->event[0]) {
-      draw_round_event(context, bounds, item);  // a deep-space satellite says why, beside its icon
-    }
-#endif
     return;
   }
   // Static scratch: drawing is not reentrant, and the app stack is only 2 KB (issue #66).
