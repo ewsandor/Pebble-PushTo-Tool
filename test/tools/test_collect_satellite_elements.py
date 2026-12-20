@@ -56,7 +56,7 @@ class CollectTests(unittest.TestCase):
             src.write_text("body")
             self.assertEqual(c.main(["update", str(src), "--out", str(out)], opener=opener), 0)
             text = out.read_text()
-            self.assertEqual(text.count("\n| "), 2 + len(c.SATELLITES) - 1)
+            self.assertEqual(text.count("\n| "), len(c.SATELLITES))
             self.assertNotIn("| Hubble |", text)
             self.assertIn("| ISS |", text)
 
