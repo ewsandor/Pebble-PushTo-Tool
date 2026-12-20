@@ -6,9 +6,12 @@ Cursor, ...) in any environment: a local machine, CI or a cloud sandbox.
 PushTo Tool is a Pebble watchapp (C, Pebble SDK 4.44) for visual astronomy. It
 shows the live altitude and azimuth of a target so a manual alt-az telescope can
 be aimed with a setting circle. `README.md` describes the features and test
-suites. `docs/DESIGN.md` is the design and as-built record: requirements,
-platform constraints, architecture and algorithms. Read the relevant section
-before changing behavior, and update it when you change what it describes.
+suites. The design and as-built record (requirements, platform constraints,
+architecture and algorithms) is one file per section under `docs/design/`; the index
+`docs/DESIGN.md` links them. Read the relevant file before changing behavior, and update
+it when you change what it describes. Section numbers are stable, so `DESIGN.md §7.9` names
+section 7.9 wherever it is. The large sections 7, 8 and 12 have a short index file
+(`07_00-...`) and one file per subsection (`07_01-...`).
 
 ## Platforms
 
@@ -50,7 +53,7 @@ before changing behavior, and update it when you change what it describes.
   error logs carry no text.
 - Display resolution (0.01°) is the accuracy threshold for algorithms and data: drop any term or
   precision that cannot change a displayed value, and budget the total of dropped terms against
-  `docs/DESIGN.md` §7.9 (not per term).
+  `docs/design/07_09-accuracy-budget-vs-display-resolution.md` (§7.9; not per term).
 - In `astro/`: angles are radians, `*_deg` names are degrees, longitude is
   east-positive, there is no heap allocation, and each function's header cites
   its source (for example Meeus).

@@ -13,7 +13,8 @@ LOW_MEMORY_PLATFORMS = ('flint', 'basalt', 'chalk', 'diorite')
 # Platforms that include the satellite propagator (src/c/astro/sgp4.c). Removing a
 # platform from this list compiles satellites out there: ASTRO_SATELLITES is not
 # defined, sgp4.c compiles to nothing and astro_satellites_supported() is false.
-# SGP4 needs about 9.7 KB and does not fit the 64 KB platforms (DESIGN.md §12.2, #105).
+# The satellite code costs about 32 KB on emery (SGP4 about 11 KB and SDP4 about 13 KB of .text)
+# and does not fit the 64 KB platforms (docs/design/12_02-memory.md, Platform gating).
 SATELLITE_PLATFORMS = ('emery', 'gabbro')
 
 # Platforms that hold catalogs sent by the phone (src/c/catalog/catalog_cache.c, catalog_sync.c).
