@@ -1,12 +1,12 @@
 ---
 name: babysit
-description: Follow up on an open PushTo Tool pull request — CI results, flaky emulator jobs, small review comments, merge. Use when a PR activity event wakes a session, or when asked to babysit, watch or steward a PR. Holds the project facts; the general procedure is the agent's own PR-steward workflow.
+description: PushTo Tool facts for following up on an open pull request — CI results, flaky emulator jobs, small review comments, merge. Use when a PR activity event wakes a session, or when asked to babysit, watch or steward a PR. Adds project facts to the generic babysit procedure.
 ---
 
-# Babysitting a PushTo Tool PR
+# Babysitting a PushTo Tool PR: project facts
 
-If your agent has a PR-steward workflow (in Claude Code with the user's plugin:
-`workflow:pr-steward`), follow it; this file only supplies the project facts. Without
+If your agent has a generic PR-babysitting workflow (in Claude Code with the user's plugin:
+`workflow:babysit`), follow it; this file only supplies the project facts. Without
 one: act on each event briefly, re-run failed jobs at most once per commit when every
 failure matches a signature below, fix only typo- or wording-level review comments,
 and hand everything else back to the user. Never merge, approve, force-push or skip a test.
