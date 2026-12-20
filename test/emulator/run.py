@@ -124,7 +124,8 @@ PASS_COUNTDOWN = re.compile(r"(AOS|LOS) in (?:(\d+)m(\d\d)s|(\d+)h(\d\d)m)$")
 PASS_CLOCK = re.compile(rf"AOS (?:{WEEKDAY} )?(\d{{2}}:\d\d|\d{{1,2}}:\d\d [AP]M)$")
 PASS_NONE = re.compile(r"No pass within the next (?:\d+h|\d+ days)$")
 PASS_TEXT = re.compile(f"(?:{PASS_COUNTDOWN.pattern}|{PASS_CLOCK.pattern}|{PASS_NONE.pattern}|Never rises$)")
-# The debug build logs each finished search: kind (0 none, 1 never rises, 2 above, 3 next pass),
+# The debug build logs each finished search: kind (0 none, 1 never rises, 2 above, 3 next pass,
+# 4 failed, 5 geosynchronous),
 # evaluations, slices, milliseconds, AOS and LOS (UTC seconds) and the window searched (seconds);
 # the next line holds the peak (UTC seconds) and the maximum elevation in hundredths of a degree
 # (peak 0 and max -1: the peak of a pass under way is behind).
@@ -1316,12 +1317,22 @@ hold()
             omm["EPOCH"] = epoch.strftime("%Y-%m-%dT%H:%M:%S.%f")
         return omms
 
-    def geosynchronous_omm(self, now):
-        """A geosynchronous satellite (NORAD 43700, 1.0027 rev/day): the phone marks it deep
-        space and sends the flag and the mean motion, no elements."""
+    def geosynchronous_omm(self, now, longitude_deg=KITT_PEAK["LOC_LON_E6"] / 1e6):
+        """A geosynchronous satellite (NORAD 43700, 1.0027 rev/day, inclination 0.05 degrees) over
+        `longitude_deg` (east, Kitt Peak's by default) at the ISS fixture's epoch, so it is high in
+        the sky there: the phone sends full elements (VALID and DEEP_SPACE) and the watch shows a
+        position and the "Geosynchronous" footer."""
         # Named to sort before "ISS" (the phone sorts by name), so the ISS keeps index 1.
         omm = dict(self.satellite_omms(now)[0], NORAD_CAT_ID=43700, OBJECT_NAME="AAA GEO",
-                   MEAN_MOTION=1.0027, ECCENTRICITY=0.0003, INCLINATION=0.05)
+                   MEAN_MOTION=1.0027, ECCENTRICITY=0.0003, INCLINATION=0.05,
+                   ARG_OF_PERICENTER=0.0)
+        epoch = datetime.datetime.strptime(omm["EPOCH"], "%Y-%m-%dT%H:%M:%S.%f").replace(
+            tzinfo=datetime.timezone.utc)
+        jd = 2440587.5 + epoch.timestamp() / 86400.0
+        gmst = (280.46061837 + 360.98564736629 * (jd - 2451545.0)) % 360.0  # Meeus 12.4
+        # The right ascension of a satellite at the equator is its longitude plus GMST; the mean
+        # anomaly keeps the small nudge that satellite_omms gave it.
+        omm["RA_OF_ASC_NODE"] = round((longitude_deg + gmst - omm["MEAN_ANOMALY"]) % 360.0, 6)
         return omm
 
     def app_now(self):
@@ -1543,9 +1554,11 @@ hold()
                 raise AssertionError(f"A satellite position did not change in 3 s: {first[4:6]}")
             # (e) The next-pass footer replaces the rise/set line (#107b); it follows "Show rise/set".
             self.check_satellite_passes(debug)
-            # (f) A geosynchronous satellite, listed with the ISS so that the blob that holds its
-            # flag arrives while the ISS is current (index 1 in both lists): it shows
-            # "Geosynchronous" and asks for nothing.
+            # (f) A geosynchronous satellite over Kitt Peak, listed with the ISS so that the blob
+            # that holds it arrives while the ISS is current (index 1 in both lists): it has a
+            # position like any satellite, and its footer says "Geosynchronous" in place of a pass
+            # countdown (#125). Nothing is requested or written once it is shown.
+            self.capture({**KITT_PEAK, "LOC_TIME": self.app_now(), "CFG_SHOW_EVENT": 1})
             geo = self.geosynchronous_omm(self.app_now())
             iss_again = self.satellite_omms(self.app_now())[0]
             mark = len(self.logs())
@@ -1558,16 +1571,25 @@ hold()
                                      f"{self.logs()[mark:].count('SAT req 2')}")
             self.reopen_satellites(objects, index=1)  # blob 0 has the new list: at the ISS
             self.quick_interactions([("click", "up", 0.1)])  # the geosynchronous one, index 0
-            screen = self.satellite_view(reason="Geosynchronous", timeout=30)
-            self.check_no_position(screen, "Geosynchronous")
-            # The reason is also the footer, so that a round screen (an icon only) says it too.
-            if self.details[5] != "Geosynchronous":
-                raise AssertionError(f"Geosynchronous footer: {self.details[5]!r}")
+            mark = len(self.logs())
+            screen = self.satellite_view(positioned=True, timeout=30)
+            self.check_position(screen)
+            self.wait_footer(r"Geosynchronous$", timeout=60)
+            elevation = parse_angles((screen[4], screen[5]), False)[1]
+            if not 40 < elevation < 80:
+                raise AssertionError(f"A geosynchronous satellite over the site is at {elevation} degrees")
             self.run("screenshot", "--scale", 1, "--no-open", self.output / "satellite-geosynchronous.png")
+            if debug:
+                searches = self.pass_searches(mark)
+                if not searches or searches[-1][0] != 5:  # ASTRO_PASS_GEOSYNCHRONOUS
+                    raise AssertionError(f"Expected a geosynchronous search result: {searches}")
+                print(f"{self.platform}: GEO search {PASS_LOG.findall(self.logs()[mark:])[-1]}", flush=True)
             mark, written = len(self.logs()), self.persist_writes()
             time.sleep(5)
             screen = self.capture()[0]
-            self.check_no_position(screen, "Geosynchronous")
+            self.check_position(screen)
+            if self.details[5] != "Geosynchronous":
+                raise AssertionError(f"Geosynchronous footer: {self.details[5]!r}")
             if self.persist_writes() != written or (debug and self.logs()[mark:].count("SAT req 2")):
                 raise AssertionError("A geosynchronous satellite caused a request or cache writes")
             self.quick_interactions([("click", "down", 0.1)])

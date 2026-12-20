@@ -361,6 +361,35 @@ static void test_satellite(void) {
   near(out.el_deg, sky, 1e-12, "satellite estimate in elevation");
   near(out.az_deg, sky / cos(30 * ASTRO_PI / 180), 1e-9, "satellite estimate in azimuth");
 
+  // Deep-space orbits use the deep envelope 2 + 4 age + 0.4 age^2 km (issue #125).
+  near(ASTRO_SAT_DEEP_ERROR_E0_KM, 2.0, 0, "deep E0");
+  near(ASTRO_SAT_DEEP_ERROR_A_KM_PER_DAY, 4.0, 0, "deep A");
+  near(ASTRO_SAT_DEEP_ERROR_B_KM_PER_DAY2, 0.4, 0, "deep B");
+  near(astro_satellite_deep_element_error_deg(0, 36000), atan(2.0 / 36000) * 180 / ASTRO_PI, 1e-12,
+       "deep error at the epoch is E0");
+  near(astro_satellite_deep_element_error_deg(-10, 36000),
+       atan((2.0 + 40.0 + 40.0) / 36000) * 180 / ASTRO_PI, 1e-12, "deep error at 10 days, either sign");
+  near(astro_satellite_deep_element_error_deg(10, 36000), astro_satellite_deep_element_error_deg(-10, 36000),
+       1e-15, "deep error ignores the sign of the age");
+  check(astro_satellite_deep_element_error_deg(5, 36000) > astro_satellite_element_error_deg(5, 36000),
+        "the deep envelope is above the low-orbit one");
+  check(isnan(astro_satellite_deep_element_error_deg(NAN, 36000)), "deep: NaN age gives NaN");
+  near(astro_satellite_deep_element_error_deg(1, 0), astro_satellite_deep_element_error_deg(1, 100),
+       1e-15, "deep: unknown range clamps");
+  AstroErrorInput deep = input(ASTRO_PATH_SATELLITE);
+  deep.element_age_days = 6;
+  deep.distance_au = 37000.0 / 149597870.7;
+  deep.elevation_deg = 30;
+  AstroError deep_out;
+  double deep_sky = astro_error_algorithm_deg(ASTRO_PATH_SATELLITE) +
+                    astro_satellite_deep_element_error_deg(6, 37000) +
+                    ASTRO_DUT1_ERROR_S * ASTRO_EARTH_ROTATION_DEG_S;
+  deep.deep_space = true;
+  deep_out = estimate(&deep);
+  near(deep_out.el_deg, deep_sky, 1e-12, "deep-space estimate uses the deep envelope");
+  deep.deep_space = false;
+  check(estimate(&deep).el_deg < deep_out.el_deg, "the same input without the flag has the LOW envelope");
+
   // Clock term: 0.5 s times the axis rate for a satellite (and 1.9 s for any other path); DUT1
   // enters as Earth rotation only, so a moving satellite adds nothing for DUT1 beyond that.
   in.rate_el_deg_s = 1.0;
@@ -412,6 +441,35 @@ static void test_age_limit(void) {
   near(astro_satellite_perigee_km(NAN, 0.1), 100, 0, "NaN clamps");
 }
 
+// Deep-space age limit: the root of the deep envelope at the perigee height, at most 14 days.
+static void test_deep_age_limit(void) {
+  near(ASTRO_SAT_DEEP_AGE_CAP_DAYS, 14.0, 0, "the cap is 14 days");
+  // A geosynchronous perigee (about 35 700 km): the root is far beyond 14 days, the cap applies.
+  near(astro_satellite_deep_age_limit_days(35700), 14.0, 0, "geosynchronous: capped at 14 days");
+  // A low deep-space perigee: below the cap, the 1 degree root of the deep envelope.
+  // (Below 115 km, E0 alone exceeds 1 degree and the limit is 0.)
+  for (double perigee = 150; perigee <= 600; perigee += 50) {
+    double limit = astro_satellite_deep_age_limit_days(perigee);
+    check(limit <= ASTRO_SAT_DEEP_AGE_CAP_DAYS, "never beyond the cap");
+    if (limit < ASTRO_SAT_DEEP_AGE_CAP_DAYS) {
+      near(astro_satellite_deep_element_error_deg(limit, perigee), 1.0, 1e-9,
+           "deep: error at the limit is 1 degree");
+      check(astro_satellite_deep_element_error_deg(limit * 1.01, perigee) > 1.0, "deep: above the limit");
+    }
+  }
+  // 2 + 4 x + 0.4 x^2 = tan(1 deg) * perigee: 500 km gives 8.73 - 2 = 6.73 km of room.
+  near(astro_satellite_deep_age_limit_days(500), (sqrt(16.0 + 1.6 * (tan(ASTRO_PI / 180) * 500 - 2.0)) - 4.0) / 0.8,
+       1e-9, "deep root at 500 km");
+  // The knee: the root reaches 14 days where tan(1 deg) * perigee = 2 + 56 + 78.4 km.
+  double knee = (2.0 + 4.0 * 14 + 0.4 * 196) / tan(ASTRO_PI / 180);
+  check(astro_satellite_deep_age_limit_days(knee * 0.99) < 14.0 &&
+        astro_satellite_deep_age_limit_days(knee * 1.01) == 14.0, "the cap starts at the knee perigee");
+  near(astro_satellite_deep_age_limit_days(0), astro_satellite_deep_age_limit_days(100), 1e-12,
+       "deep: low perigee clamps");
+  near(astro_satellite_deep_age_limit_days(NAN), astro_satellite_deep_age_limit_days(100), 1e-12,
+       "deep: NaN perigee clamps");
+}
+
 static void test_error_text(void) {
   struct { double err; const char *text; } cases[] = {
     {0, "0.0025"}, {0.0025, "0.0025"}, {0.0026, "0.005"}, {0.0446, "0.05"}, {0.051, "0.1"},
@@ -446,6 +504,7 @@ int main(void) {
   test_error_text();
   test_satellite();
   test_age_limit();
+  test_deep_age_limit();
   if (failures) {
     printf("%d accuracy budget checks failed\n", failures);
     return 1;

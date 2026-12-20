@@ -86,7 +86,10 @@ void astro_pass_begin(AstroPassSearch *search, const AstroSgp4State *sgp4,
   double limit = astro_pass_latitude_limit(elements->inclination,
                                            a_km * (1.0 + elements->eccentricity), phi);
   search->result.kind = ASTRO_PASS_NONE;
-  search->phase = ASTRO_PASS_PHASE_START;
+  search->phase = astro_sat_is_geosynchronous(elements) ? ASTRO_PASS_PHASE_GEO :
+                                                          ASTRO_PASS_PHASE_START;
+  search->geo_above = true;
+  search->geo_below = true;
   if (astro_fabs(phi) > limit) prv_done(search, ASTRO_PASS_NEVER_RISES);
 }
 
@@ -118,6 +121,21 @@ static bool prv_sample(AstroPassSearch *search, double t_s, double *sine) {
   if (prv_sin_elevation(search, t_s, sine)) return true;
   prv_done(search, ASTRO_PASS_FAILED);
   return false;
+}
+
+/* One sample of the geosynchronous phase. After the last: every sample above +0.5 degrees is
+ * GEOSYNCHRONOUS, every sample below -0.5 degrees is NEVER_RISES, anything else (the orbit crosses
+ * the horizon, or grazes it) goes on to the normal search. */
+static void prv_geo(AstroPassSearch *search) {
+  double sine;
+  double t = search->geo_samples * (ASTRO_PASS_GEO_PERIOD_S / ASTRO_PASS_GEO_SAMPLES);
+  if (!prv_sample(search, t, &sine)) return;
+  if (!(sine > ASTRO_PASS_GEO_MARGIN_SIN)) search->geo_above = false;
+  if (!(sine < -ASTRO_PASS_GEO_MARGIN_SIN)) search->geo_below = false;
+  if (++search->geo_samples < ASTRO_PASS_GEO_SAMPLES) return;
+  if (search->geo_above) prv_done(search, ASTRO_PASS_GEOSYNCHRONOUS);
+  else if (search->geo_below) prv_done(search, ASTRO_PASS_NEVER_RISES);
+  else search->phase = ASTRO_PASS_PHASE_START;
 }
 
 static void prv_start(AstroPassSearch *search) {
@@ -269,6 +287,7 @@ static void prv_top(AstroPassSearch *search) {
 static void prv_advance(AstroPassSearch *search) {
   double time;
   switch ((AstroPassPhase)search->phase) {
+    case ASTRO_PASS_PHASE_GEO: prv_geo(search); break;
     case ASTRO_PASS_PHASE_START: prv_start(search); break;
     case ASTRO_PASS_PHASE_SCAN: prv_scan(search); break;
     case ASTRO_PASS_PHASE_PEAK: prv_peak(search); break;

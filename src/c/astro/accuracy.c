@@ -96,7 +96,9 @@ void astro_error_estimate(const AstroErrorInput *in, AstroError *out) {
     double age = prv_nonnegative(in->element_age_days);
     sky += ASTRO_ELEMENT_DRIFT_DEG_PER_DAY2 * age * age;
   } else if (in->path == ASTRO_PATH_SATELLITE) {
-    sky += astro_satellite_element_error_deg(in->element_age_days, in->distance_au * AU_KM) +
+    double range_km = in->distance_au * AU_KM;
+    sky += (in->deep_space ? astro_satellite_deep_element_error_deg(in->element_age_days, range_km) :
+                             astro_satellite_element_error_deg(in->element_age_days, range_km)) +
            ASTRO_DUT1_ERROR_S * ASTRO_EARTH_ROTATION_DEG_S;
   }
   double location_rad = location_m / EARTH_RADIUS_M;
@@ -134,6 +136,18 @@ double astro_satellite_element_error_deg(double age_days, double range_km) {
   return astro_atan2(e_km, range) / ASTRO_DEG;
 }
 
+/* Deep-space envelope (issue #125): 2 + 4 age + 0.4 age^2 km, from SDP4 backward propagation of
+ * GOES 18 (NORAD 51850) and GOES 1 (8366) against JPL Horizons, ages 0.25 to 14 days, in
+ * tools/measure_satellite_age_error.py (DEEP_MODEL) and DESIGN section 7.9. The rounded-up fit
+ * keeps every measured point inside it, the GOES 18 manoeuvre at 6.5 days included. */
+double astro_satellite_deep_element_error_deg(double age_days, double range_km) {
+  double age = astro_fabs(age_days);
+  double range = range_km >= ASTRO_SAT_MIN_RANGE_KM ? range_km : ASTRO_SAT_MIN_RANGE_KM;
+  double e_km = ASTRO_SAT_DEEP_ERROR_E0_KM + ASTRO_SAT_DEEP_ERROR_A_KM_PER_DAY * age +
+                ASTRO_SAT_DEEP_ERROR_B_KM_PER_DAY2 * age * age;
+  return astro_atan2(e_km, range) / ASTRO_DEG;
+}
+
 double astro_satellite_perigee_km(double mean_motion_rad_min, double eccentricity) {
   const double mu = 398600.8, radius = 6378.135;  // WGS-72, as in sgp4.c
   double n = mean_motion_rad_min / 60.0;
@@ -151,6 +165,17 @@ double astro_satellite_age_limit_days(double perigee_km) {
   double room_km = astro_fmax(target_km - ASTRO_SAT_ERROR_E0_KM, 0.0);
   double a = ASTRO_SAT_ERROR_A_KM_PER_DAY, b = ASTRO_SAT_ERROR_B_KM_PER_DAY2;
   return (astro_sqrt(a * a + 4.0 * b * room_km) - a) / (2.0 * b);
+}
+
+/* The deep-space limit: the root of the deep envelope at the perigee height, capped at the
+ * longest age that was measured. Beyond the cap the model is an extrapolation. */
+double astro_satellite_deep_age_limit_days(double perigee_km) {
+  double perigee = perigee_km >= ASTRO_SAT_MIN_RANGE_KM ? perigee_km : ASTRO_SAT_MIN_RANGE_KM;
+  double target_km = astro_tan(ASTRO_SAT_AGE_LIMIT_DEG * ASTRO_DEG) * perigee;
+  double room_km = astro_fmax(target_km - ASTRO_SAT_DEEP_ERROR_E0_KM, 0.0);
+  double a = ASTRO_SAT_DEEP_ERROR_A_KM_PER_DAY, b = ASTRO_SAT_DEEP_ERROR_B_KM_PER_DAY2;
+  double root = (astro_sqrt(a * a + 4.0 * b * room_km) - a) / (2.0 * b);
+  return astro_fmin(root, ASTRO_SAT_DEEP_AGE_CAP_DAYS);
 }
 
 /* Rounds an error bound up to a fixed 1-2.5-5 series so the shown value is still an upper bound

@@ -1,5 +1,5 @@
 // SGP4 near-Earth propagator: Vallado's verification vectors (data/SGP4-VER.TLE and
-// data/tcppver.out), error codes, deep-space rejection, TEME to topocentric
+// data/tcppver.out), error codes, the deep-space span limit, TEME to topocentric
 // alt/az against a direct ECEF/ENU computation, and a --sweep mode for
 // test_sgp4_sweep.py (random elements against the python sgp4 package).
 //
@@ -18,6 +18,7 @@
 #define POSITION_TOLERANCE_KM 5e-8  // 0.05 mm (the brief allows up to 1 mm)
 #define VELOCITY_TOLERANCE_KM_S 5e-9
 #define SKY_TOLERANCE_DEG 0.01
+#define DEEP_SPAN_MIN 1.0e5  // DS_MAX_SPAN_MIN in sgp4.c
 
 static int failures;
 
@@ -148,26 +149,42 @@ static void vector_test(const char *dir) {
   int count = load_cases(dir);
   check(count >= 30, "loaded the verification cases");
   double worst_r = 0, worst_v = 0;
-  int near_cases = 0, deep_cases = 0, error_cases = 0, points = 0;
+  int near_cases = 0, deep_cases = 0, error_cases = 0, points = 0, beyond_span = 0;
   for (int i = 0; i < count; i++) {
     Case *c = &cases[i];
     AstroSgp4State state;
     bool deep = c->rev_per_day < 6.4;  // period >= 225 min
     bool ok = astro_sgp4_init(&c->elements, &state);
     char what[96];
-    snprintf(what, sizeof what, "case %d (%s): init %s", c->satnum, deep ? "deep space" : "near-Earth",
-             deep ? "refuses" : "accepts");
-    check(ok == !deep, what);
+    snprintf(what, sizeof what, "case %d (%s): init accepts", c->satnum,
+             deep ? "deep space" : "near-Earth");
+    check(ok, what);
+    if (!ok) continue;
     if (deep) {
       deep_cases++;
-      continue;
+    } else {
+      near_cases++;
     }
-    near_cases++;
     double case_r = 0, case_v = 0;
     double last = c->start;
     for (int k = 0; k < c->rows; k++) {
       double r[3], v[3];
       int code = astro_sgp4_propagate(&state, c->data[k].t, r, v);
+      if (deep && fabs(c->data[k].t) > DEEP_SPAN_MIN) {
+        // Beyond the deep-space span of sgp4.c (the watch never needs more than weeks).
+        snprintf(what, sizeof what, "case %d t=%.2f: error 7 beyond the span", c->satnum, c->data[k].t);
+        check(code == 7, what);
+        beyond_span++;
+        last = c->data[k].t;
+        continue;
+      }
+      if (code && c->rows == 1) {
+        // Vallado's driver prints the epoch row before it checks the error (33334: error 3).
+        printf("  case %d: error code %d at the epoch (Vallado prints the epoch row anyway)\n",
+               c->satnum, code);
+        error_cases++;
+        break;
+      }
       snprintf(what, sizeof what, "case %d t=%.2f propagates (code %d)", c->satnum, c->data[k].t, code);
       check(code == 0, what);
       if (code) continue;
@@ -183,11 +200,14 @@ static void vector_test(const char *dir) {
     }
     snprintf(what, sizeof what, "case %d: max position error %.3g km, velocity %.3g km/s", c->satnum,
              case_r, case_v);
+    if (case_r > POSITION_TOLERANCE_KM / 10 || case_v > VELOCITY_TOLERANCE_KM_S / 10) {
+      printf("  %s\n", what);
+    }
     check(case_r <= POSITION_TOLERANCE_KM && case_v <= VELOCITY_TOLERANCE_KM_S, what);
     worst_r = fmax(worst_r, case_r);
     worst_v = fmax(worst_v, case_v);
     // tcppver.out stops where Vallado's code failed: the next step must fail here too.
-    if (last + c->step <= c->stop + 1e-9) {
+    if (last + c->step <= c->stop + 1e-9 && fabs(last + c->step) <= DEEP_SPAN_MIN && c->rows > 1) {
       double r[3], v[3];
       int code = astro_sgp4_propagate(&state, last + c->step, r, v);
       printf("  case %d: error code %d at t=%.2f min (output stops after %.2f)\n", c->satnum, code,
@@ -197,8 +217,9 @@ static void vector_test(const char *dir) {
       error_cases++;
     }
   }
-  printf("Vallado vectors: %d near-Earth cases (%d points), %d deep-space cases refused, "
-         "%d error cases\n", near_cases, points, deep_cases, error_cases);
+  printf("Vallado vectors: %d near-Earth and %d deep-space cases (%d points), "
+         "%d error cases\n", near_cases, deep_cases, points, error_cases);
+  printf("%d deep-space points beyond %.0f min refused (error 7)\n", beyond_span, DEEP_SPAN_MIN);
   printf("max position error %.3g km, max velocity error %.3g km/s\n", worst_r, worst_v);
   check(near_cases == 9 && deep_cases == 24 && error_cases >= 3, "case counts");
 }
@@ -235,7 +256,7 @@ static void misc_test(void) {
   bad.mean_motion = 2.0 * ASTRO_PI / 200.0;
   check(astro_sgp4_init(&bad, &scratch), "200 minute period accepted");
   bad.mean_motion = 2.0 * ASTRO_PI / 250.0;
-  check(!astro_sgp4_init(&bad, &scratch), "250 minute period is deep space");
+  check(astro_sgp4_init(&bad, &scratch), "250 minute period accepted (deep space)");
   check(!astro_sgp4_init(NULL, &scratch) && !astro_sgp4_init(&iss, NULL), "NULL rejected");
 }
 
@@ -308,6 +329,7 @@ static void sky_test(void) {
 
 static int sweep(void) {
   AstroSatElements e = {0};
+  e.epoch_jd_utc = 2433281.5 + 27000.0;  // test_sgp4_sweep.py: 27000 days after 1949 Dec 31
   double t;
   while (scanf("%lf %lf %lf %lf %lf %lf %lf %lf", &e.eccentricity, &e.inclination, &e.raan,
                &e.arg_perigee, &e.mean_anomaly, &e.mean_motion, &e.bstar, &t) == 8) {
