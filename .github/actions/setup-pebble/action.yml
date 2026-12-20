@@ -12,7 +12,18 @@ runs:
     - name: Install system dependencies
       shell: bash
       run: |
-        sudo apt-get update
+        # The runner image also lists repositories this project does not use (for example
+        # packages.microsoft.com), and one of them answering 403 fails the whole update with
+        # exit 100. Retry, then go on with the lists that did refresh: the install below
+        # still fails if a package it needs is missing.
+        for attempt in 1 2 3; do
+          sudo apt-get update && break
+          if [ "$attempt" = 3 ]; then
+            echo "::warning::apt-get update failed 3 times; installing from the existing package lists"
+          else
+            sleep $((attempt * 10))
+          fi
+        done
         sudo apt-get install -y libsdl2-2.0-0 libglib2.0-0t64 libpixman-1-0 zlib1g libsndio7.0 libpng16-16t64
     - uses: astral-sh/setup-uv@v7
     - name: Read pinned SDK version
