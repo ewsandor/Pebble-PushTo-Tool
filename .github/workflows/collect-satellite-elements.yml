@@ -1,0 +1,39 @@
+name: Collect satellite element sets
+
+# Issue #123: CelesTrak serves only the current element set, so the history for the element-age
+# refit is collected here, twice a day, into a table in the description of that issue.
+on:
+  schedule:
+    - cron: "17 5,17 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: collect-satellite-elements
+  cancel-in-progress: false
+
+env:
+  ISSUE: "123"
+
+jobs:
+  collect:
+    if: github.repository == 'ewsandor/Pebble-PushTo-Tool'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - name: Add new element sets to the issue table
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE" --jq .body > body.md
+          python3 tools/collect_satellite_elements.py update body.md --out new_body.md
+          if cmp -s body.md new_body.md; then
+            echo "No new element sets."
+          else
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/$ISSUE" -F body=@new_body.md --jq .updated_at
+          fi
