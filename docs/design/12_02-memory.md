@@ -45,6 +45,18 @@ below; the margin over the 3,168 B gate on flint is 3,773 B.
 | `app_resources.pbpack` (all registered app resources, including icons) | 52,571 B |
 | Pebble resource limit | 256 KB |
 
+The ephemeris is the same on every platform. What the watch receives on install (Pebble SDK 4.44,
+release):
+
+| Platform | `app_resources.pbpack` | `pebble-app.bin` | Install total |
+|---|---:|---:|---:|
+| basalt | 52,571 B | 55,400 B | 107,971 B |
+| chalk | 52,571 B | 55,044 B | 107,615 B |
+| diorite | 52,571 B | 55,400 B | 107,971 B |
+| emery | 52,571 B | 95,172 B | 147,743 B |
+| flint | 52,571 B | 55,504 B | 108,075 B |
+| gabbro | 52,571 B | 95,208 B | 147,779 B |
+
 The truncated, compact ephemeris is described in §8.3. Keeping the Moon and Pluto tables in
 `ephemeris.bin` instead of compiled C arrays frees about 2.9 KB of heap at load on flint. The
 float32 decoding (`f32()`, `vsop_batch()`, `__aeabi_f2d`) costs 208 B of `.text` on every platform.

@@ -143,15 +143,3 @@ Moon rows are read four at a time, Pluto rows three at a time (84 B) and VSOP te
 eight float32 at a time. The `--full-moon-series` and `--full-vsop` host reference resources are
 28,820 B and 765,744 B. Both packs are read from Pebble resources on demand rather than copied
 into RAM.
-
-The ephemeris is the same on every platform. What the watch receives on install (Pebble SDK 4.44,
-release):
-
-| Platform | `app_resources.pbpack` | `pebble-app.bin` | Install total |
-|---|---:|---:|---:|
-| basalt | 52,571 B | 55,400 B | 107,971 B |
-| chalk | 52,571 B | 55,044 B | 107,615 B |
-| diorite | 52,571 B | 55,400 B | 107,971 B |
-| emery | 52,571 B | 95,172 B | 147,743 B |
-| flint | 52,571 B | 55,504 B | 108,075 B |
-| gabbro | 52,571 B | 95,208 B | 147,779 B |

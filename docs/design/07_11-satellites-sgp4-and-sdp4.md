@@ -96,11 +96,8 @@ r_TEME --astro_satellite_equatorial--> RA, Dec of date, distance (AU) --astro_ho
   `wscript` (next to the `ASTRO_LOW_MEMORY` list): emery and gabbro only, because SGP4 does not
   fit the 64 KB platforms (§12.2). A platform removed from the list compiles satellites out:
   `sgp4.c` compiles to nothing. App code asks
-  `astro_satellites_supported()` (`astro.h`), never the macro.
-* **Measurement hook.** `pebble build -- --test-sgp4` defines `TEST_SGP4` (`src/c/test_sgp4.[ch]`).
-  When satellites are supported, the app initializes a fixed ISS element set and, on each minute
-  tick, propagates 100 times, logging ms per call and the alt/az for the current observer. Without
-  the define, both hook calls compile to nothing.
+  `astro_satellites_supported()` (`astro.h`), never the macro. The `--test-sgp4` timing hook is
+  described in §12.1.
 
 ### 7.11.1 Deep space: SDP4
 
