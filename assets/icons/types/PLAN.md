@@ -10,7 +10,7 @@ chosen by body, not by type; the generic planet (banded disc) is for any other p
 Black outline, white fill, and only the angles the Pebble style guide allows. Sizes: 25 px (2 px stroke; emery,
 gabbro), 18 px (own drawing, 2 px stroke, 1 px for constellation lines; 64 KB platforms) and
 50 px (3 px stroke; emery banner). Files are `<type>_<size>.svg`; renders are `preview_*.png`.
-`prototype.patch` is the throwaway prototype of `src/c` (reference only; it includes test hooks).
+`preview_gabbro.png` predates the planet icons. `prototype.patch` is the throwaway prototype of `src/c` (reference only; it includes test hooks).
 
 - A star is a four-point diffraction-spike star. A five-point star would read as "favorite".
 - Double and multiple add one or two companions; variable is half filled.
@@ -28,13 +28,14 @@ gabbro), 18 px (own drawing, 2 px stroke, 1 px for constellation lines; 64 KB pl
 3. Label that does not fit, emery and gabbro: first drop the stand-in type words (`M2: Globular cluster` becomes
    `M2`), then step the font down once, then ellipsis. The 64 KB platforms only use the
    ellipsis: the banner has already shown the full text.
-4. Banner, all platforms: the large icon (50 px on emery and gabbro, 25 px on the 64 KB platforms)
-   goes beside the ID, centered with it as one group, when both fit without shrinking the ID.
-   Require a few pixels of spare width: "alf Sco" on emery fits but touches the edge. On emery and
-   gabbro the type words then go below the name, and the lines that are present are centered (40%
-   of the spare height above). On the 64 KB platforms the type words stay above the ID.
-5. Banner, ID too wide: emery puts the 50 px icon above the ID; the others put the main-screen icon
-   beside the type words, or alone when there are none.
+4. Banner, emery: 50 px icon above the ID, type words below the name. Positions are fixed so that
+   nothing moves while stepping through a catalog: offset +4 px from the prototype's base rows when
+   there is a name line (+8 px, as in the previews, leaves M15's three text lines tight above the
+   preview row), and +36 px for an ID alone (Sun, planets), which looks top-heavy otherwise.
+   Rejected: centering per object, and the icon beside the ID when it fits; both make the banner
+   move between objects.
+5. Banner, other platforms: the main-screen icon beside the type words above the ID, or alone when
+   there are none. Rows stay fixed.
 6. The icon shows even where the catalog hides the type words.
 
 Labels cut with an ellipsis, of 531 built-in objects (default label mode):
@@ -49,12 +50,12 @@ Flint free heap at load:
 
 | Build | Before | Prototype |
 |---|---:|---:|
-| release (gate 3,168 B) | 6,941 B | 5,989 B |
-| debug | 2,119 B | 1,191 B |
+| release (gate 3,168 B) | 6,941 B | 6,389 B |
+| debug | 2,119 B | 1,583 B |
 
-**Debug must be fixed as part of this work.** Startup allocates about 1,120 B, so the prototype's
-flint debug build has no room for an icon (up to 298 B each) and silently draws none. The release
-build is fine. Target: at least 2,000 B free at load in flint debug, by tightening the layout
+**Watch flint's debug build.** Startup allocates about 1,120 B, which leaves about 460 B for icons
+(up to 225 B each at 18 px). Icons draw, but an earlier prototype with 1,191 B free silently drew
+none. Target: at least 2,000 B free at load in flint debug, by tightening the layout
 code and trimming debug-only code or text; log an error when an icon fails to load.
 
 ## Drawing rules and open points
@@ -72,7 +73,7 @@ code and trimming debug-only code or text; log an error when an icon fails to lo
 3. `ScreenState`: a type-icon index and the short label. `main_window.c`: two icon slots loaded in
    `update_icons` (not while drawing), freed on unload, recolored with the theme.
 4. Label and banner layout per decisions 2-5. The banner icon is loaded with the other icons, not
-   while drawing as in the prototype.
+   while drawing as in the prototype. Drop the prototype's unused beside-the-ID code.
 5. Docs: `09-user-interface.md`, `12_02-memory.md` (heap, resources, stack), README, screenshots.
 6. Verify: focused emulator groups, stack depth of the draw path, all six platforms (chalk,
    basalt and diorite are not yet checked), debug and release on flint, inverted theme, slides between types, then CI sanity.

@@ -37,7 +37,7 @@ index cd985de..b528795 100644
        snprintf(s_screen.label, sizeof(s_screen.label), "%s",
                 s_object.id[0] ? s_object.id : shown_name);
 diff --git src/c/ui/main_window.c src/c/ui/main_window.c
-index b5bf21e..c121ffb 100644
+index b5bf21e..05c83db 100644
 --- src/c/ui/main_window.c
 +++ src/c/ui/main_window.c
 @@ -118,6 +118,32 @@ static const uint32_t s_icon_resources[] = {
@@ -173,7 +173,7 @@ index b5bf21e..c121ffb 100644
      id_cap = large ? 82 : 63;
      name_cap = large ? 123 : 100;
      name_h = large ? 76 : 72;
-@@ -590,37 +664,80 @@ static void draw_banner(GContext *context, GRect bounds, const Layout *item) {
+@@ -590,37 +664,76 @@ static void draw_banner(GContext *context, GRect bounds, const Layout *item) {
                GTextAlignmentRight);
    }
    const char *type = s_screen->banner_type ? s_screen->banner_type : "";
@@ -203,7 +203,7 @@ index b5bf21e..c121ffb 100644
 +  int primary_w = text_width(primary, primary_fonts[primary_step]);
 +  // The large icon goes beside the ID when both fit without shrinking the ID.
 +  int gap = large ? 8 : 6;
-+  bool beside = s_screen->type_icon && primary_w + gap + BANNER_ICON_SIZE <= room;
++  const bool beside = false;  // the icon keeps one place
 +  bool above = false;
 +#if defined(PBL_PLATFORM_EMERY)
 +  above = s_screen->type_icon && !beside;
@@ -216,13 +216,9 @@ index b5bf21e..c121ffb 100644
 +                                large ? 0 : 1, &name_used);
 +  }
 +  if (type_last) {
-+    // Center the lines that are present, slightly above the middle of the free space.
-+    int start = above ? 25 : id_cap + 14 - BANNER_ICON_SIZE / 2;
-+    int end = secondary[0] ? name_cap - 10 + name_used + (type[0] ? 22 : 0) :
-+              above ? id_cap + 29 : start + BANNER_ICON_SIZE;
-+    int region_top = item->round ? 78 : 22, region_end = item->round ? 197 : 202;
-+    int spare = region_end - region_top - (end - start);
-+    int shift = region_top + (spare > 0 ? spare * 2 / 5 : spare / 2) - start;
++    // Two fixed positions, so that nothing moves between objects of a catalog: one for an ID with
++    // a name (room for two name lines and the type), a lower one for an ID alone.
++    int shift = secondary[0] ? 4 : 36;
 +    id_cap += shift;
 +    name_cap += shift;
 +    if (above) type_cap = 25 + shift;
@@ -271,7 +267,7 @@ index b5bf21e..c121ffb 100644
    }
    if (s_screen->working) {
      draw_text(context, "...", FONT_KEY_GOTHIC_28_BOLD,
-@@ -638,6 +755,59 @@ static void draw_banner(GContext *context, GRect bounds, const Layout *item) {
+@@ -638,6 +751,59 @@ static void draw_banner(GContext *context, GRect bounds, const Layout *item) {
    }
  }
  
@@ -331,7 +327,7 @@ index b5bf21e..c121ffb 100644
  static void place_layer(Layer *layer, GRect frame, GSize screen) {
    layer_set_frame(layer, frame);
    // Content stays where it is on screen when the frame only clips it.
-@@ -803,6 +973,13 @@ static void canvas_update(Layer *layer, GContext *context) {
+@@ -803,6 +969,13 @@ static void canvas_update(Layer *layer, GContext *context) {
    GRect visible = GRect(-bounds.origin.x, -bounds.origin.y, frame.size.w, frame.size.h);
    bounds.origin = GPointZero;
    Layout item = layout();
