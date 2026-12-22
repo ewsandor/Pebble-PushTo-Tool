@@ -8,10 +8,6 @@
 
 #define DEG "\xc2\xb0"
 
-#if defined(PBL_PLATFORM_EMERY) || defined(PBL_PLATFORM_GABBRO)
-#define LARGE_COORDINATE_LAYOUT
-#endif
-
 // Gothic 18 ink starts 7 px below the text origin. Allow for descenders
 // in the footer, but center the clock/temperature on the digit height.
 #define GOTHIC_18_INK_TOP 7
@@ -60,7 +56,10 @@ static const CoordinateFont s_coordinate_fonts[] = {
 
 static Window *s_window;
 static Layer *s_canvas;
-static GDrawCommandImage *s_icons[STATUS_ICON_FLASHLIGHT + 1];
+// The status icons, then the type icons of the shown screen and of the one a transition replaces.
+#define TYPE_SLOT (STATUS_ICON_FLASHLIGHT + 1)
+static GDrawCommandImage *s_icons[TYPE_SLOT + 2];
+static uint32_t s_type_resources[2];  // Of the loaded type icons; 0 for an empty slot.
 static const ScreenState *s_screen;
 static GFont s_value_font;
 static const CoordinateFont *s_value_metrics;
@@ -118,9 +117,39 @@ static const uint32_t s_icon_resources[] = {
   RESOURCE_ID_ICON_CLOCK_18, RESOURCE_ID_ICON_WARNING_18, RESOURCE_ID_ICON_FLASHLIGHT_18};
 #endif
 
+// The type icon resources, which package.json registers in this order per size.
+#define TYPE_ICONS(X) \
+  X(STAR) X(GALAXY) X(OPEN_CLUSTER) X(GLOBULAR_CLUSTER) X(NEBULA) X(PLANETARY_NEBULA) \
+  X(CONSTELLATION) X(OTHER) X(DOUBLE_STAR) X(ASTERISM) X(PLANET) X(DWARF_PLANET) X(ASTEROID) \
+  X(MOON) X(VARIABLE_STAR) X(MULTIPLE_STAR) X(SATELLITE) X(SUN) X(MERCURY) X(VENUS) X(MARS) \
+  X(JUPITER) X(SATURN) X(URANUS) X(NEPTUNE)
+#define TYPE_ICON_INDEX(NAME) TYPE_INDEX_##NAME,
+enum { TYPE_ICONS(TYPE_ICON_INDEX) };
+
+#define TYPE_ICON_GAP 4
+#ifdef LARGE_COORDINATE_LAYOUT
+#define TYPE_ICON_SIZE 25
+#define TYPE_ICON(NAME) RESOURCE_ID_TYPE_##NAME##_25
+#else
+#define TYPE_ICON_SIZE 18
+#define TYPE_ICON(NAME) RESOURCE_ID_TYPE_##NAME##_18
+#endif
+#define TYPE_ICON_ORDER(NAME) _Static_assert( \
+    TYPE_ICON(NAME) == TYPE_ICON(STAR) + TYPE_INDEX_##NAME, "type icon resource order");
+TYPE_ICONS(TYPE_ICON_ORDER)
+
+#if defined(PBL_PLATFORM_EMERY)
+// The banner has the icon above the ID.
+#define BANNER_ICON_SIZE 50
+#define BANNER_ICON(NAME) RESOURCE_ID_TYPE_##NAME##_50
+#define BANNER_ICON_ORDER(NAME) _Static_assert( \
+    BANNER_ICON(NAME) == BANNER_ICON(STAR) + TYPE_INDEX_##NAME, "banner icon resource order");
+TYPE_ICONS(BANNER_ICON_ORDER)
+#endif
+
 static Layout layout(void) {
 #if defined(PBL_PLATFORM_EMERY)
-  return (Layout){.status_h = 24, .label_y = 24, .label_h = 26, .label_ink_top = 10, .label_ink_bottom = 26, .footer_y = 200,
+  return (Layout){.status_h = 24, .label_y = 24, .label_h = 26, .label_ink_top = 5, .label_ink_bottom = 30, .footer_y = 200,
     .status_font = FONT_KEY_GOTHIC_18_BOLD, .label_font = FONT_KEY_GOTHIC_24_BOLD,
     .caption_font = FONT_KEY_GOTHIC_18_BOLD, .footer_font = FONT_KEY_GOTHIC_18};
 #elif defined(PBL_PLATFORM_GABBRO)
@@ -132,7 +161,7 @@ static Layout layout(void) {
     .status_font = FONT_KEY_GOTHIC_14_BOLD, .label_font = FONT_KEY_GOTHIC_18_BOLD,
     .caption_font = FONT_KEY_GOTHIC_14_BOLD};
 #else
-  return (Layout){.status_h = 20, .label_y = 18, .label_h = 22, .label_ink_top = 7, .label_ink_bottom = 19, .footer_y = 144,
+  return (Layout){.status_h = 20, .label_y = 18, .label_h = 22, .label_ink_top = 4, .label_ink_bottom = 22, .footer_y = 144,
     .status_font = FONT_KEY_GOTHIC_18_BOLD, .label_font = FONT_KEY_GOTHIC_18_BOLD,
     .caption_font = FONT_KEY_GOTHIC_14_BOLD, .footer_font = FONT_KEY_GOTHIC_18};
 #endif
@@ -277,12 +306,13 @@ static void set_icon_theme(bool inverted) {
   s_icons_inverted = inverted;
 }
 
-static void load_icon(unsigned icon) {
-  if (!icon || icon >= ARRAY_LENGTH(s_icons) || s_icons[icon]) return;
-  s_icons[icon] = gdraw_command_image_create_with_resource(s_icon_resources[icon]);
+// Loads `resource` into the empty slot `icon` of s_icons; resource 0 is no icon.
+static void load_icon(unsigned icon, uint32_t resource) {
+  if (!resource || s_icons[icon]) return;
+  s_icons[icon] = gdraw_command_image_create_with_resource(resource);
   if (!s_icons[icon]) {
     if (!(s_icon_errors & (1u << icon))) {
-      ASTRO_LOG(APP_LOG_LEVEL_ERROR, "Could not load status icon %u", icon);
+      ASTRO_LOG(APP_LOG_LEVEL_ERROR, "Could not load icon %u", icon);
       s_icon_errors |= 1u << icon;
     }
   } else {
@@ -305,18 +335,45 @@ static bool flashlight_visible(const ScreenState *state) {
 #endif
 }
 
+// The resource of the type icon that a screen draws, or 0.
+static uint32_t type_resource(const ScreenState *state) {
+  if (!state->type_icon || (state->banner && state->has_message)) return 0;
+#if defined(PBL_PLATFORM_EMERY)
+  if (state->banner) return BANNER_ICON(STAR) + state->type_icon - 1;
+#endif
+  return TYPE_ICON(STAR) + state->type_icon - 1;
+}
+
+// Type icon slot i belongs to s_snapshots[i].
+static void update_type_icons(const ScreenState *state, const ScreenState *outgoing) {
+  for (unsigned i = 0; i < 2; ++i) {
+    const ScreenState *screen = &s_snapshots[i];
+    uint32_t resource = screen == state || screen == outgoing ? type_resource(screen) : 0;
+    if (resource == s_type_resources[i]) continue;
+    unload_icon(TYPE_SLOT + i);
+    load_icon(TYPE_SLOT + i, resource);
+    s_type_resources[i] = s_icons[TYPE_SLOT + i] ? resource : 0;
+  }
+}
+
+// The loaded type icon of the screen being drawn, or NULL.
+static GDrawCommandImage *type_image(void) {
+  return s_icons[TYPE_SLOT + (s_screen - s_snapshots)];
+}
+
 // Keeps the icons of both screens loaded while a transition draws them.
 static void update_icons(const ScreenState *state, const ScreenState *outgoing) {
   for (unsigned i = 1; i <= STATUS_ICON_WARNING; ++i) {
     if (i != state->icon && (!outgoing || i != outgoing->icon)) unload_icon(i);
   }
-  load_icon(state->icon);
-  if (outgoing) load_icon(outgoing->icon);
+  load_icon(state->icon, s_icon_resources[state->icon]);
+  if (outgoing) load_icon(outgoing->icon, s_icon_resources[outgoing->icon]);
   if (flashlight_visible(state) || (outgoing && flashlight_visible(outgoing))) {
-    load_icon(STATUS_ICON_FLASHLIGHT);
+    load_icon(STATUS_ICON_FLASHLIGHT, s_icon_resources[STATUS_ICON_FLASHLIGHT]);
   } else {
     unload_icon(STATUS_ICON_FLASHLIGHT);
   }
+  update_type_icons(state, outgoing);
 }
 
 #if defined(ASTRO_SATELLITES)
@@ -454,6 +511,62 @@ static void draw_footer(GContext *context, GRect bounds, const Layout *item) {
             GRect(4, text_y, width - 8, 24), GTextAlignmentRight);
 }
 
+/* Draws the type icon at the left edge of `box`, or so that it and `text_w` px of text are
+ * centered in it, centered on `cap_mid` (the middle of the text's capitals), and leaves the
+ * text's part in `box`. False, with `box` unchanged, without an icon.
+ * Not inlined, and it returns before the text is drawn: text drawing is the deepest path of the
+ * 2 KB stack (DESIGN section 12.2), so no frame of the icon code is under it. */
+static bool __attribute__((noinline)) draw_type_icon(GContext *context, GRect *box, int text_w,
+                                                     int cap_mid, bool centered) {
+  GDrawCommandImage *image = type_image();
+  if (!image) return false;
+  int lead = TYPE_ICON_SIZE + (centered && !text_w ? 0 : TYPE_ICON_GAP);
+  int spare = centered ? box->size.w - lead - text_w : 0;
+  if (spare > 0) {
+    box->origin.x += spare / 2;
+    box->size.w -= spare - 1;
+  }
+  gdraw_command_image_draw(context, image, GPoint(box->origin.x, cap_mid - TYPE_ICON_SIZE / 2));
+  box->origin.x += lead;
+  box->size.w -= lead;
+  return true;
+}
+
+// The type icon and `text` as one group in `box`: at its left edge, or centered.
+static inline __attribute__((always_inline)) void draw_type_text(
+    GContext *context, const char *text, const char *font, GRect box, int cap_mid,
+    bool centered) {
+  if (draw_type_icon(context, &box, centered ? text_width(text, font) : 0, cap_mid, centered)) {
+    centered = false;
+  }
+  draw_text(context, text, font, box, centered ? GTextAlignmentCenter : GTextAlignmentLeft);
+}
+
+// The main screen's object label, with the type icon before it.
+static inline __attribute__((always_inline)) void draw_label(
+    GContext *context, const Layout *item, int x, int width, bool centered) {
+  GRect box = GRect(x, item->label_y - 2, width, item->label_h);
+  const char *text = s_screen->label, *font = item->label_font;
+#ifdef LARGE_COORDINATE_LAYOUT
+  // A label that does not fit drops the stand-in type words, then takes a smaller font.
+  int cap_mid = box.origin.y + 17;
+  int room = width - (s_screen->type_icon ? TYPE_ICON_SIZE + TYPE_ICON_GAP : 0);
+  static char id[sizeof(s_screen->banner_id)];  // Off the 2 KB stack; see draw_footer.
+  if (s_screen->label_id_len && text_width(text, font) > room) {
+    memcpy(id, text, s_screen->label_id_len);
+    id[s_screen->label_id_len] = '\0';
+    text = id;
+  }
+  if (text_width(text, font) > room) {
+    font = FONT_KEY_GOTHIC_18_BOLD;
+    box.origin.y += 4;
+  }
+#else
+  int cap_mid = box.origin.y + 13;
+#endif
+  draw_type_text(context, text, font, box, cap_mid, centered);
+}
+
 static void draw_main(GContext *context, GRect bounds, Layout *item) {
   int width = bounds.size.w;
   int icon_size = width >= 200 ? 25 : 18;
@@ -461,7 +574,7 @@ static void draw_main(GContext *context, GRect bounds, Layout *item) {
     choose_font(item, width);
   }
   if (!item->round) {
-    // The label's nominal bottom balances names with and without descenders.
+    // The label row is as tall as its type icon, which overlaps the text above and below.
     int label_h = item->label_ink_bottom - item->label_ink_top;
     int spare = item->footer_y - item->status_h - 1 - label_h -
                 2 * (CAPTION_INK_H + s_value_metrics->ink_h);
@@ -481,8 +594,6 @@ static void draw_main(GContext *context, GRect bounds, Layout *item) {
     }
     if (s_screen->flashlight) draw_icon(context, STATUS_ICON_FLASHLIGHT, x, icon_y, icon_size);
     draw_separator(context, width, item->status_h);
-    draw_text(context, s_screen->label, item->label_font,
-              GRect(4, item->label_y - 2, width - 8, item->label_h), GTextAlignmentLeft);
   } else {
     static char status[40];  // Off the 2 KB stack; see draw_footer.
     unsigned icon = s_screen->icon ? s_screen->icon :
@@ -510,9 +621,9 @@ static void draw_main(GContext *context, GRect bounds, Layout *item) {
       if (x + icon_size > width - 35) x = width - 35 - icon_size;
       draw_icon(context, icon, x, icon_y, icon_size);
     }
-    draw_text(context, s_screen->label, item->label_font,
-              GRect(36, item->label_y - 2, width - 72, item->label_h), GTextAlignmentCenter);
   }
+  // One call site, so that no frame of its own is under the label's text drawing.
+  draw_label(context, item, item->round ? 36 : 4, width - (item->round ? 72 : 8), item->round);
   draw_coordinates(context, bounds.size, item);
   draw_footer(context, bounds, item);
 }
@@ -552,16 +663,18 @@ static void draw_banner(GContext *context, GRect bounds, const Layout *item) {
   // group with equal gaps between glyphs; the group is centered (allowing for
   // a two-line name) between the title and the preview or bottom edge, and the
   // preview is as far from the bottom edge as the title is from the top.
+  // The type icon shares the type row; emery instead has a large one above the
+  // ID and the type words below the name (see below).
   bool large = width >= 200 && height >= 220;
   int type_cap, id_cap, name_cap, name_h, preview_cap;
   if (item->round) {
-    type_cap = small ? 60 : 86;
+    type_cap = small ? 58 : 83;
     id_cap = small ? 79 : 110;
     name_cap = small ? 116 : 149;
     name_h = small ? 44 : 52;
     preview_cap = height - 57;
   } else {
-    type_cap = large ? 56 : 44;
+    type_cap = large ? 25 : 39;  // large is emery: the top of its banner icon
     id_cap = large ? 82 : 63;
     name_cap = large ? 123 : 100;
     name_h = large ? 76 : 72;
@@ -590,10 +703,6 @@ static void draw_banner(GContext *context, GRect bounds, const Layout *item) {
               GTextAlignmentRight);
   }
   const char *type = s_screen->banner_type ? s_screen->banner_type : "";
-  // Gothic line boxes start 10 px (24 and 28) or 7 px (18) above the capitals.
-  draw_text(context, type, large ? FONT_KEY_GOTHIC_24 : FONT_KEY_GOTHIC_18,
-            GRect(side, type_cap - (large ? 10 : 7), width - 2 * side, 28),
-            GTextAlignmentCenter);
   const char *primary = s_screen->banner_id[0] ? s_screen->banner_id : s_screen->banner_name;
   const char *secondary = s_screen->banner_id[0] ? s_screen->banner_name : "";
   const char *primary_fonts[] = {FONT_KEY_BITHAM_42_BOLD, FONT_KEY_BITHAM_30_BLACK,
@@ -602,6 +711,24 @@ static void draw_banner(GContext *context, GRect bounds, const Layout *item) {
   // Distance from the top of each font's line box to the middle of its capitals,
   // so every font is drawn on the center line of Bitham 42's 29 px capitals.
   static const uint8_t primary_centers[] = {27, 20, 19, 16, 12};
+#if defined(PBL_PLATFORM_EMERY)
+  // Two fixed positions, so that nothing moves between the objects of a catalog: one with lines
+  // below the ID (room for two name lines and the type words) and a lower one for an ID alone.
+  int shift = secondary[0] || type[0] ? 4 : 36;
+  id_cap += shift;
+  name_cap += shift;
+  if (type[0]) name_h = 60;
+  GDrawCommandImage *image = type_image();
+  if (image) {
+    gdraw_command_image_draw(context, image,
+                             GPoint((width - BANNER_ICON_SIZE) / 2, type_cap + shift));
+  }
+#else
+  // Gothic line boxes start 10 px (24 and 28) or 7 px (18) above the capitals.
+  draw_type_text(context, type, large ? FONT_KEY_GOTHIC_24 : FONT_KEY_GOTHIC_18,
+                 GRect(side, type_cap - (large ? 10 : 7), width - 2 * side, 28),
+                 type_cap + (large ? 7 : 5), true);
+#endif
   int id_center = id_cap + 14;
   unsigned primary_step = 0;
   while (primary_step + 1 < ARRAY_LENGTH(primary_fonts) &&
@@ -611,17 +738,25 @@ static void draw_banner(GContext *context, GRect bounds, const Layout *item) {
   draw_text(context, primary, primary_fonts[primary_step],
             GRect(side, id_center - primary_centers[primary_step], width - 2 * side, 50),
             GTextAlignmentCenter);
+  static const uint8_t name_pads[] = {10, 10, 7};
+  unsigned name_step = 0;
+  int name_used = 0;
   if (secondary[0]) {
     // The largest font that fits the name's row, then ellipsis.
     const char *name_fonts[] = {FONT_KEY_GOTHIC_28_BOLD, FONT_KEY_GOTHIC_24_BOLD,
                                 FONT_KEY_GOTHIC_18_BOLD};
-    unsigned name_step = fit_font_height(secondary, width - 2 * side, name_h, name_fonts,
-                                         ARRAY_LENGTH(name_fonts), large ? 0 : 1, NULL);
-    static const uint8_t name_pads[] = {10, 10, 7};
+    name_step = fit_font_height(secondary, width - 2 * side, name_h, name_fonts,
+                                ARRAY_LENGTH(name_fonts), large ? 0 : 1, &name_used);
     graphics_draw_text(context, secondary, fonts_get_system_font(name_fonts[name_step]),
       GRect(side, name_cap - name_pads[name_step], width - 2 * side, name_h),
       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
   }
+#if defined(PBL_PLATFORM_EMERY)
+  if (name_used > name_h) name_used = name_h;
+  draw_text(context, type, FONT_KEY_GOTHIC_24,
+            GRect(side, name_cap - name_pads[name_step] + name_used - 1, width - 2 * side, 28),
+            GTextAlignmentCenter);
+#endif
   if (s_screen->working) {
     draw_text(context, "...", FONT_KEY_GOTHIC_28_BOLD,
               GRect(side, large ? preview_cap - 14 : height - (item->round ? 48 : 34),
@@ -865,6 +1000,7 @@ static void window_unload(Window *window) {
   for (unsigned i = 1; i < ARRAY_LENGTH(s_icons); ++i) {
     unload_icon(i);
   }
+  s_type_resources[0] = s_type_resources[1] = 0;
   if (s_canvas) layer_destroy(s_canvas);
   if (s_back) layer_destroy(s_back);
   s_canvas = s_back = NULL;
