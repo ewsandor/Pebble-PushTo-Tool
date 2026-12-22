@@ -1,6 +1,6 @@
-diff --git home/user/Pebble-PushTo-Tool/src/c/pebble_pushto_tool.c src/c/pebble_pushto_tool.c
+diff --git src/c/pebble_pushto_tool.c src/c/pebble_pushto_tool.c
 index cd985de..b528795 100644
---- home/user/Pebble-PushTo-Tool/src/c/pebble_pushto_tool.c
+--- src/c/pebble_pushto_tool.c
 +++ src/c/pebble_pushto_tool.c
 @@ -29,7 +29,7 @@
  #define DEG "\xc2\xb0"
@@ -36,9 +36,9 @@ index cd985de..b528795 100644
      if (s_settings.label_mode == 0) {
        snprintf(s_screen.label, sizeof(s_screen.label), "%s",
                 s_object.id[0] ? s_object.id : shown_name);
-diff --git home/user/Pebble-PushTo-Tool/src/c/ui/main_window.c src/c/ui/main_window.c
+diff --git src/c/ui/main_window.c src/c/ui/main_window.c
 index b5bf21e..c121ffb 100644
---- home/user/Pebble-PushTo-Tool/src/c/ui/main_window.c
+--- src/c/ui/main_window.c
 +++ src/c/ui/main_window.c
 @@ -118,6 +118,32 @@ static const uint32_t s_icon_resources[] = {
    RESOURCE_ID_ICON_CLOCK_18, RESOURCE_ID_ICON_WARNING_18, RESOURCE_ID_ICON_FLASHLIGHT_18};
@@ -345,9 +345,9 @@ index b5bf21e..c121ffb 100644
    GColor background = s_screen->inverted ? GColorBlack : GColorWhite;
    GColor foreground = s_screen->inverted ? GColorWhite : GColorBlack;
    graphics_context_set_fill_color(context, background);
-diff --git home/user/Pebble-PushTo-Tool/src/c/ui/main_window.h src/c/ui/main_window.h
+diff --git src/c/ui/main_window.h src/c/ui/main_window.h
 index 9afca7c..2929cd9 100644
---- home/user/Pebble-PushTo-Tool/src/c/ui/main_window.h
+--- src/c/ui/main_window.h
 +++ src/c/ui/main_window.h
 @@ -28,6 +28,8 @@ typedef struct {
    bool filter_notice;
