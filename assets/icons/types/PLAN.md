@@ -10,8 +10,7 @@ chosen by body, not by type; the generic planet (banded disc) is for any other p
 Black outline, white fill, and only the angles the Pebble style guide allows. Sizes: 25 px (2 px stroke; emery,
 gabbro), 18 px (own drawing, 2 px stroke, 1 px for constellation lines; 64 KB platforms) and
 50 px (3 px stroke; emery banner). Files are `<type>_<size>.svg`; renders are `preview_*.png`.
-`preview_planets.png` (a local approximation) has the current Mars and Neptune; the emulator sheets show an
-earlier drawing of those two, and `preview_gabbro.png` predates the planet icons.
+`prototype.patch` is the throwaway prototype of `src/c` (reference only; it includes test hooks).
 
 - A star is a four-point diffraction-spike star. A five-point star would read as "favorite".
 - Double and multiple add one or two companions; variable is half filled.
@@ -29,11 +28,13 @@ earlier drawing of those two, and `preview_gabbro.png` predates the planet icons
 3. Label that does not fit, emery and gabbro: first drop the stand-in type words (`M2: Globular cluster` becomes
    `M2`), then step the font down once, then ellipsis. The 64 KB platforms only use the
    ellipsis: the banner has already shown the full text.
-4. Banner, emery: 50 px icon above the ID; the type words move below the name.
-   The group of lines that are present is centered (40% of the spare height above it), so the icon
-   moves slightly between objects with different lines.
-5. Banner, other platforms: the main-screen icon beside the type words, or alone when there are
-   none. No room for 50 px.
+4. Banner, all platforms: the large icon (50 px on emery and gabbro, 25 px on the 64 KB platforms)
+   goes beside the ID, centered with it as one group, when both fit without shrinking the ID.
+   Require a few pixels of spare width: "alf Sco" on emery fits but touches the edge. On emery and
+   gabbro the type words then go below the name, and the lines that are present are centered (40%
+   of the spare height above). On the 64 KB platforms the type words stay above the ID.
+5. Banner, ID too wide: emery puts the 50 px icon above the ID; the others put the main-screen icon
+   beside the type words, or alone when there are none.
 6. The icon shows even where the catalog hides the type words.
 
 Labels cut with an ellipsis, of 531 built-in objects (default label mode):
@@ -44,16 +45,22 @@ Labels cut with an ellipsis, of 531 built-in objects (default label mode):
 | gabbro | 105 | 187 | 102 |
 | flint | 224 | 328 | 328 (rule not used) |
 
-Flint release free heap at load: 6,941 B before, 6,421 B in the prototype (gate 3,168 B). Up to
-two icons are also loaded at run time (current and outgoing screen); measure this.
+Flint free heap at load:
+
+| Build | Before | Prototype |
+|---|---:|---:|
+| release (gate 3,168 B) | 6,941 B | 5,989 B |
+| debug | 2,119 B | 1,191 B |
+
+**Debug must be fixed as part of this work.** Startup allocates about 1,120 B, so the prototype's
+flint debug build has no room for an icon (up to 298 B each) and silently draws none. The release
+build is fine. Target: at least 2,000 B free at load in flint debug, by tightening the layout
+code and trimming debug-only code or text; log an error when an icon fails to load.
 
 ## Drawing rules and open points
 
 - Draw 2 px dots as a 1 px stroked, filled square on pixel centers; a zero-length stroke is gray on
   the antialiased platforms. Unstroked fills lose edge pixels: stroke every solid shape.
-- Emery banner with a two-line name and type words (M15) is tight above the preview row: move the
-  group up a few pixels in that case.
-- Check the current Mars and Neptune, and Mercury to Neptune at 50 px, on an emulator.
 
 ## Steps
 
@@ -64,7 +71,8 @@ two icons are also loaded at run time (current and outgoing screen); measure thi
    compile-time check of that order.
 3. `ScreenState`: a type-icon index and the short label. `main_window.c`: two icon slots loaded in
    `update_icons` (not while drawing), freed on unload, recolored with the theme.
-4. Label and banner layout per decisions 2-5.
+4. Label and banner layout per decisions 2-5. The banner icon is loaded with the other icons, not
+   while drawing as in the prototype.
 5. Docs: `09-user-interface.md`, `12_02-memory.md` (heap, resources, stack), README, screenshots.
 6. Verify: focused emulator groups, stack depth of the draw path, all six platforms (chalk,
-   basalt and diorite are not yet checked), inverted theme, slides between types, then CI sanity.
+   basalt and diorite are not yet checked), debug and release on flint, inverted theme, slides between types, then CI sanity.
