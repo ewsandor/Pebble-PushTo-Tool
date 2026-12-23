@@ -130,7 +130,7 @@ CATALOG_STUB := stub/favorites_stub.c
 CATALOG_HEADERS := $(wildcard $(ROOT)/src/c/catalog/*.h) $(wildcard $(ROOT)/src/c/util/*.h) \
                    $(ROOT)/src/c/services/persist_keys.h $(ROOT)/src/c/logging.h stub/pebble.h
 
-# Phone catalogs on with four slots and no satellites, on with one slot, a small cache and
+# Phone catalogs on with five slots and no satellites, on with one slot, a small cache and
 # satellites, and off (the 64 KB platforms).
 $(OUT)/test_catalog_cache: test_catalog_cache.c $(CATALOG_SOURCES) $(CATALOG_STUB) $(CATALOG_HEADERS) | $(OUT)
 	$(CC) $(CFLAGS) -Istub -DCATALOG_PHONE $(filter %.c,$^) $(LDLIBS) -o $@

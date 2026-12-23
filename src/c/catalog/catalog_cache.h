@@ -16,9 +16,9 @@
 #define CATALOG_TITLE_BYTES 24u
 
 /* Cache size: phone catalogs exist only on emery and gabbro (1 MB of persist storage, DESIGN
- * §3.8, §8.8). Slot chunks are counted over both blobs of a catalog. */
+ * §3.8, §8.8): four custom lists and the satellites stay cached together. Slot chunks are counted over both blobs of a catalog. */
 #if !defined(CATALOG_CACHE_SLOTS)
-#define CATALOG_CACHE_SLOTS 4u
+#define CATALOG_CACHE_SLOTS 5u
 #endif
 #if !defined(CATALOG_CACHE_CHUNKS)
 #define CATALOG_CACHE_CHUNKS 128u

@@ -182,8 +182,10 @@ void favorites_deinit(void) {
 }
 
 bool favorites_object(uint16_t position, CatalogObject *object) {
-  if (position >= s_count) return false;
-  uint32_t ref = ref_at(entry((uint8_t)position));
+  return position < s_count && favorites_reference_object(ref_at(entry((uint8_t)position)), object);
+}
+
+bool favorites_reference_object(uint32_t ref, CatalogObject *object) {
   uint16_t id = favorites_ref_catalog(ref);
   uint8_t index;
   if (s_source.id != id &&

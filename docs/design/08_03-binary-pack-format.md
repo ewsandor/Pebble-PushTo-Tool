@@ -42,7 +42,10 @@ FixedRecord (20 bytes)            — provider = FIXED
   int16  mag_cmag        V magnitude × 100; INT16_MIN = unknown
   uint8  type            object type code (below)
   uint8  flags           bit 0 TYPE_HIDDEN: do not print this record's type label (CSV `hide_type` = 1);
-                         bits 1–7 reserved, 0
+                         bit 1 REFERENCE (phone catalogs only): the record stands for an object of a
+                         built-in catalog. The first 4 bytes hold its 24-bit reference (§8.9), the
+                         other fields are 0, and the object is read from that catalog;
+                         bits 2–7 reserved, 0
   uint16 id_str          e.g. "M31", "alf CMa", "And"
   uint16 name_str        e.g. "Andromeda Galaxy", "Sirius", "Andromeda" (0 = none)
 

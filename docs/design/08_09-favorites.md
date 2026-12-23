@@ -50,7 +50,8 @@ the source catalog's `hidden_types` (§8.2), as in the source. The Solar System 
 (§7.5) belongs to the Solar System catalog only: a planet read through Favorites is calculated
 each time. A reference to an unknown catalog, to an index past the end, or to Favorites itself
 fails to read (the last would recurse). The source catalog may be hidden: hiding affects Select
-only, and a favorite from a hidden catalog still works.
+only, and a favorite from a hidden catalog still works. `favorites_reference_object()` does the
+reading; custom lists use it for their reference records (§8.8).
 
 **Long-press Up** (§9.9) on the main screen, with an object shown (an empty Favorites only
 shows the hint banner, see Empty state below): a short vibration. An object that cannot be referenced

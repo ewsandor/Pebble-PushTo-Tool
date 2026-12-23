@@ -44,7 +44,7 @@ bit is set. The write order is: header with the bit clear, chunks, read-back of 
 chunks against the FNV-1a 32 checksum, then the header with the bit set. A transfer cut off at any
 point, a flipped bit or a missing chunk therefore never opens. At start `catalog_cache_init()`
 verifies each complete blob once and keeps the result in a RAM bitmap, and a catalog whose slot is
-incomplete counts as not cached. There are 4 slots (`CATALOG_CACHE_SLOTS`); a new catalog replaces a free slot, else the least
+incomplete counts as not cached. There are 5 slots (`CATALOG_CACHE_SLOTS`: four custom lists and the satellites); a new catalog replaces a free slot, else the least
 recently used (the stamp is bumped on each open), so the open catalog's slot is never replaced.
 A catalog that does not fit (blob lengths over `CATALOG_CACHE_CHUNKS` = 128 chunks of one slot,
 16 KB) is refused at `CAT_BEGIN`, before anything is written or deleted, with status `TOO_LARGE`. Removing a
@@ -86,6 +86,16 @@ directory on ready and when it changes, and runs the transfers through the send 
 replaces the stored catalogs (test hook; the settings page never produces one; `mute` makes the
 phone ignore requests). No app feature lets a user add a CSV phone catalog; satellites are the
 only phone catalog the app produces.
+
+**References.** A fixed phone catalog can mix its own objects with references to objects of the
+built-in catalogs, Solar System bodies included (record flag REFERENCE, §8.3).
+`catalog_object()` hands such a record to `favorites_reference_object()`, the reader Favorites
+uses (§8.9), so the object has its source's provider, `source_id` and `source_index`: a planet
+moves, hold Up adds the object to Favorites, and the type label follows the source catalog. The
+builder and the resource pack never hold references; the flag is ignored there. A reference that
+cannot be read is skipped while cycling instead of ending the search. In the CSV that
+`catalog_blob.js` encodes, a `ref` column holds `catalogId:index`; such a row's other columns are
+ignored.
 
 **List changes and the default object.** `catalog_cache_begin` for blob 0 of a slot whose blob 0 is
 complete and whose checksum differs from the new one calls `selection_forget(id)` once the new
@@ -219,7 +229,7 @@ to the app's own keys, 462 keys of 1 B, or 107 keys of 44 B. That is about 12 B 
 and a header, about 2.8 KB) with the directory (8 entries, about 0.5 KB) needs about 3.3 KB. The
 page allocation of flint, emery and gabbro (1 MB) is not characterized.
 
-**Tests.** `test/astro/test_catalog_cache.c` (host, run with 4 slots and with 1 slot and 20
+**Tests.** `test/astro/test_catalog_cache.c` (host, run with 5 slots and with 1 slot and 20
 chunks) covers directory validation, transfers, write counts, restart, cut-off writes at each
 step, corrupt copies, LRU, the second blob and satellites; `test_satellite_decode.c` covers the
 ElementRecord conversion. The emulator case `ui-phone-catalog`

@@ -1,6 +1,7 @@
 /* Phone catalogs in the persist cache (DESIGN §8.8): the directory, the transfer, the reader and
  * the decoder in catalog.c working on top of it, against a RAM persist store. */
 #include "../../src/c/catalog/catalog.h"
+#include "../../src/c/catalog/favorites.h"
 #include "../../src/c/services/selection.h"
 
 #include <math.h>
@@ -262,6 +263,40 @@ int main(void) {
   return 0;
 }
 #else
+extern uint32_t g_stub_reference;
+
+// Reference records (flag bit 1) go to the Favorites reader in a list, and only there.
+static void test_reference_records(void) {
+  Blob mixed;
+  Catalog catalog;
+  CatalogObject object;
+  make_blob(&mixed, 0, 3);
+  for (int i = 1; i < 3; ++i) {
+    uint8_t *r = mixed.bytes + 20 + i * 20;
+    memset(r, 0, 20);
+    put32(r, favorites_make_ref(0x26C5, (uint16_t)(i - 1)));
+    r[15] = CATALOG_RECORD_REFERENCE;
+  }
+  mixed.checksum = catalog_checksum(CATALOG_CHECKSUM_START, mixed.bytes, mixed.length);
+  Spec spec = {FIRST + 21, 0, &mixed, NULL, "Mixed"};
+  size_t length = make_directory(&spec, 1);
+  catalog_dir_apply(s_message, length);
+  check(transfer(FIRST + 21, 0, &mixed, -1) == CATALOG_OK &&
+        catalog_open(index_of(FIRST + 21), &catalog) && catalog_is_list(&catalog), "a mixed list");
+  g_stub_reference = 0;
+  check(catalog_object(&catalog, 0, &object) && object.source_id == FIRST + 21 && !g_stub_reference,
+        "a normal record of a mixed list");
+  check(catalog_object(&catalog, 1, &object) && object.source_id == 0x26C5 &&
+        g_stub_reference == 0x26C5, "a reference record names its source");
+  check(!catalog_object(&catalog, 2, &object) && g_stub_reference == (0x26C5 | 0x8000),
+        "a reference that cannot be read fails");
+  // The pack never holds references: the flag means nothing there.
+  s_pack[20 + 20 + 15] |= CATALOG_RECORD_REFERENCE;
+  g_stub_reference = 0;
+  check(catalog_open(0, &catalog) && !catalog_is_list(&catalog) &&
+        catalog_object(&catalog, 0, &object) && !g_stub_reference, "ignored in a built-in catalog");
+}
+
 int main(void) {
   Blob list, other, elements, elements2, big, bad, solar, sat;
   uint8_t wanted;
@@ -476,9 +511,12 @@ int main(void) {
   check(catalog_cache_info(FIRST, &info) && info.provider == 0, "open the first catalog");
   Spec four[4] = {three[0], three[1], three[2], {FIRST + 3, 0, &list, NULL, "Four"}};
   Spec five[5] = {three[0], three[1], three[2], four[3], {FIRST + 4, 0, &other, NULL, "Five"}};
-  length = make_directory(five, 5);
+  Spec all[6] = {five[0], five[1], five[2], five[3], five[4], {FIRST + 20, 0, &list, NULL, "Filler"}};
+  length = make_directory(all, 6);
   catalog_dir_apply(s_message, length);
   check(transfer(FIRST + 3, 0, &list, -1) == CATALOG_OK, "fourth");
+  check(transfer(FIRST + 20, 0, &list, -1) == CATALOG_OK &&
+        state_of(FIRST + 1, &wanted) == CACHE_FRESH, "five slots hold five catalogs");
   check(catalog_cache_info(FIRST + 2, &info), "use the third catalog");
   check(transfer(FIRST + 4, 0, &other, -1) == CATALOG_OK, "fifth");
   check(state_of(FIRST + 1, &wanted) == CACHE_MISSING && state_of(FIRST, &wanted) == CACHE_FRESH &&
@@ -776,6 +814,8 @@ int main(void) {
     check(transfer(id, 0, &changed, -1) == CATALOG_OK && selection_object(id, &saved) && saved == 2,
           "and the next identical one keeps the new selection");
   }
+
+  test_reference_records();
 
   (void)s_unused;
   if (s_failures) return EXIT_FAILURE;

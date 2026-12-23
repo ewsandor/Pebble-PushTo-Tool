@@ -998,11 +998,53 @@ inject()
             if self.selection[0] != big or self.persist_writes() <= written:
                 raise AssertionError(f"The second catalog did not load: {self.selection}, "
                                      f"{self.persist_writes()} writes, was {written}")
+            self.check_reference_list(objects, base + 2, visible)
         finally:
             self.set_phone_catalogs([])
             self.capture(BASE_SETTINGS)
         if self.selection[0] >= count:
             raise AssertionError(f"Removing the phone catalogs left catalog {self.selection[0]} open")
+
+    def check_reference_list(self, objects, phone_id, visible):
+        """A list that mixes its own object with references to built-in ones (#8).
+
+        `visible` is the number of built-in catalogs Select cycles through.
+        """
+        ids, count = catalog_ids(), len(objects)
+        rows = [objects[0][4], objects[2][30]]  # a planet and a Messier object
+        csv_text = "\n".join(
+            ["# id: phone_mixed", "# title: Mixed", "# short_title: Mixed", "# provider: fixed",
+             "# flags: bypass_filters", "id,name,ra_deg,dec_deg,mag,type,ref",
+             "MX1,Own object,83.8,-5.4,4.0,nebula,", f",,,,,,{ids[0]}:4", f",,,,,,{ids[2]}:30"]) + "\n"
+        self.set_phone_catalogs([(phone_id, csv_text)])
+        # The open catalog left the directory, so the first one opens. The list is not cached: stop
+        # on it and wait, because another Select would pass it.
+        deadline = time.monotonic() + 15
+        while self.capture()[1][0] != 0:
+            if time.monotonic() >= deadline:
+                raise AssertionError(f"Expected the first catalog, got {self.selection}")
+            time.sleep(0.5)
+        self.select_quickly(visible)
+        settings = {**BASE_SETTINGS, "CFG_LABEL_MODE": 1}
+        expected = ["Own object"] + [row["name"] or row["id"] for row in rows]
+        deadline = time.monotonic() + 30
+        labels = []
+        while len(labels) < len(expected) and time.monotonic() < deadline:
+            screen, (catalog, obj, _), _ = self.capture(settings)
+            if catalog != count or screen[0] != "0" or obj != len(labels):
+                time.sleep(0.5)  # the list is loading, or a planet is being calculated
+                continue
+            labels.append(screen[3])
+            if len(labels) < len(expected):
+                self.quick_interactions([("click", "down", 0.1)])
+        if labels != expected:
+            raise AssertionError(f"The mixed list shows {labels}, expected {expected}")
+        # Hold Up on a reference adds the object it names; a second one removes it again.
+        for text in ("Added to Favorites", "Removed from Favorites"):
+            banner = self.long_up()
+            if banner != text:
+                raise AssertionError(f"Hold Up on a reference: {banner!r}, expected {text!r}")
+            time.sleep(1.5)
 
     def favorites_state(self):
         """(persist writes since launch, shown count) from the latest TEST_FAVORITES line."""

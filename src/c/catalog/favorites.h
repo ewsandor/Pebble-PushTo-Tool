@@ -52,6 +52,8 @@ uint8_t favorites_shown(void);
 bool favorites_find(uint32_t ref, uint16_t *position);
 // Whether the entry at a position is removed (and must be skipped).
 bool favorites_removed(uint16_t position);
+// Reads the object a reference names through its source catalog; false if there is none.
+bool favorites_reference_object(uint32_t ref, CatalogObject *object);
 // Reads the object at a position through its source catalog.
 bool favorites_object(uint16_t position, CatalogObject *object);
 // Makes the object a favorite if it is not one, else removes it, and sends the change.

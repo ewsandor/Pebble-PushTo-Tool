@@ -18,8 +18,8 @@
   or banner is shown while cycling it. The flag is for objects the user chose on purpose
   (Favorites, §8.9) and for satellites (§8.8), which are usually below the horizon. The Advanced
   setting "Apply filters to Favorites" (`CFG_FILTER_LISTS`, default off) makes the watch ignore
-  the flag for Favorites, so the filters apply there as in any other catalog. It concerns
-  Favorites only: satellites and any future catalog with the flag keep skipping the filters. The
+  the flag for Favorites and for fixed catalogs from the phone (custom lists, §8.8), so the filters
+  apply there as in any other catalog. Satellites keep skipping the filters. The
   emulator case `ui-filter-bypass` sets the flag on a loaded catalog through the
   `TEST_CATALOG_FLAGS` test message (§10.2).
 * If the location is unknown, the elevation filter cannot be evaluated, so it is ignored and a
