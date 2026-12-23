@@ -169,19 +169,17 @@ function buildConfig(page) {
   }
   var listItems = [
     {type: 'heading', defaultValue: 'Custom lists'},
-    note('lists-note', 'One object per line: a name such as M31 or Jupiter, or ID, name, RA, ' +
-                       'Dec, magnitude, type<br>Guide and sample lists: ' +
-                       '<a href="' + LISTS_GUIDE + '" style="color:inherit">' +
-                       LISTS_GUIDE.replace('https://', '') + '</a>')
+    note('lists-note', 'Turn a list on to edit it and show it on the watch. ' +
+                       '<a href="' + LISTS_GUIDE + '" style="color:inherit">Guide and samples</a>')
   ];
   for (var list = 1; list <= (page.lists || 0); ++list) {
     listItems.push(
-      {type: 'listname', id: 'list-name-' + list, messageKey: 'LIST_NAME_' + list,
-       label: 'List ' + list + ' name'},
       {type: 'toggle', id: 'list-shown-' + list, messageKey: 'LIST_SHOWN_' + list,
-       label: 'Show on watch', defaultValue: true},
+       label: 'List ' + list},   // the page script shows the list's name here
+      {type: 'listname', id: 'list-name-' + list, messageKey: 'LIST_NAME_' + list,
+       label: 'Name'},
       {type: 'listbox', id: 'list-text-' + list, messageKey: 'LIST_TEXT_' + list,
-       label: 'List ' + list + ' objects'}
+       label: 'Objects'}
     );
   }
   return config.concat([

@@ -6,6 +6,7 @@
 var blob = require('./catalog_blob');
 var ngcModule = require('./ngc');
 var parseList = require('./list_parser');
+var sampleLists = require('./sample_lists');
 
 var STORE_KEY = 'pebble-pushto-tool.lists.v1';
 var FIRST_ID = 0x8001;
@@ -14,7 +15,7 @@ var MAX_OBJECTS = 250;
 var MAX_BYTES = 16384;   // one cache slot on the watch
 var NAME_BYTES = 23;
 
-function emptyList() { return {name: '', shown: 1, text: '', installed: false, status: []}; }
+function emptyList() { return {name: '', shown: 0, text: '', installed: false, status: []}; }
 
 /* Trimmed, without control characters, at most NAME_BYTES of UTF-8 (whole characters). */
 function cleanName(name) {
@@ -55,13 +56,21 @@ function parserContext(index) {
  * catalog_index.json, ngcData: ngc.json, log(text)} */
 function createLists(services) {
   var unreadable = false;
+  var untouched = false;   // nothing saved yet: the samples, which an app update may change
   var lists = load();
 
   function load() {
     var result = [];
     var saved = null;
+    var stored = services.storage.getItem(STORE_KEY);
+    if (!stored) {
+      untouched = true;
+      saved = sampleLists.map(function(sample) {
+        return {name: sample.name, shown: 0, text: sample.text};
+      });
+    }
     try {
-      saved = JSON.parse(services.storage.getItem(STORE_KEY) || 'null');
+      if (stored) saved = JSON.parse(stored);
     } catch (error) {
       unreadable = true;
       services.log('Invalid saved custom lists: ' + error.message);
@@ -72,7 +81,7 @@ function createLists(services) {
       if (item && typeof item.text === 'string' && typeof item.name === 'string') {
         list.name = item.name;
         list.text = item.text;
-        list.shown = item.shown === 0 ? 0 : 1;
+        list.shown = item.shown === 1 ? 1 : 0;
         list.installed = item.installed === true;
         list.status = Array.isArray(item.status) ? item.status : [];
       }
@@ -81,13 +90,13 @@ function createLists(services) {
     return result;
   }
 
-  /* Written only when something changes; empty lists never create the key or replace data that
-   * could not be read. */
+  /* Written only when something changes. The untouched samples are not stored, and empty lists
+   * never replace data that could not be read. */
   function persist() {
     var text = JSON.stringify(lists);
     var old = services.storage.getItem(STORE_KEY);
     var empty = lists.every(function(list) { return !list.text; });
-    if (empty && (old === null || unreadable)) return;
+    if (untouched || (empty && unreadable)) return;
     if (old !== text) services.storage.setItem(STORE_KEY, text);
   }
 
@@ -157,7 +166,7 @@ function createLists(services) {
         shown: update.shown === 0 || update.shown === 1 ? update.shown : list.shown,
         text: typeof update.text === 'string' ? update.text : list.text
       };
-      if (!next.text.trim()) next = {name: '', shown: 1, text: ''};
+      if (!next.text.trim()) next = {name: '', shown: 0, text: ''};
       ['name', 'shown', 'text'].forEach(function(field) {
         if (list[field] !== next[field]) {
           list[field] = next[field];
@@ -165,7 +174,9 @@ function createLists(services) {
         }
       });
     });
-    if (changed) apply();
+    if (!changed) return;
+    untouched = false;
+    apply();
   }
 
   function view() {

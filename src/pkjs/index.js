@@ -539,49 +539,47 @@ function settingsPageScript() {
       update();
     });
 
-    // Custom lists: the live status, and only the lists in use plus one empty list.
+    // Custom lists: each is one toggle labelled with its name; the fields and the live status show
+    // while it is on.
     var listData = clayConfig.meta.userData.lists;
     var listJoined = [];
-    if (listData) {
-      var slots = [];
-      for (var slot = 1; slot <= listData.count; ++slot) {
-        listJoined.push('list-shown-' + slot, 'list-text-' + slot);
-        slots.push({number: slot, box: clayConfig.getItemById('list-text-' + slot),
-                    visible: false});
-      }
-      var reveal = function() {
-        var offered = false;
-        slots.forEach(function(entry) {
-          var used = decodeURIComponent(entry.box.get()).trim() !== '';
-          // A list once shown stays, so a box never disappears while it is edited.
-          if (used || !offered) entry.visible = true;
-          if (!used) offered = true;
-          ['list-name-', 'list-shown-', 'list-text-'].forEach(function(prefix) {
-            var item = clayConfig.getItemById(prefix + entry.number);
-            if (entry.visible) item.show();
-            else item.hide();
-          });
+    var setUpList = function(slot) {
+      var toggle = clayConfig.getItemById('list-shown-' + slot);
+      var name = clayConfig.getItemById('list-name-' + slot);
+      var box = clayConfig.getItemById('list-text-' + slot);
+      var label = toggle.$element[0].querySelector('.label');
+      var line = box.$element[0].querySelector('.list-status');
+      var initial = box.get();
+      var updateName = function() {
+        label.textContent = decodeURIComponent(name.get()).trim() || 'List ' + slot;
+      };
+      var updateShown = function() {
+        [name, box].forEach(function(item) {
+          if (toggle.get()) item.show();
+          else item.hide();
         });
       };
-      slots.forEach(function(entry) {
-        var initial = entry.box.get();
-        var line = entry.box.$element[0].querySelector('.list-status');
-        var update = function() {
-          var value = entry.box.get();
-          var text = decodeURIComponent(value);
-          var status = [];
-          // Unchanged text: the phone's report from the last start or Save, which knows which
-          // NGC/IC numbers exist and how large the list is.
-          if (value === initial) status = listData.reports[entry.number - 1].map(decodeURIComponent);
-          if (!status.length && text.trim()) status = listData.parse(text, listData.context).status;
-          line.textContent = status.join('\n');
-          reveal();
-        };
-        entry.box.on('change', update);
-        entry.box.on('input', update);
-        update();
-      });
-    }
+      var updateStatus = function() {
+        var value = box.get();
+        var text = decodeURIComponent(value);
+        var status = [];
+        // Unchanged text: the phone's report from the last start or Save, which knows which
+        // NGC/IC numbers exist and how large the list is.
+        if (value === initial) status = listData.reports[slot - 1].map(decodeURIComponent);
+        if (!status.length && text.trim()) status = listData.parse(text, listData.context).status;
+        line.textContent = status.join('\n');
+      };
+      listJoined.push('list-name-' + slot, 'list-text-' + slot);
+      name.on('change', updateName);
+      name.on('input', updateName);
+      toggle.on('change', updateShown);
+      box.on('change', updateStatus);
+      box.on('input', updateStatus);
+      updateName();
+      updateShown();
+      updateStatus();
+    };
+    for (var slot = 1; listData && slot <= listData.count; ++slot) setUpList(slot);
 
     // Items that belong to the control above them: no separator line between (Clay draws one above
     // each item). The Advanced items are unrelated settings, so they keep theirs.

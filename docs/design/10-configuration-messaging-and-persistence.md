@@ -20,9 +20,9 @@ the manual location) stay in `localStorage`; the C app also persists watch-relev
 | | NORAD catalog numbers (phone-only key `SATELLITE_IDS`; "Comma separated (up to 32)", placeholder "Empty restores the default list"; invalid entries are ignored and nothing valid restores the default list; hidden while off) | text | 25544, 48274, 20580, 7530, 24278, 27607, 39444, 44909, 43017, 43013, 54234, 57166, 51850, 60133 |
 | | Vibrate for passes (`CFG_PASS_ALERTS`; emery and gabbro only; hidden while Satellites is off; the watch alerts only for the shown satellite and not in Quiet Time, §7.12) | toggle | **on** |
 | | (status, hidden while off) one line per satellite, `name (NORAD): ` then the element age (`5h old` up to 48 h, then `2.3d old`), "not found", "not downloaded yet" or "internet access off in the Pebble app"; the single line "Orbital elements not downloaded yet" while every satellite is waiting | text | — |
-| **Custom lists** (third section, emery and gabbro only; §8.8) | Four lists, each: name (phone-only key `LIST_NAME_1`…`4`, percent-encoded; at most 23 bytes, empty means "List 1"…"List 4") | text | empty |
-| | Show on watch (`LIST_SHOWN_1`…`4`) | toggle | on |
-| | Objects (`LIST_TEXT_1`…`4`, percent-encoded), with **Choose file** and a status line: the object count and the skipped lines. Only the lists in use and one empty list are shown | text box | empty |
+| **Custom lists** (third section, emery and gabbro only; §8.8) | Four lists, each: shown on the watch (phone-only key `LIST_SHOWN_1`…`4`), labelled with the list's name | toggle | off |
+| | Name (`LIST_NAME_1`…`4`, percent-encoded; at most 23 bytes, empty means "List 1"…"List 4"; hidden while the list is off) | text | Winter, Spring, Summer, Fall |
+| | Objects (`LIST_TEXT_1`…`4`, percent-encoded), with **Choose file** and a status line: the object count and the skipped lines (hidden while the list is off) | text box | the seasonal samples (§8.8) |
 | **Filters** | Filter by elevation | toggle + slider −10…60° (slider hidden while off) | **on, 0° (horizon)** |
 | | Filter by magnitude | toggle + "Limiting magnitude" slider −2…15 (slider hidden while off; its hint says larger magnitudes are fainter) | off (8) |
 | **Display** | Object label | select: ID / Name / ID + Name | ID + Name |
@@ -61,8 +61,8 @@ values. The script also hides the Satellites and Flashlight toggles' own descrip
 It removes the separator lines above every item in `REVEALED_BY` and above the add-a-favorite
 controls, so a control and its dependent items read as one group; the Advanced items are unrelated
 settings and keep theirs. Help text is one short phrase without a full stop.
-For the custom lists the script also shows each list in use and the first empty one (a list once
-shown stays), and writes the status line: the phone's report from the last start or Save while the
+For the custom lists the script also labels each toggle with the list's name, shows the list's
+fields while it is on, and writes the status line: the phone's report from the last start or Save while the
 text is unchanged, else the result of `parseList` (passed in `userData` with the built-in catalog
 index, and copied into the page from its source). The page has no NGC/IC data and counts every
 number in range.

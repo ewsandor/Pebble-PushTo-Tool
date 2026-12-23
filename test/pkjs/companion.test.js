@@ -534,8 +534,9 @@ async function listTests() {
   let page = await c.open();
   assert.deepEqual(page.components.map(component => component.name), ['listname', 'listbox']);
   assert.equal(JSON.stringify(page.config).match(/"type":"listbox"/g).length, 4);
-  assert.equal(page.settings.LIST_TEXT_4, '');
-  assert.equal(page.settings.LIST_SHOWN_1, true);
+  assert.equal(decodeText(page.settings.LIST_NAME_4), 'Fall');
+  assert.match(decodeText(page.settings.LIST_TEXT_4), /M31/);
+  assert.equal(page.settings.LIST_SHOWN_1, false);
   assert.equal(directories(c).length, 0);
 
   // Save: stored, sent, and returned to the reopened page with the phone's report, all encoded.
@@ -586,45 +587,51 @@ async function listTests() {
     assert.equal(JSON.stringify(shown.config).includes('Custom lists'), supported, platform);
     assert.equal(shown.meta.userData.lists === null, !supported, platform);
     const stored = other.storage[KEY];
-    other.page({LIST_TEXT_1: encodeText('Beta')});
+    other.page({LIST_TEXT_1: encodeText('Beta'), LIST_SHOWN_1: true});
     assert.equal(other.storage[KEY] !== stored, supported, platform);
   }
 
-  // The page script: only the lists in use and one empty one; the live status.
+  // The page script: a toggle labelled with the list's name shows its fields; the live status.
   c = start({});
   page = await c.open();
   const scriptPage = fakePage([true, true, true], false);
-  const texts = ['', '', 'M31', ''];
-  texts.forEach((text, i) => {
-    const line = {textContent: ''};
-    const box = new scriptPage.Item(encodeText(text));
-    box.$element = [{querySelector: () => line, classList: {add() {}}, ownerDocument: {
-      createElement: () => ({}), head: {appendChild() {}}}}];
-    box.line = line;
-    scriptPage.items['list-name-' + (i + 1)] = new scriptPage.Item('');
-    scriptPage.items['list-shown-' + (i + 1)] = new scriptPage.Item(true);
-    scriptPage.items['list-text-' + (i + 1)] = box;
-  });
+  const element = child => [{querySelector: () => child, classList: {add() {}}, ownerDocument: {
+    createElement: () => ({}), head: {appendChild() {}}}}];
+  [['Winter', '', false], ['', '', false], ['Mine', 'M31', true], ['', '', false]]
+    .forEach(([name, text, on], i) => {
+      const line = {textContent: ''}, label = {textContent: ''};
+      const box = new scriptPage.Item(encodeText(text)), toggle = new scriptPage.Item(on);
+      box.$element = element(line);
+      box.line = line;
+      toggle.$element = element(label);
+      toggle.label = label;
+      scriptPage.items['list-name-' + (i + 1)] = new scriptPage.Item(encodeText(name));
+      scriptPage.items['list-shown-' + (i + 1)] = toggle;
+      scriptPage.items['list-text-' + (i + 1)] = box;
+    });
   scriptPage.config.meta.userData = {lastFix: null, lists: {
     count: 4, parse: parseList, context: page.meta.userData.lists.context,
     reports: [[], [], [encodeText('1 object')], []]}};
   page.customFn.call(scriptPage.config);
   scriptPage.build();
-  const shown = () => [1, 2, 3, 4].map(n => ['name', 'shown', 'text']
-    .every(part => scriptPage.items[`list-${part}-${n}`].visible));
-  const box = n => scriptPage.items['list-text-' + n];
-  assert.deepEqual(shown(), [true, false, true, false]);
-  assert.equal(box(3).line.textContent, '1 object', 'the stored report');
-  box(1).set(encodeText('A\n<b>nope</b>'));
-  assert.equal(box(1).line.textContent,
+  const part = (name, n) => scriptPage.items[`list-${name}-${n}`];
+  const shown = name => [1, 2, 3, 4].map(n => part(name, n).visible);
+  assert.deepEqual([1, 2, 3, 4].map(n => part('shown', n).label.textContent),
+                   ['Winter', 'List 2', 'Mine', 'List 4']);
+  assert.deepEqual(shown('shown'), [true, true, true, true]);
+  assert.deepEqual(shown('name'), [false, false, true, false]);
+  assert.deepEqual(shown('text'), [false, false, true, false]);
+  part('shown', 1).set(true);
+  part('shown', 3).set(false);
+  assert.deepEqual(shown('text'), [true, false, false, false]);
+  part('name', 1).set(encodeText('<b>A</b>'));
+  assert.equal(part('shown', 1).label.textContent, '<b>A</b>');
+  assert.equal(part('text', 3).line.textContent, '1 object', 'the stored report');
+  part('text', 1).set(encodeText('A\n<b>nope</b>'));
+  assert.equal(part('text', 1).line.textContent,
                '1 object, 1 line skipped\nline 2: unknown object "<b>nope</b>"');
-  assert.deepEqual(shown(), [true, true, true, false]);
-  box(2).set(encodeText('M1'));
-  assert.deepEqual(shown(), [true, true, true, true]);
-  // A list once shown stays shown.
-  box(1).set('');
-  assert.equal(box(1).line.textContent, '');
-  assert.deepEqual(shown(), [true, true, true, true]);
+  part('text', 1).set('');
+  assert.equal(part('text', 1).line.textContent, '');
 }
 
 async function main() {

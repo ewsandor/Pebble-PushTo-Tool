@@ -8,6 +8,7 @@ const os = require('node:os');
 const path = require('node:path');
 const parseList = require('../../src/pkjs/list_parser.js');
 const {parserContext} = require('../../src/pkjs/lists.js');
+const sampleLists = require('../../src/pkjs/sample_lists.js');
 const {lookup} = require('../../src/pkjs/ngc.js');
 
 const ROOT = path.join(__dirname, '../..');
@@ -164,6 +165,10 @@ assert.equal(bad[21], 'and 10 more');
 const SAMPLES = path.join(ROOT, 'docs/custom-lists');
 const samples = fs.readdirSync(SAMPLES).filter(name => name.endsWith('.csv'));
 assert.deepEqual(samples.sort(), ['fall', 'spring', 'summer', 'winter'].map(s => s + '-showpieces.csv'));
+// The app starts with the same four lists.
+assert.deepEqual(sampleLists.map(list => list.name), ['Winter', 'Spring', 'Summer', 'Fall']);
+sampleLists.forEach(list => assert.equal(
+  list.text, fs.readFileSync(path.join(SAMPLES, `${list.name.toLowerCase()}-showpieces.csv`), 'utf8')));
 const guide = fs.readFileSync(path.join(SAMPLES, 'index.html'), 'utf8');
 samples.forEach(name => {
   assert.ok(guide.includes(`data-file="${name}"`), name + ' is on the guide page');

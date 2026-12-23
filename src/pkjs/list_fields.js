@@ -65,7 +65,8 @@ var textField = {
   template: '<div class="component component-listbox">' +
     '<span class="label">{{{label}}}</span>' +
     '<textarea data-manipulator-target rows="7" wrap="off" autocomplete="off" ' +
-    'autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>' +
+    'autocorrect="off" autocapitalize="off" spellcheck="false" ' +
+    'placeholder="One object per line, such as M31"></textarea>' +
     '<button type="button" class="list-file-button">Choose file</button>' +
     '<input type="file" class="list-file" accept=".csv,.tsv,.txt,text/*"/>' +
     '<div class="description list-status"></div></div>',

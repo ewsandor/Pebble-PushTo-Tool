@@ -118,13 +118,12 @@ if it no longer passes the filters.
 
 ## Custom lists
 
-On Pebble Time 2 and Round 2, the settings page has a **Custom lists** section
-after **Favorites**. Each list has a name, **Show on watch**, a text box to paste
-into (or **Choose file** to load a text or CSV file into it) and a status line.
-Tap **Save**; the shown lists follow the built-in catalogs on the watch. Lists
-are kept on the phone only. Turning **Show on watch** off removes a list from
-the watch and keeps its text; clearing the text deletes it. The next empty list
-appears once you use the ones before it.
+On Pebble Time 2 and Round 2, the settings page has four **Custom lists** after
+**Favorites**. Turn one on to edit it and show it on the watch after the built-in
+catalogs: it has a name, a text box to paste into (or **Choose file** to load a
+text or CSV file into it) and a status line. Turning a list off removes it from
+the watch and keeps its text on the phone; clearing the text deletes it. The four
+lists start as seasonal samples, all off, which you can change or replace.
 
 The format, its limits and four sample lists (winter, spring, summer and fall
 showpieces) are in the [custom lists guide](https://ewsandor.github.io/Pebble-PushTo-Tool/custom-lists/), which
@@ -483,7 +482,7 @@ an app restart (platforms without phone catalogs get nothing).
 
 `ui-custom-lists` (navigation, sanity) saves the settings page with one custom
 list (an own object, Jupiter and M31), checks the three objects and a restart,
-and turns **Show on watch** off (platforms without phone catalogs get nothing).
+and turns the list off (platforms without phone catalogs get nothing).
 
 `ui-favorites` (navigation, sanity, every platform) covers the Favorites
 catalog: the empty state, adding and removing with a long Up, the phone's list

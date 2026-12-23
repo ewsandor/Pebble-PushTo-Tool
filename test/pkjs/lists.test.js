@@ -26,8 +26,12 @@ function build(tool) {
 const index = build('build_catalog_index.py');
 const ngcData = build('build_ngc.py');
 
+/* Four empty lists, turned on. */
+const empty = () => ({[STORE_KEY]: JSON.stringify(
+  Array(4).fill({name: '', shown: 1, text: '', installed: false, status: []}))});
+
 /* One start of the companion on `storage`. */
-function start(storage = {}, using = index) {
+function start(storage = empty(), using = index) {
   const sent = [], logs = [], writes = [];
   const store = {
     getItem: key => storage[key] === undefined ? null : storage[key],
@@ -55,12 +59,26 @@ function directory(phone) {
 const ids = h => directory(h.phone).map(entry => entry.id);
 const records = (h, id) => Buffer.from(JSON.parse(h.storage[CATALOGS_KEY]).items[id].hex, 'hex');
 
-// Nothing is written or sent while no list is used.
-let h = start();
+// A new phone starts with the four samples, off: nothing is written or sent until something changes.
+let h = start({});
+const samples = h.lists.view();
+assert.deepEqual(samples.map(list => [list.name, list.shown]),
+                 [['Winter', 0], ['Spring', 0], ['Summer', 0], ['Fall', 0]]);
+samples.forEach(list => assert.match(list.status.join(), /^[0-9]+ objects$/, list.name));
+h.lists.save(samples.map(({name, shown, text}) => ({name, shown, text})));
 assert.equal(h.changed, false);
-assert.equal(h.storage[STORE_KEY], undefined);
-h.lists.save([{name: '', shown: 1, text: ''}]);
-h.lists.save([{name: 'Name only'}]);
+assert.equal(h.writes.length, 0);
+assert.equal(h.sent.length, 0);
+// Turned on, a sample is a list like any other; deleted samples stay deleted.
+h.lists.save([undefined, {shown: 1}]);
+assert.deepEqual(directory(h.phone).map(entry => [entry.id, entry.title]), [[0x8002, 'Spring']]);
+h.lists.save(Array(4).fill({text: ''}));
+assert.deepEqual(ids(h), []);
+assert.ok(start(h.storage).lists.view().every(list => !list.text && !list.name && !list.shown));
+
+// Empty lists: nothing is written or sent.
+h = start();
+assert.equal(h.changed, false);
 assert.equal(h.writes.length, 0);
 assert.equal(h.sent.length, 0);
 
@@ -100,7 +118,7 @@ h.lists.save([{shown: 1}]);
 assert.deepEqual(ids(h), [0x8001]);
 h.lists.save([{name: 'kept?', shown: 0, text: ' \n'}]);
 assert.deepEqual(ids(h), []);
-assert.deepEqual(h.lists.view()[0], {name: '', shown: 1, text: '', status: []});
+assert.deepEqual(h.lists.view()[0], {name: '', shown: 0, text: '', status: []});
 
 // Slot order, also after a list is turned off and on again; four lists with NGC/IC and satellites.
 h = start();

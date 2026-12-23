@@ -1124,7 +1124,7 @@ inject()
 
     def check_custom_lists(self, objects):
         """A custom list of the settings page (#8): an own object and two references, a restart,
-        and "Show on watch" turned off.
+        and the list turned off.
 
         The platforms without phone catalogs must get nothing.
         """

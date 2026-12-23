@@ -234,6 +234,7 @@ function companion(storage, platform = 'emery', index = null) {
     require(id) {
       if (id === '@rebble/clay') return FakeClay;
       if (id.startsWith('./')) return require(path.join(__dirname, '../../src/pkjs', id));
+      if (id.endsWith('ngc.json')) return {types: [], names: {}, ngc: '', ic: ''};
       return id.endsWith('catalog_index.json') ? (index || INDEX) : CREDITS;
     },
     setTimeout, clearTimeout,

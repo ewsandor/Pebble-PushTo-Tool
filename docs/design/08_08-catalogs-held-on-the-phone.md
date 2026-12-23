@@ -96,6 +96,10 @@ the directory only if it changed. A list that is off, empty, without a usable ob
 16,384 bytes encoded is not installed. `apply` removes only catalogs it installed, and re-adds a
 later list after an earlier one that was added, so the lists keep slot order in the directory.
 
+*Samples.* Until the user changes a list, the four slots hold the seasonal samples of
+`src/pkjs/sample_lists.js`, all off, and nothing is stored. The first change stores all four
+lists, so a deleted sample stays deleted.
+
 *Format* (`list_parser.js`, one self-contained function, also used by the settings page). One
 object per line; comma or tab separated (per line), double-quoted fields; lines starting with `#`
 and blank lines ignored. Columns `id,name,ra,dec,mag,type`; an optional header row (any order,
@@ -316,7 +320,7 @@ appears.
 
 Emulator case `ui-custom-lists` (navigation, sanity) saves the settings page with one list holding
 an own object, Jupiter and M31, then checks that the list is the last catalog and shows the three
-IDs, survives an app restart without a write, and leaves when **Show on watch** is off; on the
+IDs, survives an app restart without a write, and leaves when it is turned off; on the
 other platforms, that nothing appears.
 
 Emulator case `ui-satellite-elements` (group navigation, sanity tier; emery and gabbro in full,
