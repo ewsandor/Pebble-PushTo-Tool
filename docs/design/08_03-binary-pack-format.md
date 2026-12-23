@@ -60,7 +60,7 @@ blob 0 of the satellite catalog (§8.8) as for other phone catalogs (record_size
 
 | Offset | Type | Field |
 |---|---|---|
-| 0 | uint16 | `id_str`: NORAD number as decimal text, string table offset |
+| 0 | uint16 | `id_str`: NORAD catalog number as decimal text, string table offset |
 | 2 | uint16 | `name_str`: short name; 0 = none yet (the watch shows no name) |
 | 4 | uint16 | `element_index`: index of the satellite's ElementRecord in blob 1 (the record index) |
 | 6 | uint8 | flags, 0 |
@@ -76,7 +76,7 @@ order of the blob-0 records. Header: uint8 magic 0x53 ('S'), uint8 version 1, ui
 
 | Offset | Type | Field |
 |---|---|---|
-| 0 | uint32 | NORAD number |
+| 0 | uint32 | NORAD catalog number |
 | 4 | uint32 | epoch, UTC seconds since 1970-01-01 |
 | 8 | uint16 | epoch milliseconds, 0..999 |
 | 10 | uint8 | flags; bit 0 VALID (0 = no elements: not fetched or not found), bit 1 DEEP_SPACE (period of 225 minutes or more; informational, VALID is set too). A flag-only record (DEEP_SPACE set, VALID clear) reads as no elements, so the watch asks for elements again |

@@ -3,7 +3,7 @@
 # 8.6 Filters (UX-8)
 
 * **Minimum elevation** (default **On, 0° = the horizon**, range −10°…+60°) and **minimum
-  brightness, i.e. faintest magnitude** (default **Off**, range −2…+15).
+  brightness, i.e. limiting magnitude** (default **Off**, range −2…+15).
 * The elevation filter is on by default, so it is the first item on the settings page.
   At any configured elevation threshold, the first successful search after installation that
   skips an object for elevation shows "Some catalog objects were filtered. Adjust filters in the

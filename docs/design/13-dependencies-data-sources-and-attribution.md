@@ -30,6 +30,7 @@ application has no third-party runtime library.
 | Messier objects | NASA HEASARC Messier and NGC 2000.0 tables |
 | Caldwell objects | Caldwell list (P. Moore, 1995) from OpenNGC v20260501; common names from Wikipedia ("Caldwell catalogue", CC-BY-SA-4.0); positions from NASA HEASARC NGC 2000.0, and from SIMBAD at CDS for Sh2-155, the Double Cluster, Hyades and Coalsack |
 | RASC Finest NGC | RASC checklist; positions and magnitudes from NASA HEASARC NGC 2000.0, with OpenNGC V magnitudes where the NGC 2000.0 value is photographic or missing |
+| Complete NGC/IC catalog (bundled in the phone app) | OpenNGC v20260501, Mattia Verga and contributors (CC-BY-SA-4.0); objects also in RASC Finest NGC or Caldwell use those catalogs' data (§8.8) |
 | Constellation centers | IAU boundaries, digitized by Davenhall & Leggett, CDS VizieR VI/49 |
 | Cross-checks | SIMBAD at CDS; NASA/JPL Horizons test vectors |
 | Satellite orbital elements | CelesTrak (celestrak.org), GP data from the US Space Force 18th Space Defense Squadron, downloaded on the phone at the user's request (§3.5, §8.8) |
@@ -39,7 +40,7 @@ application has no third-party runtime library.
 | Status icons | PebbleOS and Rebble icons from Pebble iconography |
 | Settings UI | Clay for Pebble (`@rebble/clay`) |
 
-The phone About page acknowledges the bundled data sources and states: "Catalog data are for personal
+The phone About page acknowledges the bundled data sources (OpenNGC with its license) and states: "Catalog data are for personal
 and scientific use only; review each source's terms." Source text and terms are generated from
 metadata in the registered CSV files.
 

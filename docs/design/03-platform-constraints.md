@@ -96,7 +96,7 @@ disabled by default there. The flashlight is turned off (`light_enable(false)`) 
 
   * **Internet (satellites).** Without `Internet` the phone cannot send anything out, so the
     app uses it only when the user turns on **Satellites** (emery and gabbro, §10.1). Each request
-    carries a NORAD number only, never the location. Before a fetch batch PKJS calls
+    carries a NORAD catalog number only, never the location. Before a fetch batch PKJS calls
     `Pebble.permissions.query('Internet/celestrak.org')` when the API exists: `denied` makes no
     request (the settings page says "internet access off in the Pebble app"); `granted`,
     `prompt` and a missing API attempt the request, and a network or permission failure is a
@@ -132,8 +132,9 @@ disabled by default there. The flashlight is turned off (`light_enable(false)`) 
     then About with the catalog sources and terms collapsed in a `<details>` block. Items that
     depend on a toggle carry an `id` and are hidden while it is off (`REVEALED_BY` in the page
     script): the two filter sliders, flashlight duration, the advanced items, the manual
-    coordinates (shown when GPS is off) and the GPS refresh note (shown when it is on). Clay still
-    saves hidden items, so their values return with the toggle.
+    coordinates (shown when GPS is off) and the GPS refresh note (shown when it is on), the NGC/IC
+    list and the satellite items. The Satellites help text also shows only while its toggle is on.
+    Clay still saves hidden items, so their values return with the toggle.
 
 ## 3.6 Fonts (UX-3)
 

@@ -39,6 +39,9 @@ section 7.9 wherever it is. The large sections 7, 8 and 12 have a short index fi
 
 ## Conventions
 
+- Use the established term or convention from the wider community (astronomy, satellite tracking,
+  Pebble) in the interface, docs and code, for example "NGC number", "NORAD catalog number" and
+  "limiting magnitude". Coin one only where none exists.
 - C99, warnings are errors. Use `prv_` for file-local functions, `s_` for
   file-local state, and a module prefix for public API (`astro_`, `catalog_`, ...).
 - No hardware FPU: double-precision `libm` is soft-float. Don't use the SDK trig
