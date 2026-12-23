@@ -21,6 +21,9 @@ const TEST_INDEX = {catalogs: [
   {id: 100, slug: 'test', title: 'Test catalog', objects: [['A', 'Alpha'], ['B', 'Beta']]}
 ]};
 
+/* Stands for resources/generated/ngc.json (format: tools/build_ngc.py): NGC 1 and IC 1. */
+const TEST_NGC = {types: ['galaxy'], names: {}, ngc: '000100010000', ic: '000200020000'};
+
 /* preferences/weather_location instances: the current-location entry and a saved place. */
 function CURRENT(id) {
   return {instanceId: id, properties: {current: {boolean: {value: true}}}};
@@ -57,6 +60,7 @@ function startCompanion(storage, credits, withPlugins, platform = 'emery', extra
       if (id === '@rebble/clay') return FakeClay;
       if (id.startsWith('./')) return require(path.join(__dirname, '../../src/pkjs', id));
       if (id.endsWith('catalog_index.json')) return TEST_INDEX;
+      if (id.endsWith('ngc.json')) return TEST_NGC;
       return credits;
     },
     setTimeout, clearTimeout,
@@ -366,6 +370,116 @@ async function satelliteTests() {
   assert.equal(other.sent.some(m => m.CAT_DIRECTORY), false, 'flint holds no satellites');
 }
 
+/* Complete NGC/IC catalog (#6): settings, page and platforms. */
+async function ngcTests() {
+  const start = (storage, platform = 'emery') =>
+    startCompanion(storage, TEST_CREDITS, false, platform);
+  const directories = c => c.sent.filter(m => m.CAT_DIRECTORY);
+  const ids = message => Array.from({length: message.CAT_DIRECTORY[0]}, (unused, i) =>
+    message.CAT_DIRECTORY[1 + 44 * i] | (message.CAT_DIRECTORY[2 + 44 * i] << 8));
+  const saved = c => JSON.parse(c.storage[SETTINGS_KEY]);
+
+  // Off by default, with no directory; the toggle and input sit directly above Satellites.
+  let c = start({});
+  assert.equal(directories(c).length, 0);
+  let page = await c.open();
+  const items = page.config.find(item => item.type === 'section').items;
+  const at = items.findIndex(item => item.messageKey === 'NGC');
+  assert.equal(items[at].label, 'Complete NGC/IC Catalog');
+  assert.equal(items[at].description, undefined);
+  assert.deepEqual(items[at + 1], {type: 'input', id: 'ngc-ids', messageKey: 'NGC_IDS',
+    label: 'NGC/IC objects', description: 'Comma separated (up to 100)',
+    attributes: {placeholder: 'NGC 7331, IC 434, NGC 891'}});
+  assert.equal(items[at + 2].messageKey, 'SATELLITES');
+  assert.equal(page.settings.NGC, false);
+  assert.equal(page.settings.NGC_IDS, '');
+  assert.match(JSON.stringify(page.config), /OpenNGC[^"]*CC-BY-SA-4\.0/);
+
+  // Saving: the list is normalized and kept, and the catalog is listed. On with an empty list,
+  // nothing is.
+  c.page({NGC: true, NGC_IDS: ''});
+  assert.equal(directories(c).length, 0);
+  c.page({NGC: true, NGC_IDS: 'ngc1, IC1, 9999, ngc 1, x'});
+  assert.deepEqual(saved(c).ngcIds, ['NGC 1', 'IC 1']);
+  assert.equal(saved(c).ngc, 1);
+  assert.equal(directories(c).length, 1);
+  assert.deepEqual(ids(directories(c)[0]), [0xFFF1]);
+  c.page({NGC: true, NGC_IDS: 'NGC 1, IC 1'});
+  assert.equal(directories(c).length, 1, 'an unchanged list sends nothing');
+  page = await c.open();
+  assert.equal(page.settings.NGC, true);
+  assert.equal(page.settings.NGC_IDS, 'NGC 1, IC 1');
+
+  // One directory at start, also with satellites on, which holds both.
+  let again = start(c.storage);
+  assert.equal(directories(again).length, 1);
+  assert.deepEqual(ids(directories(again)[0]), [0xFFF1]);
+  again = start({[SETTINGS_KEY]: JSON.stringify({catalogs: {}, ngc: 1, ngcIds: ['NGC 1'],
+                                                 satellites: 1})});
+  assert.equal(directories(again).length, 1);
+  assert.deepEqual(ids(directories(again)[0]), [0xFFF1, 0xFFF0]);
+
+  // The test hook may not use the reserved ID.
+  const csv = fs.readFileSync(path.join(__dirname, 'fixtures', 'phone_catalog.csv'), 'utf8');
+  again.listeners.webviewclosed({response: encodeURIComponent(
+    JSON.stringify({phoneCatalogs: [{id: 0xFFF1, csv}]}))});
+  assert.deepEqual(ids(directories(again).at(-1)), [0xFFF0]);
+
+  // Off removes the catalog and keeps the list; an empty list stays empty.
+  c.page({NGC: false, NGC_IDS: 'NGC 1, IC 1'});
+  assert.deepEqual(ids(directories(c).at(-1)), []);
+  assert.deepEqual(saved(c).ngcIds, ['NGC 1', 'IC 1']);
+  assert.equal(directories(start(c.storage)).length, 0);
+  c.page({NGC: true, NGC_IDS: 'NGC 1, IC 1'});
+  assert.deepEqual(ids(directories(c).at(-1)), [0xFFF1]);
+  c.page({NGC: true, NGC_IDS: ' '});
+  assert.deepEqual(saved(c).ngcIds, []);
+  assert.deepEqual(ids(directories(c).at(-1)), []);
+  assert.equal((await start(c.storage).open()).settings.NGC_IDS, '');
+
+  // The page script: the input follows its toggle with no separator of its own, and the
+  // Satellites help text shows only while that toggle is on.
+  const scriptPage = fakePage([true, true, true], false);
+  const styles = [];
+  const classes = [];
+  const help = {style: {}};
+  scriptPage.items.NGC = new scriptPage.Item(false);
+  scriptPage.items['ngc-ids'] = new scriptPage.Item('');
+  scriptPage.items['ngc-ids'].$element = [{
+    classList: {add: name => classes.push(name)},
+    ownerDocument: {createElement: () => ({}), head: {appendChild: node => styles.push(node)}}
+  }];
+  scriptPage.items.SATELLITES = new scriptPage.Item(false);
+  scriptPage.items.SATELLITES.$element = [{querySelector: selector =>
+    selector === '.description' ? help : null}];
+  page.customFn.call(scriptPage.config);
+  scriptPage.build();
+  assert.equal(scriptPage.items['ngc-ids'].visible, false);
+  assert.equal(help.style.display, 'none');
+  scriptPage.items.NGC.set(true);
+  scriptPage.items.SATELLITES.set(true);
+  assert.equal(scriptPage.items['ngc-ids'].visible, true);
+  assert.equal(help.style.display, '');
+  scriptPage.items.SATELLITES.set(false);
+  assert.equal(help.style.display, 'none');
+  assert.deepEqual(classes, ['ngc-joined']);
+  assert.match(styles[0].textContent, /\.ngc-joined:after\{display:none !important\}/);
+
+  // Only the watches that hold phone catalogs (wscript's PHONE_CATALOG_PLATFORMS).
+  const wscript = fs.readFileSync(path.join(__dirname, '../../wscript'), 'utf8');
+  const listed = wscript.match(/PHONE_CATALOG_PLATFORMS = \(([^)]*)\)/)[1].match(/\w+/g);
+  for (const platform of ['flint', 'basalt', 'chalk', 'diorite', 'emery', 'gabbro']) {
+    const other = start({[SETTINGS_KEY]: JSON.stringify({catalogs: {}, ngc: 1, ngcIds: ['NGC 1']})},
+                        platform);
+    const supported = listed.includes(platform);
+    assert.equal(directories(other).length > 0, supported, platform);
+    assert.equal(JSON.stringify((await other.open()).config).includes('Complete NGC/IC Catalog'),
+                 supported, platform);
+    other.page({NGC: true, NGC_IDS: 'IC 1'});
+    assert.equal(directories(other).length, supported ? 2 : 0, platform);
+  }
+}
+
 async function main() {
   const listeners = {};
   const sent = [];
@@ -399,6 +513,7 @@ async function main() {
       if (id === '@rebble/clay') return FakeClay;
       if (id.startsWith('./')) return require(path.join(__dirname, '../../src/pkjs', id));
       if (id.endsWith('catalog_index.json')) return TEST_INDEX;
+      if (id.endsWith('ngc.json')) return TEST_NGC;
       assert.equal(id, '../../resources/generated/catalog_credits.json');
       return TEST_CREDITS;
     },
@@ -815,6 +930,7 @@ async function main() {
   await weatherSelectionTests();
   await require('./favorites.test.js').run();
   await satelliteTests();
+  await ngcTests();
   console.log('PebbleKit JS companion tests passed');
 }
 

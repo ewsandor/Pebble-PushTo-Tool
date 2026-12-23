@@ -26,8 +26,9 @@ function toggle(key, label, description) {
 /* page: {notice, catalogCredits, platform, favorites, favoritesLimit, favoritesAdd, satellites}
  * supplied when the page opens; favoritesAdd is [{id, title, objects: [label]}], the built-in
  * catalogs to add from; satellites is {status: [text per satellite]} on the watches that have
- * satellites and null elsewhere. Items that depend on a toggle carry an id and are shown only
- * while it allows them (REVEALED_BY in index.js). */
+ * satellites and null elsewhere; ngc is true on the watches that hold phone catalogs. Items that
+ * depend on a toggle carry an id and are shown only while it allows them (REVEALED_BY in
+ * index.js). */
 function buildConfig(page) {
   var credits = (page.catalogCredits || []).map(function(credit) {
     return '<strong>' + escapeHtml(credit.title) + '</strong><br>Source: ' +
@@ -84,6 +85,14 @@ function buildConfig(page) {
      defaultValue: catalogs.map(function(credit) { return credit.default_shown !== false; })},
     note('catalogs-note', 'At least one catalog must stay on.')
   ];
+  if (page.ngc) {
+    catalogItems.push(
+      toggle('NGC', 'Complete NGC/IC Catalog'),
+      {type: 'input', id: 'ngc-ids', messageKey: 'NGC_IDS', label: 'NGC/IC objects',
+       description: 'Comma separated (up to 100)',
+       attributes: {placeholder: 'NGC 7331, IC 434, NGC 891'}}
+    );
+  }
   if (page.satellites) {
     catalogItems.push(
       toggle('SATELLITES', 'Satellites',
@@ -198,6 +207,8 @@ function buildConfig(page) {
        '&bull; J. Meeus, Astronomical Algorithms.<br>' +
        '&bull; VSOP87, Bretagnon &amp; Francou / IMCCE.<br>' +
        '&bull; NASA/JPL Horizons and SBDB.<br>' +
+       '&bull; Complete NGC/IC catalog: OpenNGC (github.com/mattiaverga/OpenNGC), ' +
+       'CC-BY-SA-4.0.<br>' +
        '&bull; Sonia Keys (MIT).<br>' +
        '&bull; Satellite orbits: CelesTrak (celestrak.org), GP data from the US Space Force ' +
        '18th Space Defense Squadron.<br><br>' +

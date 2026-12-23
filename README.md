@@ -23,6 +23,10 @@ See [limitations](#limitations-and-open-issues) before using it.
   keeps the list (up to 100 favorites; 50 on the 64 KB watches), so it survives a
   reinstall; the settings page can sort, remove and add favorites. It works with
   no phone and syncs later. An optional setting applies the filters to it.
+- Complete NGC/IC catalog (Pebble Time 2 and Round 2 only, off by default): list
+  up to 100 NGC or IC objects in the phone settings, for example
+  `NGC 7331, IC 434, NGC 891`, and they appear on the watch as the NGC/IC
+  catalog. The phone app holds the whole catalog.
 - Satellites (Pebble Time 2 and Round 2 only, off by default): when turned on in
   the phone settings, the phone downloads orbital elements for a list of NORAD
   numbers from [CelesTrak](https://celestrak.org) and sends them to the watch.
@@ -153,6 +157,8 @@ properly installed, purpose-made solar filter.
   [IAU Catalog of Star Names](https://www.iau.org/public/themes/naming_stars/).
 - NASA HEASARC [Messier catalog](https://heasarc.gsfc.nasa.gov/W3Browse/all/messier.html)
   and NGC 2000.0; IAU constellation boundaries digitized in CDS VizieR VI/49.
+- [OpenNGC](https://github.com/mattiaverga/OpenNGC) (CC-BY-SA-4.0): the
+  complete NGC/IC catalog bundled in the phone app.
 - The user's weather provider, through the Pebble mobile app's weather plugin,
   when local weather is enabled.
 - [CelesTrak](https://celestrak.org) GP orbital data (US Space Force), downloaded
@@ -349,6 +355,7 @@ python3 -m unittest discover -s test/tools -v
 node test/pkjs/companion.test.js   # includes catalog hiding, upgrade defaults and the settings page script
 node test/pkjs/catalog_blob.test.js   # phone catalog encoder against the builder
 node test/pkjs/satellites.test.js     # CelesTrak parser, element cache, refresh rules and blob encoders
+node test/pkjs/ngc.test.js            # NGC/IC list parsing, bundled data and the phone catalog
 ```
 
 `make -C test/astro` includes the SGP4 satellite propagator (`test_sgp4`, full and
@@ -446,6 +453,10 @@ python3 test/emulator/run.py --tier sanity --mode debug --platform emery \
 python3 test/emulator/run.py --tier comprehensive --mode release --platform chalk \
   --group navigation --group filters
 ```
+
+`ui-ngc-list` (navigation, sanity) saves the settings page with the NGC/IC list
+`NGC7331, IC 434, 891`, then checks the catalog's three objects and that it
+survives an app restart (platforms without phone catalogs get nothing).
 
 `ui-favorites` (navigation, sanity, every platform) covers the Favorites
 catalog: the empty state, adding and removing with a long Up, the phone's list

@@ -14,7 +14,9 @@ the manual location) stay in `localStorage`; the C app also persists watch-relev
 | Section | Setting | Type | Default |
 |---|---|---|---|
 | **Catalogs** (first section) | Enabled catalogs: one checkbox per catalog, in pack order, labelled with its title. Unchecked catalogs are skipped by Select. At least one stays checked: the page script restores the last box and shows a note, PKJS ignores a submission that hides every catalog, and the watch ignores such a list. Phone key `CATALOGS` (an array of booleans, not a watch key) | checkbox group | per catalog: its `# default:` header (§8.2); RASC Finest NGC, Caldwell and IAU Constellations are off |
-| | Satellites (emery and gabbro only; phone-only key `SATELLITES`: "Orbital elements are downloaded from CelesTrak."; reveals the two items below) | toggle | **off** |
+| | Complete NGC/IC Catalog (emery and gabbro only; phone-only key `NGC`, stored as `ngc`; reveals the item below) | toggle | **off** |
+| | NGC/IC objects (phone-only key `NGC_IDS`, stored as `ngcIds`, the normalized list such as `NGC 7331`; "Comma separated (up to 100)", placeholder "NGC 7331, IC 434, NGC 891"; no separator line under the toggle; hidden while off; §8.8) | text | empty |
+| | Satellites (emery and gabbro only; phone-only key `SATELLITES`; "Orbital elements are downloaded from CelesTrak.", shown only while on; reveals the two items below) | toggle | **off** |
 | | NORAD numbers (phone-only key `SATELLITE_IDS`; comma-separated, up to 32; invalid entries are ignored and nothing valid restores the default list; hidden while off) | text | 25544, 48274, 20580, 7530, 24278, 27607, 39444, 44909, 43017, 43013, 54234, 57166, 51850, 60133 |
 | | Vibrate for satellite passes (`CFG_PASS_ALERTS`; emery and gabbro only; hidden while Satellites is off; the watch alerts only for the shown satellite and not in Quiet Time, §7.12) | toggle | **on** |
 | | (status, hidden while off) one line per satellite, `name (NORAD): ` then the element age (`5h old` up to 48 h, then `2.3d old`), "not found", "not fetched yet" or "internet access off in the Pebble app" | text | — |
@@ -50,9 +52,10 @@ Section order: Catalogs, Favorites, Filters, Display, Backlight, Location, Advan
 script (`settingsPageScript`, which receives its data through `clayConfig.meta.userData`) shows or
 hides dependent items by id, following the `REVEALED_BY` table (toggle message key, item ids, and
 whether they show while it is on or off; `{toggle: 'SATELLITES', ids: ['satellite-ids', 'satellite-pass-alerts', 'satellite-status']}`
-is the satellite entry), with `item.show()` and `item.hide()` after the page is built and whenever
+is the satellite entry and `{toggle: 'NGC', ids: ['ngc-ids']}` the NGC/IC one), with `item.show()` and `item.hide()` after the page is built and whenever
 a toggle changes. Hidden items remain in the page, so Clay still serializes and saves their
-values. The three satellite items exist only for a watch in `SATELLITE_PLATFORMS`
+values. The script also hides the Satellites toggle's own description while it is off, and the
+separator line above the NGC/IC input. The three satellite items exist only for a watch in `SATELLITE_PLATFORMS`
 (`src/pkjs/index.js`); the status text is built when the page opens, which also starts a fetch of
 due elements (§8.8).
 

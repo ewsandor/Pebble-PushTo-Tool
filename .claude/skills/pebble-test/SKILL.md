@@ -14,6 +14,9 @@ setup is in the `pebble-build` skill.
 make -C test/astro                              # C astronomy tests
 python3 -m unittest discover -s test/tools -v   # catalog/ephemeris/release tooling
 node test/pkjs/companion.test.js                # phone-side JS
+node test/pkjs/catalog_blob.test.js             # phone catalog encoder
+node test/pkjs/satellites.test.js               # satellite elements on the phone
+node test/pkjs/ngc.test.js                      # NGC/IC catalog on the phone
 make -C test/astro references                   # needed by the emulator runner tests
 python3 -m unittest discover -s test/emulator -v
 ```

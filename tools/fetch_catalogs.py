@@ -895,6 +895,86 @@ def caldwell(rasc_rows):
     return rows
 
 
+# OpenNGC types as ours. Dup and NonEx are not types: openngc_reduced() handles them.
+OPENNGC_TYPES = {
+    "*": "star", "Nova": "star", "**": "double_star", "*Ass": "asterism",
+    "OCl": "open_cluster", "Cl+N": "open_cluster", "GCl": "globular_cluster",
+    "G": "galaxy", "GPair": "galaxy", "GTrpl": "galaxy", "GGroup": "galaxy",
+    "PN": "planetary_nebula", "Neb": "nebula", "HII": "nebula", "EmN": "nebula",
+    "RfN": "nebula", "DrkN": "nebula", "SNR": "nebula", "Other": "other",
+}
+
+# The NGC (1 to 7840) and IC (1 to 5386) objects; OpenNGC's component entries are not listed.
+NGC_IC_LIMITS = {"NGC": 7840, "IC": 5386}
+NGC_IC_FIELDS = ("id", "same_as", "name", "ra_deg", "dec_deg", "mag", "type")
+
+
+def openngc_reduced(ngc_csv):
+    """One row per NGC/IC object in number order, NGC first.
+
+    A duplicate entry (type Dup) is followed to the object it repeats, through its NGC column
+    and otherwise its IC column. If that object is itself in the list the row holds only
+    `same_as`, else it holds the object's data. Objects that do not exist (NonEx) are left out.
+    The magnitude is V only and the name is the first of OpenNGC's common names.
+    """
+    by_name = {row["Name"]: row for row in csv.DictReader(ngc_csv.splitlines(), delimiter=";")}
+
+    def listed(name):
+        match = re.fullmatch(r"(NGC|IC)(\d{4})", name)
+        if not match or not 1 <= int(match.group(2)) <= NGC_IC_LIMITS[match.group(1)]:
+            return None
+        return f"{match.group(1)} {int(match.group(2))}"
+
+    def resolve(name):
+        seen = set()
+        while by_name[name]["Type"] == "Dup":
+            seen.add(name)
+            row = by_name[name]
+            target = next((column + row[column] for column in ("NGC", "IC")
+                           if row[column] and column + row[column] not in seen), None)
+            if target not in by_name:
+                raise ValueError(f"OpenNGC duplicate {name} has no usable target: {target}")
+            name = target
+        return name
+
+    rows = []
+    wanted = sorted((name for name in by_name if listed(name)),
+                    key=lambda name: (not name.startswith("NGC"), name))
+    for name in wanted:
+        target = resolve(name)
+        source = by_name[target]
+        if source["Type"] == "NonEx":
+            continue
+        row = dict.fromkeys(NGC_IC_FIELDS, "")
+        row["id"] = listed(name)
+        if target != name and listed(target):
+            row["same_as"] = listed(target)
+        else:
+            if source["Type"] not in OPENNGC_TYPES:
+                raise ValueError(f"Unknown OpenNGC type {source['Type']!r} for {target}")
+            common = ascii_name(source["Common names"].split(",")[0]).strip()
+            row.update(
+                name=common, type=OPENNGC_TYPES[source["Type"]],
+                ra_deg=f"{parse_sexagesimal(source['RA'], hours=True):.5f}",
+                dec_deg=f"{parse_sexagesimal(source['Dec']):.5f}",
+                mag=f"{float(source['V-Mag']):.2f}" if source["V-Mag"] else "")
+        rows.append(row)
+    return rows
+
+
+def write_openngc(rows):
+    """catalogs/openngc.csv: the phone's NGC/IC data. It is not a registered catalog."""
+    path = CATALOG_DIR / "openngc.csv"
+    with path.open("w", encoding="utf-8", newline="") as output:
+        output.write("# Read by tools/build_ngc.py; not a watch catalog (not in catalogs.json).\n"
+                     "# source: OpenNGC v20260501, database_files/NGC.csv, reduced\n"
+                     "# license: CC-BY-SA-4.0\n")
+        writer = csv.DictWriter(output, fieldnames=NGC_IC_FIELDS, lineterminator="\n")
+        writer.writeheader()
+        writer.writerows(rows)
+    print(f"Wrote {len(rows)} records to {path}")
+
+
 def write_catalog(filename, title, short_title, source, license_name, rows, hidden=False,
                   hide_types=""):
     fields = ("id", "name", "ra_deg", "dec_deg", "pm_ra_mas_yr",
@@ -921,6 +1001,7 @@ def main():
     finest_ngc = rasc_finest_ngc()
     caldwell_rows = caldwell(finest_ngc)
     areas = constellations()
+    write_openngc(openngc_reduced(openngc_text()[0]))
     write_catalog(
         "brightest_stars.csv", "Brightest Stars", "Stars",
         "Yale BSC5 via NASA HEASARC; IAU WGSN stellar names",

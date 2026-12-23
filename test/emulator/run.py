@@ -48,6 +48,7 @@ INTERACTIONS = {
     "ui-flashlight": ("navigation", "sanity"),
     "ui-catalog-visibility": ("navigation", "sanity"),
     "ui-phone-catalog": ("navigation", "sanity"),
+    "ui-ngc-list": ("navigation", "sanity"),
     "ui-favorites": ("navigation", "sanity"),
     "ui-satellite-elements": ("navigation", "sanity"),
     "ui-location-refresh": ("navigation", "sanity"),
@@ -998,6 +999,65 @@ inject()
         if self.selection[0] >= count:
             raise AssertionError(f"Removing the phone catalogs left catalog {self.selection[0]} open")
 
+    def save_ngc_settings(self, enabled, ids):
+        """Saves the settings page with only the NGC/IC controls filled in, as Clay returns them."""
+        self.inject_settings_response({"NGC": {"value": enabled}, "NGC_IDS": {"value": ids}},
+                                      f"NGC/IC {enabled} {ids!r}")
+
+    def check_ngc_list(self, objects):
+        """The NGC/IC list of the settings page (#6): its catalog, its objects, a restart.
+
+        The platforms without phone catalogs must get nothing.
+        """
+        count = len(objects)
+        supported = self.platform in PHONE_CATALOG_PLATFORMS
+        try:
+            self.set_phone_catalogs([])  # a failed earlier run may have left some
+            self.save_ngc_settings(False, "")
+            self.capture({"CFG_BANNER": 0})
+            self.navigate(0, 0, objects)
+            visible = 0
+            while visible < count:
+                visible += 1
+                self.select_quickly(1)
+                if self.selection[0] == 0:
+                    break
+            self.save_ngc_settings(True, "NGC7331, IC 434, 891")
+            self.select_quickly(visible)
+            if not supported:
+                if self.selection[0] != 0 or "TEST_PERSIST" in self.logs():
+                    raise AssertionError(f"A watch without phone catalogs listed one: {self.selection}")
+                return
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline and self.selection[0] != count:
+                time.sleep(1)
+                self.capture()
+            if self.selection[0] != count:
+                raise AssertionError(f"Select did not open the NGC/IC catalog: {self.selection}")
+            found = []
+            for _ in range(3):
+                screen, (catalog, obj, _), _ = self.capture()
+                found.append((catalog, obj, screen[3]))  # the object label, the ID here
+                self.run("emu-button", "click", "down")
+            if found != [(count, 0, "NGC 7331"), (count, 1, "IC 434"), (count, 2, "NGC 891")]:
+                raise AssertionError(f"Wrong NGC/IC objects: {found}")
+            _, (_, obj, _), _ = self.capture()
+            if obj != 0:
+                raise AssertionError(f"The NGC/IC catalog holds more than 3 objects: {obj}")
+            self.screenshot(self.output / "ngc.png")
+            self.set_app_running(False)
+            self.set_app_running(True)
+            time.sleep(1)
+            self.capture()
+            if self.selection[0] != count or self.persist_writes() != 0:
+                raise AssertionError("The NGC/IC catalog did not survive a restart without writes: "
+                                     f"{self.selection}, {self.persist_writes()} writes")
+        finally:
+            self.save_ngc_settings(False, "")
+            self.capture(BASE_SETTINGS)
+        if self.selection[0] >= count:
+            raise AssertionError(f"Turning NGC/IC off left catalog {self.selection[0]} open")
+
     def favorites_state(self):
         """(persist writes since launch, shown count) from the latest TEST_FAVORITES line."""
         found = re.findall(r"TEST_FAVORITES \d+ (\d+) (\d+)", self.logs())
@@ -1937,6 +1997,8 @@ hold()
             self.check_catalog_visibility(objects)
         elif name == "ui-phone-catalog":
             self.check_phone_catalog(objects)
+        elif name == "ui-ngc-list":
+            self.check_ngc_list(objects)
         elif name == "ui-favorites":
             self.check_favorites(objects)
         elif name == "ui-satellite-elements":

@@ -191,6 +191,7 @@ jobs:
           node test/pkjs/companion.test.js
           node test/pkjs/catalog_blob.test.js
           node test/pkjs/satellites.test.js
+          node test/pkjs/ngc.test.js
       - name: Install emulator test dependencies
         run: python3 -m pip install -r test/emulator/requirements.txt
       - name: Emulator runner tests

@@ -132,8 +132,9 @@ disabled by default there. The flashlight is turned off (`light_enable(false)`) 
     then About with the catalog sources and terms collapsed in a `<details>` block. Items that
     depend on a toggle carry an `id` and are hidden while it is off (`REVEALED_BY` in the page
     script): the two filter sliders, flashlight duration, the advanced items, the manual
-    coordinates (shown when GPS is off) and the GPS refresh note (shown when it is on). Clay still
-    saves hidden items, so their values return with the toggle.
+    coordinates (shown when GPS is off) and the GPS refresh note (shown when it is on), the NGC/IC
+    list and the satellite items. The Satellites help text also shows only while its toggle is on.
+    Clay still saves hidden items, so their values return with the toggle.
 
 ## 3.6 Fonts (UX-3)
 

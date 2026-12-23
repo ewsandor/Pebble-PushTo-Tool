@@ -7,6 +7,8 @@ var catalogCredits = require('../../resources/generated/catalog_credits.json');
 var catalogIndex = require('../../resources/generated/catalog_index.json');
 var createPhoneCatalogs = require('./catalog_phone').createPhoneCatalogs;
 var favoritesModule = require('./favorites');
+var ngcData = require('../../resources/generated/ngc.json');
+var ngcModule = require('./ngc');
 var satelliteModule = require('./satellites');
 
 var SETTINGS_KEY = 'pebble-pushto-tool.settings.v1';
@@ -27,7 +29,7 @@ var WATCH_KEYS = {
 /* The page shows 'manual' inverted, as "Use phone GPS"; storage keeps 'manual'. */
 var PHONE_KEYS = {manual: 'USE_GPS', latitude: 'LATITUDE', longitude: 'LONGITUDE', elevation: 'ELEVATION',
                   advanced: 'ADVANCED', favoritesSort: 'FAVORITES_SORT', satellites: 'SATELLITES',
-                  satelliteIds: 'SATELLITE_IDS'};
+                  satelliteIds: 'SATELLITE_IDS', ngc: 'NGC', ngcIds: 'NGC_IDS'};
 var INVERTED_ON_PAGE = ['manual'];
 var MAX_HIDDEN_CATALOGS = 16;
 /* Watches that hold catalogs from the phone: PHONE_CATALOG_PLATFORMS in wscript. The others get
@@ -44,7 +46,7 @@ var BOOLEAN_SETTINGS = [
   'showTime', 'showEvent', 'showMagnitude', 'useWeather', 'precision', 'banner',
   'inverted', 'minElevationEnabled', 'maxMagnitudeEnabled', 'refraction', 'redTint',
   'flashlightEnabled', 'manual', 'animations', 'advanced', 'filterLists', 'satellites',
-  'passAlerts'
+  'passAlerts', 'ngc'
 ];
 var ALLOWED = {
   labelMode: [0, 1, 2], favoritesSort: [0, 1, 2], flashlightMinutes: [1, 2, 5, 10]
@@ -68,6 +70,7 @@ var phoneCatalogs = null;
 var phoneMuted = false;
 var favorites = null;
 var satellites = null;
+var ngc = null;
 
 function defaults() {
   return {
@@ -76,12 +79,13 @@ function defaults() {
     minElevationEnabled: 1, minElevation: 0, maxMagnitudeEnabled: 0, maxMagnitude: 8,
     refraction: 1, redTint: 1, flashlightEnabled: platform === 'emery' ? 1 : 0,
     flashlightMinutes: 5, animations: 1, advanced: 0, filterLists: 0, passAlerts: 1, favoritesSort: 0, satellites: 0,
-    satelliteIds: satelliteModule.defaultIds(), catalogs: {}, manual: 0, latitude: 51.4778, longitude: -0.0015, elevation: 46
+    satelliteIds: satelliteModule.defaultIds(), ngc: 0, ngcIds: [], catalogs: {}, manual: 0, latitude: 51.4778, longitude: -0.0015, elevation: 46
   };
 }
 
 function validSetting(name, value) {
   if (name === 'satelliteIds') return satelliteModule.validIdList(value);
+  if (name === 'ngcIds') return ngcModule.validIdList(value);
   if (BOOLEAN_SETTINGS.indexOf(name) !== -1) return value === 0 || value === 1;
   if (ALLOWED[name]) return ALLOWED[name].indexOf(value) !== -1;
   if (RANGES[name]) {
@@ -487,7 +491,7 @@ function toPage(name) {
   if (INVERTED_ON_PAGE.indexOf(name) !== -1) return value !== 1;
   if (BOOLEAN_SETTINGS.indexOf(name) !== -1 && name !== 'precision') return value === 1;
   if (name === 'minElevation' || name === 'maxMagnitude') return value;
-  if (name === 'satelliteIds') return value.join(', ');
+  if (name === 'satelliteIds' || name === 'ngcIds') return value.join(', ');
   return String(value);
 }
 
@@ -506,6 +510,7 @@ function settingsPageScript() {
     var REVEALED_BY = [
       {toggle: 'ADVANCED', ids: ['advanced-precision', 'advanced-refraction',
                                        'advanced-filter-lists']},
+      {toggle: 'NGC', ids: ['ngc-ids']},
       {toggle: 'SATELLITES', ids: ['satellite-ids', 'satellite-pass-alerts', 'satellite-status']},
       {toggle: 'CFG_MIN_ELEV_ENABLED', ids: ['min-elevation']},
       {toggle: 'CFG_MAX_MAG_ENABLED', ids: ['max-magnitude']},
@@ -529,6 +534,25 @@ function settingsPageScript() {
       toggle.on('change', update);
       update();
     });
+
+    // The NGC/IC input belongs to its toggle: no separator line (Clay draws one above each item).
+    var ngcInput = clayConfig.getItemById('ngc-ids');
+    if (ngcInput && ngcInput.$element) {
+      var node = ngcInput.$element[0];
+      var style = node.ownerDocument.createElement('style');
+      style.textContent = '.component.ngc-joined:after{display:none !important}';
+      node.ownerDocument.head.appendChild(style);
+      node.classList.add('ngc-joined');
+    }
+
+    // The Satellites help text is shown only while the toggle is on.
+    var satellites = clayConfig.getItemByMessageKey('SATELLITES');
+    if (satellites && satellites.$element) {
+      var help = satellites.$element[0].querySelector('.description');
+      var showHelp = function() { help.style.display = satellites.get() ? '' : 'none'; };
+      satellites.on('change', showHelp);
+      showHelp();
+    }
 
     // At least one catalog stays on: put back the box that was just cleared.
     var catalogs = clayConfig.getItemByMessageKey('CATALOGS');
@@ -740,7 +764,8 @@ function showSettings() {
       favorites: favorites.pageItems(),
       favoritesLimit: favoritesModule.limitFor(platform),
       favoritesAdd: addCatalogs,
-      satellites: satellites ? {status: satellites.statusLines()} : null
+      satellites: satellites ? {status: satellites.statusLines()} : null,
+      ngc: !!ngc
     });
     stored.CATALOGS = catalogCredits.map(function(credit) { return catalogShown(credit.id); });
     // The page keeps no memory of what was ticked or chosen: Clay saves every value it gets back
@@ -779,6 +804,9 @@ function applyChanges(changes) {
     }
     if (names.indexOf('useWeather') !== -1) subscribeWeather();
     else if (settings.manual && moved) selectWeather();
+  }
+  if (ngc && (names.indexOf('ngc') !== -1 || names.indexOf('ngcIds') !== -1)) {
+    ngc.configure(settings.ngc === 1, settings.ngcIds);
   }
   if (satellites && (names.indexOf('satellites') !== -1 || names.indexOf('satelliteIds') !== -1)) {
     satellites.configure(settings.satellites === 1, settings.satelliteIds);
@@ -832,7 +860,12 @@ function saveSettingsPage(response) {
   Object.keys(settings).forEach(function(name) {
     var entry = values[pageKey(name)];
     if (!entry || typeof entry !== 'object') return;
-    var value = name === 'satelliteIds' ? satelliteModule.parseIdList(entry.value) : fromPage(entry.value);
+    var value;
+    if (name === 'satelliteIds') value = satelliteModule.parseIdList(entry.value);
+    else if (name === 'ngcIds') {
+      if (!ngc) return;
+      value = ngc.parseList(entry.value);
+    } else value = fromPage(entry.value);
     if (INVERTED_ON_PAGE.indexOf(name) !== -1 && typeof entry.value === 'boolean') value = 1 - value;
     if (!validSetting(name, value)) console.log('Ignoring invalid setting: ' + name);
     else if (JSON.stringify(value) !== JSON.stringify(settings[name])) changes[name] = value;
@@ -878,6 +911,13 @@ Pebble.addEventListener('ready', function() {
     later: later,
     onElementsRequest: function(all) { if (satellites) satellites.trigger(all); }
   });
+  ngc = phoneCatalogs && ngcModule.createNgc({
+    data: ngcData,
+    catalogs: phoneCatalogs,
+    log: function(text) { console.log(text); }
+  });
+  // Installs or removes the catalog quietly: the directory goes out once, below.
+  if (ngc) ngc.configure(settings.ngc === 1, settings.ngcIds, true);
   if (phoneCatalogs && SATELLITE_PLATFORMS.indexOf(platform) !== -1) {
     satellites = satelliteModule.createSatellites({
       storage: localStorage,
@@ -931,7 +971,8 @@ function phoneCatalogsFromResponse(response) {
   phoneCatalogs.clear();
   phoneMuted = parsed.mute === true;
   parsed.phoneCatalogs.forEach(function(item) {
-    var problem = phoneCatalogs.add(item.id, item.csv);
+    var problem = item.id === ngcModule.CATALOG_ID ? 'catalog id is reserved' :
+      phoneCatalogs.add(item.id, item.csv);
     if (problem) console.log('Phone catalog ' + item.id + ' refused: ' + problem);
   });
   phoneCatalogs.sendDirectory();

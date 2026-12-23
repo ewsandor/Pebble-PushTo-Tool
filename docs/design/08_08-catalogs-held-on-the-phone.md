@@ -84,8 +84,39 @@ with `tools/build_catalogs.py` on a fixture and five built-in catalogs. `catalog
 directory on ready and when it changes, and runs the transfers through the send queue in
 `index.js`. A settings-page response holding `{"phoneCatalogs": [{"id", "csv"}], "mute": bool}`
 replaces the stored catalogs (test hook; the settings page never produces one; `mute` makes the
-phone ignore requests). No app feature lets a user add a CSV phone catalog; satellites are the
-only phone catalog the app produces.
+phone ignore requests). No app feature lets a user add a CSV phone catalog; the app produces two
+phone catalogs: the NGC/IC list and satellites.
+
+**NGC/IC list (phone).** The complete NGC and IC catalogs are bundled in the phone app, and the
+watch gets only the objects the user lists (**Complete NGC/IC Catalog**, §10.1).
+`src/pkjs/ngc.js` owns catalog `0xFFF1` (reserved: the test hook refuses it): title and short
+title "NGC/IC", provider `fixed`, flag `bypass_filters`, shown by default, object IDs `NGC 7331`
+and `IC 434`, in the order typed. It builds the catalog CSV, encodes it with `catalog_blob.js`
+and installs it with `catalog_phone.js`; 100 objects take under 5 KB of a 16 KB slot. While the
+setting is off or the list is empty the catalog is not in the directory; turning it off keeps the
+list. At `ready` it is installed before the single directory send, and a save that leaves it
+unchanged sends nothing. No watch code is specific to it.
+
+*List.* Entries are separated by commas (semicolons and new lines too), case-insensitive, with
+or without a space (`NGC7331`, `ngc 7331`); a bare number is NGC. Invalid, unknown and repeated
+entries are dropped silently and the first 100 are kept. The stored list is the normalized one
+(`ngcIds`), so the reopened page shows what is in use.
+
+*Data.* OpenNGC v20260501 (CC-BY-SA-4.0). `tools/fetch_catalogs.py` (`openngc_reduced`) writes
+the committed `catalogs/openngc.csv` from `NGC.csv`: NGC 1 to 7840 and IC 1 to 5386 (component
+entries such as `NGC1023A` are left out). A `Dup` entry is followed, through its NGC column
+and otherwise its IC column, to the object it repeats and takes that object's data under its own
+number; `NonEx` entries are left out. The magnitude is V only (else unknown), the name the first
+of OpenNGC's common names. Types map to ours in `OPENNGC_TYPES` (`*Ass` to asterism, `Cl+N` to
+open cluster, `GPair`, `GTrpl` and `GGroup` to galaxy, the nebula types to nebula, `Nova` to
+star). The CSV is not registered in `catalogs.json`, so it is neither in the watch pack nor in
+the Clay catalog checkboxes. `tools/build_ngc.py` (run by `wscript`) writes
+`resources/generated/ngc.json` (about 160 KB, bundled into the phone JavaScript): fixed-width
+records indexed by number, positions to 0.001° (proper motion does not apply), and `hide_type` by
+the `type_hidden()` rule (§8.5). An object that is also in RASC Finest NGC or Caldwell takes that
+catalog's position, magnitude, type, name and `hide_type`, including its duplicate number
+(NGC 2244 and NGC 2239, NGC 6885 and NGC 6882), so it is the same in every list. Tests:
+`test/pkjs/ngc.test.js`, `test/tools/test_build_ngc.py`.
 
 **List changes and the default object.** `catalog_cache_begin` for blob 0 of a slot whose blob 0 is
 complete and whose checksum differs from the new one calls `selection_forget(id)` once the new
@@ -231,6 +262,11 @@ phone sends no directory and Select cycles the built-in catalogs only. The write
 `TEST_PERSIST` log line of `TEST_CAPTURE`. The emulator's Bluetooth switch (`emu-bt-connection`) is not used: with
 the link down the pebble tool cannot reach the watch (no buttons, captures or logs), and turning
 it on again is unreliable, so "phone out of reach" is a phone that ignores requests.
+
+Emulator case `ui-ngc-list` (navigation, sanity) saves the settings page with the toggle on and
+the list `NGC7331, IC 434, 891`, then checks that the catalog opens with those three objects in
+that order and survives an app restart without a write; on the other platforms, that nothing
+appears.
 
 Emulator case `ui-satellite-elements` (group navigation, sanity tier; emery and gabbro in full,
 other platforms check the negative). The emulator's phone cannot reach CelesTrak, so the phone side
