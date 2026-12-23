@@ -31,6 +31,9 @@
 #define CAPTION_INK_H 9
 #endif
 
+// Gabbro groups each caption with its value: this is the ink gap between them.
+#define GABBRO_CAPTION_GAP 4
+
 typedef struct {
   int16_t status_h, label_y, label_h, label_ink_top, label_ink_bottom, footer_y;
   const char *status_font, *label_font, *caption_font, *footer_font;
@@ -152,7 +155,10 @@ static Layout layout(void) {
     .status_font = FONT_KEY_GOTHIC_18_BOLD, .label_font = FONT_KEY_GOTHIC_24_BOLD,
     .caption_font = FONT_KEY_GOTHIC_18_BOLD, .footer_font = FONT_KEY_GOTHIC_18};
 #elif defined(PBL_PLATFORM_GABBRO)
-  return (Layout){.label_y = 30, .label_h = 26, .label_ink_bottom = 28, .footer_y = 208, .round = true,
+  // label_y keeps a full-width label (the icon and text box, x 36 to 224) about 8 px inside the
+  // circle; the box stays that wide so that names like "M13: Hercules Cluster" keep their font.
+  // label_ink_bottom is between the label's baseline and the bottom of its type icon.
+  return (Layout){.label_y = 43, .label_h = 26, .label_ink_bottom = 26, .footer_y = 208, .round = true,
     .status_font = FONT_KEY_GOTHIC_18_BOLD, .label_font = FONT_KEY_GOTHIC_24_BOLD,
     .caption_font = FONT_KEY_GOTHIC_14_BOLD, .footer_font = FONT_KEY_GOTHIC_18};
 #elif defined(PBL_ROUND)
@@ -228,19 +234,31 @@ static void draw_coordinates(GContext *context, GSize size, const Layout *item) 
   int digit_top = s_value_metrics->ink_top;
   int digit_h = s_value_metrics->ink_h;
   int y = item->label_y - 2 + item->label_ink_bottom;
+#if defined(PBL_PLATFORM_GABBRO)
+  // Three equal gaps: label to AZ, AZ value to EL, and EL value to the two-line footer's ink,
+  // which starts 10 px below footer_y.
+  int caption_gap = GABBRO_CAPTION_GAP;
+  int spare = item->footer_y + 10 - y - 2 * (CAPTION_INK_H + caption_gap + digit_h);
+#else
   // Chalk has no footer; reserve the narrow bottom of its circular display.
   int bottom = item->footer_font ? item->footer_y : size.h - 18;
   int spare = bottom - y - 2 * (CAPTION_INK_H + digit_h);
+#endif
   GTextAlignment caption_align = item->round ? GTextAlignmentCenter : GTextAlignmentLeft;
   GTextAlignment value_align = item->round ? GTextAlignmentCenter : GTextAlignmentRight;
   const StringId captions[] = {STR_AZ, STR_EL};
   const char *values[] = {s_screen->azimuth, s_screen->elevation};
   const char *markers[] = {s_screen->az_marker, s_screen->el_marker};
 
-  // Distribute spare pixels across the five gaps, at most one pixel apart.
+  // Distribute spare pixels across the gaps, at most one pixel apart.
   for (int i = 0; i < 2; ++i) {
+#if defined(PBL_PLATFORM_GABBRO)
+    int caption_y = y + ((i + 1) * spare + 1) / 3;
+    int value_y = caption_y + CAPTION_INK_H + caption_gap;
+#else
     int caption_y = y + ((2 * i + 1) * spare + 2) / 5;
     int value_y = y + CAPTION_INK_H + ((2 * i + 2) * spare + 2) / 5;
+#endif
     char caption[32];
     snprintf(caption, sizeof(caption), "%s%s%s", l10n(captions[i]), markers[i][0] ? " " : "",
              markers[i]);
@@ -258,6 +276,9 @@ static void draw_coordinates(GContext *context, GSize size, const Layout *item) 
               (unsigned long)s_capture, i, x, value_y, ink_w, digit_h);
     }
     y += CAPTION_INK_H + digit_h;
+#if defined(PBL_PLATFORM_GABBRO)
+    y += caption_gap;
+#endif
   }
 }
 
@@ -612,7 +633,7 @@ static void draw_main(GContext *context, GRect bounds, Layout *item) {
 #ifdef LARGE_COORDINATE_LAYOUT
     // Inset the row from the narrow top of the circle. Center both elements
     // on the same axis above the catalog's visible glyphs.
-    int status_mid = item->label_y / 2 + 6;
+    int status_mid = 21;  // Gabbro only; it balances the footer's margin at the bottom.
     time_y = status_mid - STATUS_TEXT_INK_H / 2 - GOTHIC_18_INK_TOP;
     icon_y = status_mid - (icon_size - 1) / 2;
 #else
