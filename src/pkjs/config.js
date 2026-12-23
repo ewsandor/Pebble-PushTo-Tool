@@ -15,8 +15,8 @@ function escapeHtml(text) {
 
 /* Help text that is not tied to one control, styled like a control's description. Help is one short
  * phrase without a full stop; messages that answer an action are sentences. */
-/* GitHub renders the folder's README.md and lists its sample files. */
-var LISTS_GUIDE = 'https://github.com/ewsandor/Pebble-PushTo-Tool/tree/main/docs/custom-lists';
+/* docs/custom-lists/index.html, served by GitHub Pages from docs/ on main. */
+var LISTS_GUIDE = 'https://ewsandor.github.io/Pebble-PushTo-Tool/custom-lists/';
 
 function note(id, text) {
   return {type: 'text', id: id,

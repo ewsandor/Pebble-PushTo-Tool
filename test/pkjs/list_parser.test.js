@@ -164,7 +164,9 @@ assert.equal(bad[21], 'and 10 more');
 const SAMPLES = path.join(ROOT, 'docs/custom-lists');
 const samples = fs.readdirSync(SAMPLES).filter(name => name.endsWith('.csv'));
 assert.deepEqual(samples.sort(), ['fall', 'spring', 'summer', 'winter'].map(s => s + '-showpieces.csv'));
+const guide = fs.readFileSync(path.join(SAMPLES, 'index.html'), 'utf8');
 samples.forEach(name => {
+  assert.ok(guide.includes(`data-file="${name}"`), name + ' is on the guide page');
   const text = fs.readFileSync(path.join(SAMPLES, name), 'utf8');
   const rows = text.split('\n').filter(line => line && line[0] !== '#').length - 1;
   assert.deepEqual(parse(text).status, [rows + ' objects'], name);

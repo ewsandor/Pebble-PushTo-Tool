@@ -127,7 +127,7 @@ the watch and keeps its text; clearing the text deletes it. The next empty list
 appears once you use the ones before it.
 
 The format, its limits and four sample lists (winter, spring, summer and fall
-showpieces) are in the [custom lists guide](docs/custom-lists/README.md), which
+showpieces) are in the [custom lists guide](https://ewsandor.github.io/Pebble-PushTo-Tool/custom-lists/), which
 the settings page links to.
 
 ## Interface mockups
