@@ -165,7 +165,7 @@ is as tall as its type icon (§9.12), which is taller than the label's text.
 Gabbro instead groups each caption with its value, 4 px of ink apart, and makes three gaps equal:
 below the label, between the two groups and above the two-line footer. Its label sits low enough
 (`label_y` 43) that the label box, 188 px wide from x = 36, stays about 8 px inside the circle, and
-its status row is centered at y = 21.
+its status row is centered at y = 26.
 With no
 footer, chalk uses an inset from the bottom to keep the readings inside the circular display.
 The clock, temperature and icons share a vertical center in the top status row. Footer text, where

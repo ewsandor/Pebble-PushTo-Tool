@@ -633,7 +633,7 @@ static void draw_main(GContext *context, GRect bounds, Layout *item) {
 #ifdef LARGE_COORDINATE_LAYOUT
     // Inset the row from the narrow top of the circle. Center both elements
     // on the same axis above the catalog's visible glyphs.
-    int status_mid = 21;  // Gabbro only; it balances the footer's margin at the bottom.
+    int status_mid = 26;  // Gabbro only; the gap to the label is close to the gaps below it.
     time_y = status_mid - STATUS_TEXT_INK_H / 2 - GOTHIC_18_INK_TOP;
     icon_y = status_mid - (icon_size - 1) / 2;
 #else
