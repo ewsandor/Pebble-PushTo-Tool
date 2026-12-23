@@ -61,7 +61,7 @@ function buildConfig(page) {
   advancedItems.push({
     type: 'toggle', id: 'advanced-refraction', messageKey: 'CFG_REFRACTION',
     label: 'Atmospheric refraction',
-    description: 'Corrects elevation near the horizon using the local weather temperature ' +
+    description: 'Corrects elevation near the horizon using local temperature ' +
       '(assumes 10°C when weather is unavailable)'
   });
   advancedItems.push({
@@ -91,7 +91,7 @@ function buildConfig(page) {
       toggle('NGC', 'Complete NGC/IC Catalog'),
       {type: 'input', id: 'ngc-ids', messageKey: 'NGC_IDS', label: 'NGC/IC numbers',
        description: 'Comma separated (up to 100)',
-       attributes: {placeholder: 'NGC 7331, IC 434, NGC 891'}}
+       attributes: {placeholder: 'NGC 7331, IC 434'}}
     );
   }
   if (page.satellites) {
@@ -121,7 +121,7 @@ function buildConfig(page) {
       type: 'checkboxgroup', messageKey: 'FAVORITES', label: 'Uncheck to remove',
       options: favorites.map(escapeHtml), defaultValue: favorites.map(function() { return true; })
     });
-  } else {
+  } else if (!(page.favoritesAdd || []).length) {
     favoritesItems.push(note('favorites-empty', 'Hold Up on the watch to add the selected object'));
   }
   // Clay escapes option labels itself (a select's label is raw HTML, so that one is escaped here).
@@ -131,6 +131,7 @@ function buildConfig(page) {
     // stages each addition in the hidden FAVORITES_ADD_LIST input, which Save returns (index.js).
     favoritesItems.push({
       type: 'select', id: 'favorites-add-catalog', label: 'Add from catalog', defaultValue: '',
+      description: 'Or hold Up on the watch to add the selected object',
       options: [{label: 'None', value: ''}].concat(addCatalogs.map(function(catalog) {
         return {label: catalog.title, value: String(catalog.id)};
       }))
@@ -183,8 +184,8 @@ function buildConfig(page) {
     {type: 'section', items: [
       {type: 'heading', defaultValue: 'Location'},
       toggle('USE_GPS', 'Use phone GPS'),
-      note('gps-note', 'Updates at launch and every hour. Only if you have moved or accuracy is ' +
-                       'poor, hold Down on the watch to refresh sooner'),
+      note('gps-note', 'Location is refreshed at launch and hourly. Hold Down on the watch to ' +
+                       'refresh sooner'),
       {type: 'input', id: 'manual-latitude', messageKey: 'LATITUDE', label: 'Latitude (degrees, +N)',
        attributes: {type: 'number', min: -90, max: 90, step: 'any'}},
       {type: 'input', id: 'manual-longitude', messageKey: 'LONGITUDE', label: 'Longitude (degrees, +E)',

@@ -25,7 +25,7 @@ See [limitations](#limitations-and-open-issues) before using it.
   no phone and syncs later. An optional setting applies the filters to it.
 - Complete NGC/IC catalog (Pebble Time 2 and Round 2 only, off by default): list
   up to 100 NGC or IC objects in the phone settings, for example
-  `NGC 7331, IC 434, NGC 891`, and they appear on the watch as the NGC/IC
+  `NGC 7331, IC 434`, and they appear on the watch as the NGC/IC
   catalog. The phone app holds the whole catalog.
 - Satellites (Pebble Time 2 and Round 2 only, off by default): when turned on in
   the phone settings, the phone downloads orbital elements for a list of NORAD

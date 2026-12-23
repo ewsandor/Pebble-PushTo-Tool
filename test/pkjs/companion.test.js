@@ -389,7 +389,7 @@ async function ngcTests() {
   assert.equal(items[at].description, undefined);
   assert.deepEqual(items[at + 1], {type: 'input', id: 'ngc-ids', messageKey: 'NGC_IDS',
     label: 'NGC/IC numbers', description: 'Comma separated (up to 100)',
-    attributes: {placeholder: 'NGC 7331, IC 434, NGC 891'}});
+    attributes: {placeholder: 'NGC 7331, IC 434'}});
   assert.equal(items[at + 2].messageKey, 'SATELLITES');
   assert.equal(page.settings.NGC, false);
   assert.equal(page.settings.NGC_IDS, '');

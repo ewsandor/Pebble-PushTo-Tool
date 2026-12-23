@@ -349,7 +349,7 @@ async function clayPage() {
   assert.equal(c.storage[KEY], '[]');
   const emptyPage = await c.open();
   assert.doesNotMatch(JSON.stringify(emptyPage.config), /"FAVORITES"/);
-  assert.match(JSON.stringify(emptyPage.config), /Hold Up on the watch to add the selected object/);
+  assert.match(JSON.stringify(emptyPage.config), /hold Up on the watch to add the selected object/);
   // The page opens with no favorites at all, and saves other settings.
   const fresh = companion({});
   assert.ok(await fresh.open());
@@ -507,8 +507,11 @@ function pageAddLayout() {
   const button = open.find(item => item.id === 'favorites-add-button');
   assert.deepEqual([button.type, button.defaultValue], ['button', 'Add']);
   assert.equal(open.find(item => item.id === 'favorites-add-undo').defaultValue, 'Undo last add');
-  // Empty: the note, then the add controls. Full: the controls stay (unticking frees room).
-  assert.deepEqual(kinds(items([], 100)), ['heading', 'FAVORITES_SORT', 'favorites-empty', ...controls]);
+  // Empty: only the add controls. Full: the controls stay (unticking frees room).
+  assert.deepEqual(kinds(items([], 100)), ['heading', 'FAVORITES_SORT', ...controls]);
+  // Adding on the watch is the picker's help, so it does not float on its own.
+  assert.match(items([], 100).find(item => item.id === 'favorites-add-catalog').description,
+               /hold Up on the watch/);
   const full = items(Array.from({length: 50}, () => 'A0 (Test)'), 50);
   assert.deepEqual(kinds(full), ['heading', 'FAVORITES_SORT', 'FAVORITES', ...controls]);
   const over = items(Array.from({length: 60}, () => 'A0 (Test)'), 50);
