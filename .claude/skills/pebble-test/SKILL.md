@@ -46,6 +46,10 @@ reports any retry. Do not shorten that wait. The runner also retries startup
 once if the firmware resets during its own install (`startup_retry` in
 `report.json`); a second reset, or any failure without a reset, still fails.
 
+The runner also retries one case per run when a QEMU flash emulation bug reset the
+watch (`case_retry` in `report.json`; issue #142, README "Case retry"). Do not
+widen the reboot causes it accepts: `HardFault` can be an app stack overflow.
+
 The runner also fails with `App/emulator error` when the log contains any
 "error", including the phone simulator's `Phone geolocation failed: unknown error`.
 Find the matching line with the runner's own pattern:
