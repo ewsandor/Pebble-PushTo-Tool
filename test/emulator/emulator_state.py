@@ -10,6 +10,11 @@ import time
 
 STATE_FILE = Path("/tmp/pb-emulator.json")
 BOOT_MARKER = b"Booting firmware"
+# The firmware logs why it rebooted, for example "rebooted due to Watchdog: Bits 0x1".
+REBOOT_CAUSE = re.compile(rb"rebooted due to ([A-Za-z]+)(?:: LR 0x([0-9a-f]{7}))?")
+# An assert logs two hashed records, "NL:<hash> <LR>" and "NL:<hash> <arguments>". The flash
+# driver's only argument is its status: -10 or -11 here (hex, 32 bits). Hashes vary by firmware.
+STATUS_ASSERT = re.compile(rb"NL:[0-9a-f]+ ([0-9a-f]{7}).{0,64}?NL:[0-9a-f]+ fffffff[56]", re.S)
 RESET_MARKERS = ("resetting", "boot bits", "caused a reset", "rebooted", "reset reason")
 
 
@@ -55,6 +60,7 @@ class ConsoleCapture:
         self.platform, self.path, self.append = platform, Path(path), append
         self.connect_timeout = connect_timeout
         self.connected = None
+        self.offset = 0
         self.sock = None
         self.thread = None
         self.stopping = threading.Event()
@@ -63,6 +69,7 @@ class ConsoleCapture:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         if not (self.append and self.path.exists()):
             self.path.write_bytes(b"")
+        self.offset = self.path.stat().st_size
         self.thread = threading.Thread(target=self._run, daemon=True)
         self.thread.start()
 
@@ -123,6 +130,24 @@ class ConsoleCapture:
             return self.path.read_bytes().count(BOOT_MARKER)
         except OSError:
             return 0
+
+    def flash_bug_resets(self):
+        """(causes, match): reboot causes since start(), and whether all fit the QEMU flash bug.
+
+        https://github.com/coredevices/qemu/issues/26: the emulated flash fails a status
+        check. The firmware asserts and reboots, or deadlocks logging the assert until its
+        watchdog reboots it. The watchdog covers firmware tasks only, so an app loop cannot
+        trip it, and an app stack overflow reboots with HardFault.
+        """
+        try:
+            data = self.path.read_bytes()[self.offset:]
+        except OSError:
+            return [], False
+        found = REBOOT_CAUSE.findall(data)
+        flash_asserts = set(STATUS_ASSERT.findall(data))
+        match = all(cause == b"Watchdog" or (cause == b"Assert" and lr in flash_asserts)
+                    for cause, lr in found)
+        return [cause.decode("ascii") for cause, _ in found], bool(found) and match
 
     def reset_reasons(self):
         try:
