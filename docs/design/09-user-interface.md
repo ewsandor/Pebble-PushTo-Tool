@@ -85,7 +85,7 @@
   devices omit it to preserve banner spacing. On emery it sits on the same row as the main
   screen's footer text, so the text does not move between the two; gabbro keeps its own bottom row.
   It rounds to whole degrees regardless of the precision setting and adds the magnitude (one
-  decimal place) when "Show magnitude" is on and a magnitude is known. Missing coordinates hide the
+  decimal place) when "Magnitude" is on and a magnitude is known. Missing coordinates hide the
   preview without a warning.
 * While the banner is open, holding Up or Down repeats object steps. The next repeat is scheduled
   only after the previous step finishes, so slow calculations cannot queue steps that continue
@@ -297,7 +297,7 @@ python3 tools/build_status_icons.py lib/iconography lib/cards-example/tools/svg2
 | Colors | Black on white / White on black | Black on white | all |
 | Backlight tint | Red / System default | **Red** | **emery only** (compiled out elsewhere) |
 | Flashlight (long-press Select) | Enabled / Disabled | **Enabled on emery; Disabled on all others** | all |
-| Flashlight duration | 1 / 2 / 5 / 10 min | **5 min** | all |
+| Duration | 1 / 2 / 5 / 10 min | **5 min** | all |
 
 On color displays the themes use pure `GColorBlack` and `GColorWhite` for maximum contrast. The
 per-platform flashlight default is set in C (`settings_defaults()`, using

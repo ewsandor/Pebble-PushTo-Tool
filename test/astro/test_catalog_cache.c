@@ -290,6 +290,9 @@ static void test_reference_records(void) {
         g_stub_reference == 0x26C5, "a reference record names its source");
   check(!catalog_object(&catalog, 2, &object) && g_stub_reference == (0x26C5 | 0x8000),
         "a reference that cannot be read fails");
+  // Nor do the app's own phone catalogs (NGC/IC), which are not custom lists.
+  catalog.id = 0xFFF1;
+  check(!catalog_is_list(&catalog), "NGC/IC is not a custom list");
   // The pack never holds references: the flag means nothing there.
   s_pack[20 + 20 + 15] |= CATALOG_RECORD_REFERENCE;
   g_stub_reference = 0;
@@ -511,12 +514,14 @@ int main(void) {
   check(catalog_cache_info(FIRST, &info) && info.provider == 0, "open the first catalog");
   Spec four[4] = {three[0], three[1], three[2], {FIRST + 3, 0, &list, NULL, "Four"}};
   Spec five[5] = {three[0], three[1], three[2], four[3], {FIRST + 4, 0, &other, NULL, "Five"}};
-  Spec all[6] = {five[0], five[1], five[2], five[3], five[4], {FIRST + 20, 0, &list, NULL, "Filler"}};
-  length = make_directory(all, 6);
+  Spec all[7] = {five[0], five[1], five[2], five[3], five[4], {FIRST + 20, 0, &list, NULL, "Filler"},
+                 {FIRST + 22, 0, &list, NULL, "Filler 2"}};
+  length = make_directory(all, 7);
   catalog_dir_apply(s_message, length);
   check(transfer(FIRST + 3, 0, &list, -1) == CATALOG_OK, "fourth");
   check(transfer(FIRST + 20, 0, &list, -1) == CATALOG_OK &&
-        state_of(FIRST + 1, &wanted) == CACHE_FRESH, "five slots hold five catalogs");
+        transfer(FIRST + 22, 0, &list, -1) == CATALOG_OK &&
+        state_of(FIRST + 1, &wanted) == CACHE_FRESH, "six slots hold six catalogs");
   check(catalog_cache_info(FIRST + 2, &info), "use the third catalog");
   check(transfer(FIRST + 4, 0, &other, -1) == CATALOG_OK, "fifth");
   check(state_of(FIRST + 1, &wanted) == CACHE_MISSING && state_of(FIRST, &wanted) == CACHE_FRESH &&

@@ -431,7 +431,7 @@ async function refreshTests() {
   await h.settle();
   assert.equal(h.requests.length, 2);
   assert.equal(entryOf(h).length[1], 0);
-  assert.equal(h.sats.statusLines()[0], 'ISS (25544): not fetched yet');
+  assert.deepEqual(h.sats.statusLines(), ['Orbital elements not downloaded yet']);
   h.advance(2 * 60 * 1000);
   h.phone.onRequest([ID & 255, ID >> 8, 4]);   // the watch's refresh request (mask bit 2)
   await h.settle();
@@ -539,7 +539,7 @@ async function refreshTests() {
   h.sats.configure(true, [25544]);
   await h.settle();
   assert.equal(h.requests.length, 1);
-  assert.match(h.sats.statusLines()[0], /not fetched yet/);
+  assert.deepEqual(h.sats.statusLines(), ['Orbital elements not downloaded yet']);
 
   // Disabled: no fetch, no entry, whatever triggers. Turning it off removes the entry and
   // cancels what is queued.

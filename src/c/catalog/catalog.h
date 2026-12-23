@@ -98,10 +98,11 @@ static inline bool catalog_phone_supported(void) {
 #endif
 }
 
-/* Whether the catalog is a fixed one from the phone (a custom list), which can hold references. */
+/* Whether the catalog is a custom list: a fixed one from the phone, not one of the app's own
+ * (NGC/IC). Only lists can hold references. */
 static inline bool catalog_is_list(const Catalog *catalog) {
   return catalog_phone_supported() && catalog->source == CATALOG_SOURCE_PHONE &&
-         catalog->provider == CATALOG_FIXED;
+         catalog->provider == CATALOG_FIXED && catalog->id < CATALOG_PHONE_ID_RESERVED;
 }
 
 bool catalog_init(void);

@@ -5,8 +5,8 @@
 // reuse one.
 //
 // Free ranges: 3-9, 17-99, 105-0xFFFF (100-104 are the pack format 1 selection
-// keys), 0x10000-0x1FFFF (selection per catalog ID), 0x20000-0x214FF (phone catalog
-// cache) and 0x21500 upward is free.
+// keys), 0x10000-0x1FFFF (selection per catalog ID), 0x20000-0x218FF (phone catalog
+// cache) and 0x21900 upward is free.
 
 #define SETTINGS_KEY 1
 #define LOCATION_KEY 2

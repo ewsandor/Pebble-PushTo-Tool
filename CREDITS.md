@@ -29,6 +29,10 @@ apply to third-party data.
   verification vectors in `test/astro/data` (`SGP4-VER.TLE`, `tcppver.out`) come
   from that publication's code distribution, via
   [python-sgp4](https://github.com/brandon-rhodes/python-sgp4).
+- [OpenNGC](https://github.com/mattiaverga/OpenNGC) v20260501, Mattia Verga and
+  contributors (CC-BY-SA-4.0): the complete NGC/IC catalog bundled in the phone app
+  (`catalogs/openngc.csv`, reduced from `NGC.csv`; objects also in RASC Finest NGC or Caldwell
+  use those catalogs' data).
 - CelesTrak (celestrak.org), Dr. T. S. Kelso: GP orbital data in OMM form, from the US
   Space Force 18th Space Defense Squadron. The phone downloads it only when satellites are
   turned on; it is not bundled. The sample element sets in `test/astro/data/satellites` come

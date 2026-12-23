@@ -44,7 +44,7 @@ bit is set. The write order is: header with the bit clear, chunks, read-back of 
 chunks against the FNV-1a 32 checksum, then the header with the bit set. A transfer cut off at any
 point, a flipped bit or a missing chunk therefore never opens. At start `catalog_cache_init()`
 verifies each complete blob once and keeps the result in a RAM bitmap, and a catalog whose slot is
-incomplete counts as not cached. There are 5 slots (`CATALOG_CACHE_SLOTS`: four custom lists and the satellites); a new catalog replaces a free slot, else the least
+incomplete counts as not cached. There are 6 slots (`CATALOG_CACHE_SLOTS`: four custom lists, the NGC/IC list and the satellites); a new catalog replaces a free slot, else the least
 recently used (the stamp is bumped on each open), so the open catalog's slot is never replaced.
 A catalog that does not fit (blob lengths over `CATALOG_CACHE_CHUNKS` = 128 chunks of one slot,
 16 KB) is refused at `CAT_BEGIN`, before anything is written or deleted, with status `TOO_LARGE`. Removing a
@@ -84,10 +84,42 @@ with `tools/build_catalogs.py` on a fixture and five built-in catalogs. `catalog
 directory on ready and when it changes, and runs the transfers through the send queue in
 `index.js`. A settings-page response holding `{"phoneCatalogs": [{"id", "csv"}], "mute": bool}`
 replaces the stored catalogs (test hook; the settings page never produces one; `mute` makes the
-phone ignore requests). No app feature lets a user add a CSV phone catalog; satellites are the
-only phone catalog the app produces.
+phone ignore requests). No app feature lets a user add a CSV phone catalog; the app produces two
+phone catalogs: the NGC/IC list and satellites.
 
-**References.** A fixed phone catalog can mix its own objects with references to objects of the
+**NGC/IC list (phone).** The complete NGC and IC catalogs are bundled in the phone app, and the
+watch gets only the objects the user lists (**Complete NGC/IC Catalog**, §10.1).
+`src/pkjs/ngc.js` owns catalog `0xFFF1` (reserved: the test hook refuses it): title and short
+title "NGC/IC", provider `fixed`, flag `bypass_filters`, shown by default, object IDs `NGC 7331`
+and `IC 434`, in the order typed. It builds the catalog CSV, encodes it with `catalog_blob.js`
+and installs it with `catalog_phone.js`; 100 objects take under 5 KB of a 16 KB slot. While the
+setting is off or the list is empty the catalog is not in the directory; turning it off keeps the
+list. At `ready` it is installed before the single directory send, and a save that leaves it
+unchanged sends nothing. No watch code is specific to it.
+
+*List.* Entries are separated by commas (semicolons and new lines too), case-insensitive, with
+or without a space (`NGC7331`, `ngc 7331`); a bare number is NGC. Invalid, unknown and repeated
+entries are dropped silently and the first 100 are kept. The stored list is the normalized one
+(`ngcIds`), so the reopened page shows what is in use.
+
+*Data.* OpenNGC v20260501 (CC-BY-SA-4.0). `tools/fetch_catalogs.py` (`openngc_reduced`) writes
+the committed `catalogs/openngc.csv` from `NGC.csv`: NGC 1 to 7840 and IC 1 to 5386 (component
+entries such as `NGC1023A` are left out). A `Dup` entry is followed, through its NGC column
+and otherwise its IC column, to the object it repeats and takes that object's data under its own
+number; `NonEx` entries are left out. The magnitude is V only (else unknown), the name the first
+of OpenNGC's common names. Types map to ours in `OPENNGC_TYPES` (`*Ass` to asterism, `Cl+N` to
+open cluster, `GPair`, `GTrpl` and `GGroup` to galaxy, the nebula types to nebula, `Nova` to
+star). The CSV is not registered in `catalogs.json`, so it is neither in the watch pack nor in
+the Clay catalog checkboxes. `tools/build_ngc.py` (run by `wscript`) writes
+`resources/generated/ngc.json` (about 160 KB, bundled into the phone JavaScript): fixed-width
+records indexed by number, positions to 0.001° (proper motion does not apply), and `hide_type` by
+the `type_hidden()` rule (§8.5). An object that is also in RASC Finest NGC or Caldwell takes that
+catalog's position, magnitude, type, name and `hide_type`, including its duplicate number
+(NGC 2244 and NGC 2239, NGC 6885 and NGC 6882), so it is the same in every list. Tests:
+`test/pkjs/ngc.test.js`, `test/tools/test_build_ngc.py`.
+
+**References.** A custom list (a fixed phone catalog with an ID below 0xFFF0; the IDs from there on
+are the app's own catalogs, `catalog_is_list()`) can mix its own objects with references to objects of the
 built-in catalogs, Solar System bodies included (record flag REFERENCE, §8.3).
 `catalog_object()` hands such a record to `favorites_reference_object()`, the reader Favorites
 uses (§8.9), so the object has its source's provider, `source_id` and `source_index`: a planet
@@ -134,16 +166,16 @@ dropped. Tests: `test/pkjs/satellites.test.js`.
 57166 (NOAA 15, 18 and 19 are retired and not listed) and the
 geosynchronous weather satellites GOES 18 51850 and GOES 19 60133 (popular targets of amateur
 reception, and the app's examples of deep-space orbits). The user list holds up to 32 NORAD
-numbers (§10.1). The default list applies only while the stored settings hold no `satelliteIds`:
+catalog numbers (§10.1). The default list applies only while the stored settings hold no `satelliteIds`:
 the phone saves its whole settings object (the list included) when the settings page is saved, so
 a list that was ever saved keeps what it holds, even if it equals an older default list. A
-saved list gains a default satellite (such as a GOES) only by adding its NORAD number or by
+saved list gains a default satellite (such as a GOES) only by adding its NORAD catalog number or by
 clearing the field, which restores the defaults. The default names (`GOES 18`, `GOES 19`) apply
 wherever the numbers are listed.
 
-*Order.* The catalog is sorted by name, case-insensitive, then by NORAD number (`sortRows`); a
+*Order.* The catalog is sorted by name, case-insensitive, then by NORAD catalog number (`sortRows`); a
 satellite with no name yet (outside the defaults, before its first fetch) goes last, by NORAD
-number. Plain code-unit comparison, not `localeCompare`, so every phone sorts alike. The defaults
+catalog number. Plain code-unit comparison, not `localeCompare`, so every phone sorts alike. The defaults
 read AO-7, AO-73, AO-91, FO-29, GOES 18, GOES 19, Hubble, ISS, Meteor-M2 3, NOAA 20, NOAA 21,
 RS-44, SO-50, Tiangong. Blob 0 and blob 1 come from the same sorted rows, so `element_index` stays the record's
 index. Selection memory is an object index (§8.7): when a new satellite's name first arrives, or
@@ -229,7 +261,7 @@ to the app's own keys, 462 keys of 1 B, or 107 keys of 44 B. That is about 12 B 
 and a header, about 2.8 KB) with the directory (8 entries, about 0.5 KB) needs about 3.3 KB. The
 page allocation of flint, emery and gabbro (1 MB) is not characterized.
 
-**Tests.** `test/astro/test_catalog_cache.c` (host, run with 5 slots and with 1 slot and 20
+**Tests.** `test/astro/test_catalog_cache.c` (host, run with 6 slots and with 1 slot and 20
 chunks) covers directory validation, transfers, write counts, restart, cut-off writes at each
 step, corrupt copies, LRU, the second blob and satellites; `test_satellite_decode.c` covers the
 ElementRecord conversion. The emulator case `ui-phone-catalog`
@@ -242,12 +274,18 @@ phone sends no directory and Select cycles the built-in catalogs only. The write
 the link down the pebble tool cannot reach the watch (no buttons, captures or logs), and turning
 it on again is unreliable, so "phone out of reach" is a phone that ignores requests.
 
+Emulator case `ui-ngc-list` (navigation, sanity) saves the settings page with the toggle on and
+the list `NGC7331, IC 434, 891`, then checks that the catalog opens with those three objects in
+that order, that a long Up shows "Not supported in Favorites", and that the catalog survives an
+app restart without a write; on the other platforms, that nothing
+appears.
+
 Emulator case `ui-satellite-elements` (group navigation, sanity tier; emery and gabbro in full,
 other platforms check the negative). The emulator's phone cannot reach CelesTrak, so the phone side
 has a test-only settings-response hook (`{"satellitesTest": {"omm": [...], "mute": bool}}` in
 `src/pkjs/index.js`, never produced by the settings page): it enables satellites, seeds the
 satellites.js cache from the given OMM objects (ISS and Hubble fixtures, nudged per run so their
-elements blob differs from any copy an earlier run left on the watch; a bare NORAD number is a
+elements blob differs from any copy an earlier run left on the watch; a bare NORAD catalog number is a
 satellite without elements) and publishes the catalog, with no network request. The case checks, on
 the debug build (`SAT req <mask>` and `SAT <norad> age= req= el= az=` log lines): (a) with
 satellites off nothing is fetched (no CelesTrak line in the log) and Select cycles only the built-in

@@ -475,9 +475,10 @@ function createSatellites(services) {
     if (enabled && (!wasEnabled || changedList)) start();
   }
 
-  /* One line per satellite for the settings page. */
+  /* Settings page: one line per satellite, or a single line while nothing has been downloaded. */
   function statusLines() {
-    return ids.map(function(id) {
+    var waiting = 0;
+    var lines = ids.map(function(id) {
       var saved = item(id);
       var name = nameOf(id) || 'NORAD ' + id;
       var label = nameOf(id) ? name + ' (' + id + ')' : name;
@@ -489,10 +490,12 @@ function createSatellites(services) {
       } else if (saved && saved.status === 'not_found') {
         text = 'not found';
       } else {
-        text = 'not fetched yet';
+        text = 'not downloaded yet';
+        ++waiting;
       }
       return label + ': ' + text;
     });
+    return waiting === ids.length ? ['Orbital elements not downloaded yet'] : lines;
   }
 
   /* Test hook (index.js satellitesFromResponse): turns satellites on with exactly the satellites
