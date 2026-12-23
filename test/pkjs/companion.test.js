@@ -437,18 +437,21 @@ async function ngcTests() {
   assert.deepEqual(ids(directories(c).at(-1)), []);
   assert.equal((await start(c.storage).open()).settings.NGC_IDS, '');
 
-  // The page script: the input follows its toggle with no separator of its own, and the
+  // The page script: dependent items follow their toggle with no separators of their own, and the
   // Satellites help text shows only while that toggle is on.
   const scriptPage = fakePage([true, true, true], false);
   const styles = [];
   const classes = [];
   const help = {style: {}};
   scriptPage.items.NGC = new scriptPage.Item(false);
-  scriptPage.items['ngc-ids'] = new scriptPage.Item('');
-  scriptPage.items['ngc-ids'].$element = [{
-    classList: {add: name => classes.push(name)},
-    ownerDocument: {createElement: () => ({}), head: {appendChild: node => styles.push(node)}}
-  }];
+  const grouped = ['ngc-ids', 'satellite-ids', 'satellite-pass-alerts', 'satellite-status'];
+  grouped.forEach(id => {
+    scriptPage.items[id] = new scriptPage.Item('');
+    scriptPage.items[id].$element = [{
+      classList: {add: name => classes.push(id + ' ' + name)},
+      ownerDocument: {createElement: () => ({}), head: {appendChild: node => styles.push(node)}}
+    }];
+  });
   scriptPage.items.SATELLITES = new scriptPage.Item(false);
   scriptPage.items.SATELLITES.$element = [{querySelector: selector =>
     selector === '.description' ? help : null}];
@@ -462,8 +465,9 @@ async function ngcTests() {
   assert.equal(help.style.display, '');
   scriptPage.items.SATELLITES.set(false);
   assert.equal(help.style.display, 'none');
-  assert.deepEqual(classes, ['ngc-joined']);
-  assert.match(styles[0].textContent, /\.ngc-joined:after\{display:none !important\}/);
+  assert.deepEqual(classes, grouped.map(id => id + ' joined'));
+  assert.equal(styles.length, 1);
+  assert.match(styles[0].textContent, /\.joined:after\{display:none !important\}/);
 
   // Only the watches that hold phone catalogs (wscript's PHONE_CATALOG_PLATFORMS).
   const wscript = fs.readFileSync(path.join(__dirname, '../../wscript'), 'utf8');

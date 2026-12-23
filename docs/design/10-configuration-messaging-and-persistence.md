@@ -55,7 +55,8 @@ whether they show while it is on or off; `{toggle: 'SATELLITES', ids: ['satellit
 is the satellite entry and `{toggle: 'NGC', ids: ['ngc-ids']}` the NGC/IC one), with `item.show()` and `item.hide()` after the page is built and whenever
 a toggle changes. Hidden items remain in the page, so Clay still serializes and saves their
 values. The script also hides the Satellites toggle's own description while it is off, and the
-separator line above the NGC/IC input. The three satellite items exist only for a watch in `SATELLITE_PLATFORMS`
+separator lines above the NGC/IC input and the three satellite items, so each toggle and its
+items read as one group. The three satellite items exist only for a watch in `SATELLITE_PLATFORMS`
 (`src/pkjs/index.js`); the status text is built when the page opens, which also starts a fetch of
 due elements (§8.8).
 

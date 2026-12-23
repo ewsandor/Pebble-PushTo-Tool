@@ -535,15 +535,19 @@ function settingsPageScript() {
       update();
     });
 
-    // The NGC/IC input belongs to its toggle: no separator line (Clay draws one above each item).
-    var ngcInput = clayConfig.getItemById('ngc-ids');
-    if (ngcInput && ngcInput.$element) {
-      var node = ngcInput.$element[0];
-      var style = node.ownerDocument.createElement('style');
-      style.textContent = '.component.ngc-joined:after{display:none !important}';
-      node.ownerDocument.head.appendChild(style);
-      node.classList.add('ngc-joined');
-    }
+    // The NGC/IC and satellite items belong to their toggles: no separator lines within a group
+    // (Clay draws one above each item).
+    ['ngc-ids', 'satellite-ids', 'satellite-pass-alerts', 'satellite-status'].forEach(function(id, i) {
+      var item = clayConfig.getItemById(id);
+      if (!item || !item.$element) return;
+      var node = item.$element[0];
+      if (i === 0) {
+        var style = node.ownerDocument.createElement('style');
+        style.textContent = '.component.joined:after{display:none !important}';
+        node.ownerDocument.head.appendChild(style);
+      }
+      node.classList.add('joined');
+    });
 
     // The Satellites help text is shown only while the toggle is on.
     var satellites = clayConfig.getItemByMessageKey('SATELLITES');
