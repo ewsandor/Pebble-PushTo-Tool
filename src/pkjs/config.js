@@ -29,7 +29,7 @@ function toggle(key, label, description) {
  * catalogs to add from; satellites is {status: [text per satellite]} on the watches that have
  * satellites and null elsewhere; ngc is true on the watches that hold phone catalogs. Items that
  * depend on a toggle carry an id and are shown only while it allows them (REVEALED_BY in
- * index.js). */
+ * index.js). lists is the number of custom lists on the watches that hold them. */
 function buildConfig(page) {
   var credits = (page.catalogCredits || []).map(function(credit) {
     return '<strong>' + escapeHtml(credit.title) + '</strong><br>Source: ' +
@@ -72,8 +72,8 @@ function buildConfig(page) {
   });
   advancedItems.push({
     type: 'toggle', id: 'advanced-filter-lists', messageKey: 'CFG_FILTER_LISTS',
-    label: 'Apply filters to Favorites',
-    description: 'Elevation and magnitude filters also apply to Favorites'
+    label: 'Apply filters to Favorites and lists',
+    description: 'Elevation and magnitude filters also apply to Favorites and custom lists'
   });
   displayItems.push(
     toggle('CFG_BANNER', 'Object banner'),
@@ -164,9 +164,25 @@ function buildConfig(page) {
     favoritesItems.push(note('favorites-limit-note',
                              'This watch shows only the first ' + page.favoritesLimit + ' favorites.'));
   }
+  var listItems = [
+    {type: 'heading', defaultValue: 'Custom lists'},
+    note('lists-note', 'One object per line: a name such as M31 or Jupiter, or ID, name, RA, ' +
+                       'Dec, magnitude, type')
+  ];
+  for (var list = 1; list <= (page.lists || 0); ++list) {
+    listItems.push(
+      {type: 'listname', id: 'list-name-' + list, messageKey: 'LIST_NAME_' + list,
+       label: 'List ' + list + ' name'},
+      {type: 'toggle', id: 'list-shown-' + list, messageKey: 'LIST_SHOWN_' + list,
+       label: 'Show on watch', defaultValue: true},
+      {type: 'listbox', id: 'list-text-' + list, messageKey: 'LIST_TEXT_' + list,
+       label: 'List ' + list + ' objects'}
+    );
+  }
   return config.concat([
     {type: 'section', items: catalogItems},
-    {type: 'section', items: favoritesItems},
+    {type: 'section', items: favoritesItems}
+  ], page.lists ? [{type: 'section', items: listItems}] : [], [
     {type: 'section', items: [
       {type: 'heading', defaultValue: 'Filters'},
       toggle('CFG_MIN_ELEV_ENABLED', 'Filter by elevation'),

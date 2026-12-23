@@ -7,7 +7,7 @@
 
 #include <string.h>
 
-// Persist keys in 0x20000..0x210FF, apart from every other key (services/persist_keys.h).
+// Persist keys in 0x20000..0x218FF, apart from every other key (services/persist_keys.h).
 #define NO_SLOT 0xFFu
 #define HEADER_MAGIC 0xC5u
 #define HEADER_VERSION 1u

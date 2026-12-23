@@ -212,7 +212,7 @@ function layout() {
   assert.ok(group.defaultValue.every(on => on === true));
   assert.ok(longer.some(item => /This watch shows only the first 50 favorites\./.test(item.defaultValue)));
   const advanced = JSON.stringify(buildConfig({platform: 'flint', catalogCredits: CREDITS}));
-  assert.match(advanced, /"messageKey":"CFG_FILTER_LISTS"[^}]*Apply filters to Favorites/);
+  assert.match(advanced, /"messageKey":"CFG_FILTER_LISTS"[^}]*Apply filters to Favorites and lists/);
 }
 
 /* index.js and the Clay page, with a fake Pebble. */
@@ -226,6 +226,7 @@ function companion(storage, platform = 'emery', index = null) {
     }
     setSettings(settings) { this.settings = settings; }
     generateUrl() { return 'data:clay'; }
+    registerComponent() {}
     getSettings(response) { return JSON.parse(response); }
   }
   const context = {

@@ -1186,7 +1186,7 @@ static NOINLINE bool object_elevation(time_t now, const AstroObserver *observer,
 }
 
 // Objects in a bypass catalog were chosen on purpose: the filters do not apply to them, except
-// Favorites and custom lists when the phone's "Apply filters to Favorites" setting is on.
+// Favorites and custom lists when the phone's "Apply filters to Favorites and lists" setting is on.
 static bool bypass_filters(const Catalog *catalog) {
   return (catalog->flags & CATALOG_FLAG_BYPASS_FILTERS) &&
          !((catalog->provider == CATALOG_FAVORITES || catalog_is_list(catalog)) &&

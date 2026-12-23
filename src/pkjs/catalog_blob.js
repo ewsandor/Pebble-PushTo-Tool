@@ -76,7 +76,7 @@ function parseCsv(text) {
 
 function readCatalog(text) {
   var metadata = {}, data = [];
-  text.replace(/^﻿/, '').split(/(?<=\n)/).forEach(function(line) {
+  (text.replace(/^﻿/, '').match(/[^\n]*\n|[^\n]+/g) || []).forEach(function(line) {
     if (line[0] === '#') {
       var at = line.indexOf(':');
       var key = line.slice(1, at < 0 ? 0 : at).trim();
@@ -229,4 +229,5 @@ function encodeCatalog(text) {
           shortTitle: metadata.short_title, blob: blob, checksum: fnv1a(blob)};
 }
 
-module.exports = {encodeCatalog: encodeCatalog, fnv1a: fnv1a, utf8: utf8};
+module.exports = {encodeCatalog: encodeCatalog, fnv1a: fnv1a, utf8: utf8,
+                  OBJECT_TYPES: OBJECT_TYPES, OBJECT_TYPE_LABELS: OBJECT_TYPE_LABELS};

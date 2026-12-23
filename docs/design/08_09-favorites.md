@@ -87,7 +87,7 @@ from the phone that has entries selects the first favorite.
 
 **Filters.** The catalog has `BYPASS_FILTERS`, so cycling Favorites shows every favorite whatever
 its elevation or magnitude; an object below the horizon shows its (negative) elevation and next
-rise as usual. The Advanced setting "Apply filters to Favorites" (`CFG_FILTER_LISTS`,
+rise as usual. The Advanced setting "Apply filters to Favorites and lists" (`CFG_FILTER_LISTS`,
 default off, §8.6) restores the filters for Favorites. The filter notice (§8.6) and banner are
 not shown in a bypass catalog.
 

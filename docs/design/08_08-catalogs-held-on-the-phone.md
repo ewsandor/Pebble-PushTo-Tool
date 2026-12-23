@@ -84,8 +84,39 @@ with `tools/build_catalogs.py` on a fixture and five built-in catalogs. `catalog
 directory on ready and when it changes, and runs the transfers through the send queue in
 `index.js`. A settings-page response holding `{"phoneCatalogs": [{"id", "csv"}], "mute": bool}`
 replaces the stored catalogs (test hook; the settings page never produces one; `mute` makes the
-phone ignore requests). No app feature lets a user add a CSV phone catalog; the app produces two
-phone catalogs: the NGC/IC list and satellites.
+phone ignore requests; a custom list takes its ID back at the next start or list change). The app
+produces the custom lists, the NGC/IC list and satellites.
+
+**Custom lists (phone).** `src/pkjs/lists.js` keeps up to four lists (name, shown flag, text) in
+localStorage and installs each shown one as catalog `0x8001` to `0x8004` by slot: provider
+`fixed`, flag `bypass_filters`, title and short title the name ("List 1"… if empty). Only the
+text is kept: at every `ready` the records are built again, because an app update can move
+built-in objects. That install is quiet and followed by the single directory send; a save sends
+the directory only if it changed. A list that is off, empty, without a usable object or over
+16,384 bytes encoded is not installed. `apply` removes only catalogs it installed, and re-adds a
+later list after an earlier one that was added, so the lists keep slot order in the directory.
+
+*Format* (`list_parser.js`, one self-contained function, also used by the settings page). One
+object per line; comma or tab separated (per line), double-quoted fields; lines starting with `#`
+and blank lines ignored. Columns `id,name,ra,dec,mag,type`; an optional header row (any order,
+case-insensitive, `ra_deg`/`dec_deg` also accepted, `pm_ra_mas_yr`, `pm_dec_mas_yr` and
+`hide_type` optional, unknown columns ignored). A decimal RA is in degrees, a sexagesimal one in
+hours; Dec is decimal or sexagesimal degrees; curly quotes, primes, degree signs and Unicode
+minus signs are accepted. Own objects follow the builder's limits (ID 31 bytes, name 63); a
+missing type is `other`, and a name equal to a type label counts as no name.
+
+*References.* A line with one field, or with neither RA nor Dec, names a known object (its ID,
+else its name; the name column is ignored when there is an ID). Case, spaces and leading zeros
+are ignored. IDs match before names, over the built-in catalogs in registry order (not
+Favorites), and the first catalog wins. A name of objects with different IDs is refused
+("Spindle Galaxy" is M102 and NGC 3115). `C14` and `Caldwell 14` are the 14th Caldwell object,
+`Messier 31` is M31. An NGC or IC number in no built-in catalog is looked up in the bundled
+NGC/IC data (`lookup()` in `ngc.js`) and becomes an own record. A bare number is an error.
+
+*Limits and reports.* The first 250 objects are used. A repeat of an object (by ID) and a bad
+line are skipped and reported by line number (at most 20 lines, then a count).
+Tests: `test/pkjs/list_parser.test.js`, `lists.test.js`, `companion.test.js`; emulator case
+`ui-custom-lists`.
 
 **NGC/IC list (phone).** The complete NGC and IC catalogs are bundled in the phone app, and the
 watch gets only the objects the user lists (**Complete NGC/IC Catalog**, §10.1).
@@ -279,6 +310,11 @@ the list `NGC7331, IC 434, 891`, then checks that the catalog opens with those t
 that order, that a long Up shows "Not supported in Favorites", and that the catalog survives an
 app restart without a write; on the other platforms, that nothing
 appears.
+
+Emulator case `ui-custom-lists` (navigation, sanity) saves the settings page with one list holding
+an own object, Jupiter and M31, then checks that the list is the last catalog and shows the three
+IDs, survives an app restart without a write, and leaves when **Show on watch** is off; on the
+other platforms, that nothing appears.
 
 Emulator case `ui-satellite-elements` (group navigation, sanity tier; emery and gabbro in full,
 other platforms check the negative). The emulator's phone cannot reach CelesTrak, so the phone side

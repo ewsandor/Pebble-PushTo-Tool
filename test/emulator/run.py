@@ -51,6 +51,7 @@ INTERACTIONS = {
     "ui-catalog-visibility": ("navigation", "sanity"),
     "ui-phone-catalog": ("navigation", "sanity"),
     "ui-ngc-list": ("navigation", "sanity"),
+    "ui-custom-lists": ("navigation", "sanity"),
     "ui-favorites": ("navigation", "sanity"),
     "ui-satellite-elements": ("navigation", "sanity"),
     "ui-location-refresh": ("navigation", "sanity"),
@@ -1110,6 +1111,75 @@ inject()
         if self.selection[0] >= count:
             raise AssertionError(f"Turning NGC/IC off left catalog {self.selection[0]} open")
 
+    def save_custom_list(self, text, shown=True):
+        """Saves the settings page with only the first custom list filled in, as Clay returns it:
+        the name and the text percent-encoded (src/pkjs/list_fields.js). Empty text deletes it.
+        """
+        import urllib.parse
+        encode = lambda value: urllib.parse.quote(value, safe="!()*")
+        self.inject_settings_response(
+            {"LIST_NAME_1": {"value": encode("Test" if text else "")},
+             "LIST_SHOWN_1": {"value": shown}, "LIST_TEXT_1": {"value": encode(text)}},
+            f"custom list shown={shown} {text!r}")
+
+    def check_custom_lists(self, objects):
+        """A custom list of the settings page (#8): an own object and two references, a restart,
+        and "Show on watch" turned off.
+
+        The platforms without phone catalogs must get nothing.
+        """
+        count = len(objects)
+        supported = self.platform in PHONE_CATALOG_PLATFORMS
+        text = "HD 1,Test star,10.5,41.2,6.5,star\nJupiter\nM31\n"
+        try:
+            self.set_phone_catalogs([])  # a failed earlier run may have left some
+            self.save_custom_list("")
+            self.capture({"CFG_BANNER": 0})
+            self.navigate(0, 0, objects)
+            visible = 0
+            while visible < count:
+                visible += 1
+                self.select_quickly(1)
+                if self.selection[0] == 0:
+                    break
+            self.save_custom_list(text)
+            self.select_quickly(visible)
+            if not supported:
+                if self.selection[0] != 0 or "TEST_PERSIST" in self.logs():
+                    raise AssertionError(f"A watch without phone catalogs listed one: {self.selection}")
+                return
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline and self.selection[0] != count:
+                time.sleep(1)
+                self.capture()
+            if self.selection[0] != count:
+                raise AssertionError(f"Select did not open the custom list: {self.selection}")
+            found = []
+            for _ in range(3):
+                screen, (catalog, obj, _), _ = self.capture()
+                found.append((catalog, obj, screen[3]))  # the object label, the ID here
+                self.run("emu-button", "click", "down")
+            if found != [(count, 0, "HD 1"), (count, 1, "Jupiter"), (count, 2, "M31")]:
+                raise AssertionError(f"Wrong custom list objects: {found}")
+            _, (_, obj, _), _ = self.capture()
+            if obj != 0:
+                raise AssertionError(f"The custom list holds more than 3 objects: {obj}")
+            self.screenshot(self.output / "custom-list.png")
+            self.set_app_running(False)
+            self.set_app_running(True)
+            time.sleep(1)
+            self.capture()
+            if self.selection[0] != count or self.persist_writes() != 0:
+                raise AssertionError("The custom list did not survive a restart without writes: "
+                                     f"{self.selection}, {self.persist_writes()} writes")
+            self.save_custom_list(text, shown=False)
+            self.capture()
+            if self.selection[0] >= count:
+                raise AssertionError(f"Hiding the list left catalog {self.selection[0]} open")
+        finally:
+            self.save_custom_list("")
+            self.capture(BASE_SETTINGS)
+
     def favorites_state(self):
         """(persist writes since launch, shown count) from the latest TEST_FAVORITES line."""
         found = re.findall(r"TEST_FAVORITES \d+ (\d+) (\d+)", self.logs())
@@ -2051,6 +2121,8 @@ hold()
             self.check_phone_catalog(objects)
         elif name == "ui-ngc-list":
             self.check_ngc_list(objects)
+        elif name == "ui-custom-lists":
+            self.check_custom_lists(objects)
         elif name == "ui-favorites":
             self.check_favorites(objects)
         elif name == "ui-satellite-elements":

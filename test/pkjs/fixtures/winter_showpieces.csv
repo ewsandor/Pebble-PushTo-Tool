@@ -1,0 +1,14 @@
+id,name,ra_deg,dec_deg,mag,type
+Jupiter,,,,,
+Saturn,,,,,
+M31,,,,,
+NGC 869,h Persei Cluster,34.74400,57.11725,3.7,open_cluster
+NGC 884,chi Persei Cluster,35.63375,57.14411,3.8,open_cluster
+M45,,,,,
+NGC 1502,,61.95542,62.33153,6.9,open_cluster
+Betelgeuse,,,,,
+M42,,,,,
+NGC 1977,Running Man Nebula,83.81583,-4.84433,,nebula
+NGC 2169,37 Cluster,92.10146,13.96486,5.9,open_cluster
+NGC 2392,Eskimo Nebula,112.29483,20.91183,9.6,planetary_nebula
+M81,,,,,

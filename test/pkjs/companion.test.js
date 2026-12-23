@@ -52,6 +52,7 @@ function startCompanion(storage, credits, withPlugins, platform = 'emery', extra
     }
     setSettings(settings) { this.settings = settings; }
     generateUrl() { return 'data:clay'; }
+    registerComponent(component) { (this.components = this.components || []).push(component); }
     getSettings(response) { return JSON.parse(response); }
   }
   const context = {
@@ -485,6 +486,147 @@ async function ngcTests() {
   }
 }
 
+/* Custom lists (#8): the settings page, the save flow and hostile text. */
+async function listTests() {
+  const {encodeText, decodeText, components} = require('../../src/pkjs/list_fields.js');
+  const parseList = require('../../src/pkjs/list_parser.js');
+  const KEY = 'pebble-pushto-tool.lists.v1';
+  const start = (storage, platform = 'emery') =>
+    startCompanion(storage, TEST_CREDITS, false, platform);
+  const saved = c => JSON.parse(c.storage[KEY]);
+  const directories = c => c.sent.filter(m => m.CAT_DIRECTORY);
+  const listIds = c => {
+    const bytes = directories(c).at(-1).CAT_DIRECTORY;
+    return Array.from({length: bytes[0]}, (unused, i) => bytes[1 + 44 * i] + 256 * bytes[2 + 44 * i]);
+  };
+  const hostile = 'x</script><script>alert(1)</script>,$& $\' $` $$ %41 \\ "q",1,2\n' +
+    'a\u2028b\u2029c \'d\' <b>bold</b> \ud800\nA';
+  const save = (c, text, more = {}) => c.page(Object.assign(
+    {LIST_NAME_1: encodeText('$& </script>'), LIST_SHOWN_1: true,
+     LIST_TEXT_1: encodeText(text)}, more));
+
+  // Encoding leaves nothing that could end the script or act in Clay's String.replace.
+  assert.match(encodeText(hostile), /^[A-Za-z0-9%!()*._~-]*$/);
+  assert.equal(decodeText(encodeText(hostile)), hostile.replace('\ud800', '\ufffd'));
+  assert.equal(decodeText('%E0%A4%A'), null);
+  assert.equal(decodeText(3), null);
+  // The components and functions Clay copies into the page hold nothing String.replace acts on.
+  const functions = [parseList];
+  components.forEach(component => {
+    functions.push(component.manipulator.get, component.manipulator.set, component.initialize || '');
+    assert.doesNotMatch(component.template + (component.style || ''), /\$[$&'`]|<\/script/);
+  });
+  functions.forEach(fn => assert.doesNotMatch(String(fn), /\$[$&'`]|<\/script/));
+  // The page's manipulators encode as the phone does.
+  const item = {$manipulatorTarget: [{value: hostile}], triggered: 0,
+                trigger() { this.triggered += 1; return this; }};
+  assert.equal(components[1].manipulator.get.call(item), encodeText(hostile));
+  components[1].manipulator.set.call(item, encodeText('new $& text'));
+  assert.equal(item.$manipulatorTarget[0].value, 'new $& text');
+  assert.equal(item.triggered, 1);
+
+  // The page: the section after Favorites with four lists, on emery and gabbro only.
+  const buildConfig = require('../../src/pkjs/config.js');
+  const headings = buildConfig({platform: 'emery', catalogCredits: [], lists: 4})
+    .filter(entry => entry.type === 'section').map(section => section.items[0].defaultValue);
+  assert.deepEqual(headings.slice(0, 4), ['Catalogs', 'Favorites', 'Custom lists', 'Filters']);
+  let c = start({});
+  let page = await c.open();
+  assert.deepEqual(page.components.map(component => component.name), ['listname', 'listbox']);
+  assert.equal(JSON.stringify(page.config).match(/"type":"listbox"/g).length, 4);
+  assert.equal(page.settings.LIST_TEXT_4, '');
+  assert.equal(page.settings.LIST_SHOWN_1, true);
+  assert.equal(directories(c).length, 0);
+
+  // Save: stored, sent, and returned to the reopened page with the phone's report, all encoded.
+  save(c, hostile);
+  assert.equal(saved(c)[0].text, hostile.replace('\ud800', '\ufffd'));
+  assert.equal(saved(c)[0].name, '$& </script>');
+  assert.deepEqual(listIds(c), [0x8001]);
+  page = await start(c.storage).open();
+  assert.equal(decodeText(page.settings.LIST_TEXT_1), saved(c)[0].text);
+  assert.equal(decodeText(page.settings.LIST_NAME_1), '$& </script>');
+  const reports = page.meta.userData.lists.reports;
+  assert.match(decodeText(reports[0][0]), /object/);
+  assert.doesNotMatch(JSON.stringify([page.settings.LIST_TEXT_1, page.settings.LIST_NAME_1, reports]),
+                      /[<$']/);
+  assert.equal(page.meta.userData.lists.parse, parseList);
+  // A response that cannot be read, a bad value or a missing field keeps what is stored.
+  const before = c.storage[KEY];
+  c.listeners.webviewclosed({response: '{nonsense'});
+  c.page({LIST_TEXT_1: '%E0%A4%A', LIST_NAME_1: 7, LIST_SHOWN_1: 'no'});
+  c.page({CFG_SHOW_TIME: false});
+  assert.equal(c.storage[KEY], before);
+
+  // Ambiguous names are reported; the other rows are used.
+  save(c, 'B\nAlpha\nBeta', {LIST_NAME_1: encodeText('')});
+  assert.deepEqual(saved(c)[0].status, ['2 objects, 1 line skipped', 'line 3: duplicate of line 1']);
+  // Turning the list off removes it and keeps the text; clearing the text deletes it.
+  c.page({LIST_SHOWN_1: false});
+  assert.deepEqual(listIds(c), []);
+  assert.equal((await c.open()).settings.LIST_SHOWN_1, false);
+  c.page({LIST_SHOWN_1: true});
+  assert.deepEqual(listIds(c), [0x8001]);
+  c.page({LIST_TEXT_1: ''});
+  assert.deepEqual(listIds(c), []);
+  assert.equal(saved(c)[0].text, '');
+
+  // At ready the list is encoded from its text again, with one directory send.
+  save(c, 'Alpha\nNGC 1');
+  const again = start(c.storage);
+  assert.equal(directories(again).length, 1);
+  assert.deepEqual(listIds(again), [0x8001]);
+
+  // The other platforms get no section, no components' data and no catalog.
+  for (const platform of ['flint', 'basalt', 'chalk', 'diorite', 'gabbro']) {
+    const other = start({...c.storage}, platform);
+    const supported = platform === 'gabbro';
+    assert.equal(directories(other).length, supported ? 1 : 0, platform);
+    const shown = await other.open();
+    assert.equal(JSON.stringify(shown.config).includes('Custom lists'), supported, platform);
+    assert.equal(shown.meta.userData.lists === null, !supported, platform);
+    const stored = other.storage[KEY];
+    other.page({LIST_TEXT_1: encodeText('Beta')});
+    assert.equal(other.storage[KEY] !== stored, supported, platform);
+  }
+
+  // The page script: only the lists in use and one empty one; the live status.
+  c = start({});
+  page = await c.open();
+  const scriptPage = fakePage([true, true, true], false);
+  const texts = ['', '', 'M31', ''];
+  texts.forEach((text, i) => {
+    const line = {textContent: ''};
+    const box = new scriptPage.Item(encodeText(text));
+    box.$element = [{querySelector: () => line, classList: {add() {}}, ownerDocument: {
+      createElement: () => ({}), head: {appendChild() {}}}}];
+    box.line = line;
+    scriptPage.items['list-name-' + (i + 1)] = new scriptPage.Item('');
+    scriptPage.items['list-shown-' + (i + 1)] = new scriptPage.Item(true);
+    scriptPage.items['list-text-' + (i + 1)] = box;
+  });
+  scriptPage.config.meta.userData = {lastFix: null, lists: {
+    count: 4, parse: parseList, context: page.meta.userData.lists.context,
+    reports: [[], [], [encodeText('1 object')], []]}};
+  page.customFn.call(scriptPage.config);
+  scriptPage.build();
+  const shown = () => [1, 2, 3, 4].map(n => ['name', 'shown', 'text']
+    .every(part => scriptPage.items[`list-${part}-${n}`].visible));
+  const box = n => scriptPage.items['list-text-' + n];
+  assert.deepEqual(shown(), [true, false, true, false]);
+  assert.equal(box(3).line.textContent, '1 object', 'the stored report');
+  box(1).set(encodeText('A\n<b>nope</b>'));
+  assert.equal(box(1).line.textContent,
+               '1 object, 1 line skipped\nline 2: unknown object "<b>nope</b>"');
+  assert.deepEqual(shown(), [true, true, true, false]);
+  box(2).set(encodeText('M1'));
+  assert.deepEqual(shown(), [true, true, true, true]);
+  // A list once shown stays shown.
+  box(1).set('');
+  assert.equal(box(1).line.textContent, '');
+  assert.deepEqual(shown(), [true, true, true, true]);
+}
+
 async function main() {
   const listeners = {};
   const sent = [];
@@ -507,6 +649,7 @@ async function main() {
     }
     setSettings(settings) { this.settings = settings; }
     generateUrl() { return 'data:clay'; }
+    registerComponent() {}
     getSettings(response, convert) {
       assert.equal(convert, false);
       return JSON.parse(response);
@@ -948,6 +1091,7 @@ async function main() {
   await require('./favorites.test.js').run();
   await satelliteTests();
   await ngcTests();
+  await listTests();
   console.log('PebbleKit JS companion tests passed');
 }
 
