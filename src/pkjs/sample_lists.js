@@ -3,7 +3,7 @@
 'use strict';
 
 module.exports = [
-  {name: 'Winter', text: [
+  {name: 'Example: Winter', text: [
     '# Winter showpieces for the evening sky, northern hemisphere',
     '# Known objects need only an ID or a name; the name here is for reading.',
     'id,name,ra_deg,dec_deg,mag,type',
@@ -34,7 +34,7 @@ module.exports = [
     '# An object of your own, with its position (Yale Bright Star Catalogue)',
     'R Lep,Hind\'s Crimson Star,74.90210,-14.80580,7.71,variable_star'
   ].join('\n') + '\n'},
-  {name: 'Spring', text: [
+  {name: 'Example: Spring', text: [
     '# Spring showpieces for the evening sky, northern hemisphere',
     '# Known objects need only an ID or a name; the name here is for reading.',
     'id,name,ra_deg,dec_deg,mag,type',
@@ -68,7 +68,7 @@ module.exports = [
     '# An object of your own, with its position (Yale Bright Star Catalogue)',
     'Y CVn,La Superba,191.28250,45.44030,4.99,variable_star'
   ].join('\n') + '\n'},
-  {name: 'Summer', text: [
+  {name: 'Example: Summer', text: [
     '# Summer showpieces for the evening sky, northern hemisphere',
     '# Known objects need only an ID or a name; the name here is for reading.',
     'id,name,ra_deg,dec_deg,mag,type',
@@ -98,7 +98,7 @@ module.exports = [
     '# An object of your own, with its position (Yale Bright Star Catalogue)',
     'bet Cyg,Albireo,292.68040,27.95970,3.08,double_star'
   ].join('\n') + '\n'},
-  {name: 'Fall', text: [
+  {name: 'Example: Fall', text: [
     '# Fall showpieces for the evening sky, northern hemisphere',
     '# Known objects need only an ID or a name; the name here is for reading.',
     'id,name,ra_deg,dec_deg,mag,type',

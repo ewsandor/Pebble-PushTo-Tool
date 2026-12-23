@@ -101,13 +101,29 @@ later list after an earlier one that was added, so the lists keep slot order in 
 lists, so a deleted sample stays deleted.
 
 *Format* (`list_parser.js`, one self-contained function, also used by the settings page). One
-object per line; comma or tab separated (per line), double-quoted fields; lines starting with `#`
+object per line; comma, tab or semicolon separated (per line), double-quoted fields; lines starting with `#`
 and blank lines ignored. Columns `id,name,ra,dec,mag,type`; an optional header row (any order,
 case-insensitive, `ra_deg`/`dec_deg` also accepted, `pm_ra_mas_yr`, `pm_dec_mas_yr` and
 `hide_type` optional, unknown columns ignored). A decimal RA is in degrees, a sexagesimal one in
 hours; Dec is decimal or sexagesimal degrees; curly quotes, primes, degree signs and Unicode
 minus signs are accepted. Own objects follow the builder's limits (ID 31 bytes, name 63); a
 missing type is `other`, and a name equal to a type label counts as no name.
+
+Common column names of other tables are accepted (`object`, `designation`, `RAJ2000`, `DEJ2000`,
+`Vmag`…), decimal hours in a column `ra_hours`, and headerless `name,ra,dec` rows (AstroHopper).
+Decimal degrees are the convention of catalog tables, but not every program follows it: if every
+decimal RA of at least five rows is below 24 and the column name gives no unit, the status says so.
+
+*Lists of other programs.* There is no common standard, so the parser recognizes three exports by
+their first line: SkySafari `.skylist` (`SkySafariObservingListVersion=`; blocks of repeated
+`CatalogNumber` and `CommonName`; `EndObjectRA` in decimal hours, `EndObjectDec`), Telescopius CSV
+(columns found by name, J2000 position, sexagesimal hours) and Stellarium JSON (`observingLists`;
+the objects of all its lists). The first catalog number or name that is a known object becomes a
+reference, whatever position the file has; otherwise the row needs a position and becomes an own
+object, with an unknown type as `other` and an unreadable magnitude left out. The formats were
+taken from Stellarium's source and from other open-source readers of SkySafari and Telescopius
+lists, not from those vendors' documentation. OpenAstronomyLog XML, Cartes du Ciel and Argo Navis
+lists are not read.
 
 *References.* A line with one field, or with neither RA nor Dec, names a known object (its ID,
 else its name; the name column is ignored when there is an ID). Case, spaces and leading zeros

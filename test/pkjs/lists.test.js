@@ -63,7 +63,7 @@ const records = (h, id) => Buffer.from(JSON.parse(h.storage[CATALOGS_KEY]).items
 let h = start({});
 const samples = h.lists.view();
 assert.deepEqual(samples.map(list => [list.name, list.shown]),
-                 [['Winter', 0], ['Spring', 0], ['Summer', 0], ['Fall', 0]]);
+                 ['Winter', 'Spring', 'Summer', 'Fall'].map(season => ['Example: ' + season, 0]));
 samples.forEach(list => assert.match(list.status.join(), /^[0-9]+ objects$/, list.name));
 h.lists.save(samples.map(({name, shown, text}) => ({name, shown, text})));
 assert.equal(h.changed, false);
@@ -71,7 +71,7 @@ assert.equal(h.writes.length, 0);
 assert.equal(h.sent.length, 0);
 // Turned on, a sample is a list like any other; deleted samples stay deleted.
 h.lists.save([undefined, {shown: 1}]);
-assert.deepEqual(directory(h.phone).map(entry => [entry.id, entry.title]), [[0x8002, 'Spring']]);
+assert.deepEqual(directory(h.phone).map(entry => [entry.id, entry.title]), [[0x8002, 'Example: Spring']]);
 h.lists.save(Array(4).fill({text: ''}));
 assert.deepEqual(ids(h), []);
 assert.ok(start(h.storage).lists.view().every(list => !list.text && !list.name && !list.shown));

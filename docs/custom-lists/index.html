@@ -90,6 +90,13 @@ footer{margin-top:3rem;padding-top:1.2rem;padding-bottom:3rem;color:var(--soft);
 <p>Turn a list off to take it off the watch and keep its text. Clear the
   text to delete the list. Lists are kept only on the phone, so keep a copy of a long one.</p>
 
+<h2 id="import">Use a list from another program</h2>
+<p>Paste or load an observing list exported from <strong>SkySafari</strong> (<code>.skylist</code>),
+  <strong>Telescopius</strong> (CSV) or <strong>Stellarium</strong> (JSON). The app recognizes the format.
+  A plain column of names or a table copied from a spreadsheet works too.</p>
+<p>An object the app does not know needs a position in the file. SkySafari and Stellarium often leave
+  positions out, so comets and faint stars may be skipped. The status line names them.</p>
+
 <h2 id="write">Write your own</h2>
 <p>Put one object on each line. A known object needs only its name or ID. Your own object needs a position.</p>
 <pre># Known objects, by name or ID
@@ -112,7 +119,7 @@ T CrB,Blaze Star,15h59m30s,+25°55'13",10.0,variable_star</pre>
   <tr><th scope="col">Column</th><th scope="col">What to write</th></tr>
   <tr><td><code>id</code>, <code>name</code></td><td>At least one of them</td></tr>
   <tr><td><code>ra</code></td><td>Right ascension, J2000. A decimal number is degrees; <code>5h35m17s</code>,
-    <code>5:35:17</code> or <code>5 35 17</code> is hours</td></tr>
+    <code>5:35:17</code> or <code>5 35 17</code> is hours. For decimal hours, name the column <code>ra_hours</code></td></tr>
   <tr><td><code>dec</code></td><td>Declination, J2000, in degrees: <code>-5.39</code> or <code>-5°23'28"</code></td></tr>
   <tr><td><code>mag</code></td><td>Magnitude (optional)</td></tr>
   <tr><td><code>type</code></td><td>Optional, one of: <code>star</code>, <code>double_star</code>, <code>multiple_star</code>,
@@ -120,7 +127,7 @@ T CrB,Blaze Star,15h59m30s,+25°55'13",10.0,variable_star</pre>
     <code>nebula</code>, <code>planetary_nebula</code>, <code>asterism</code>, <code>constellation</code>,
     <code>planet</code>, <code>dwarf_planet</code>, <code>asteroid</code>, <code>moon</code>, <code>other</code></td></tr>
 </table></div>
-<p style="margin-top:1rem">Separate the columns with commas or tabs. A header row is optional; with one, the columns can be in any
+<p style="margin-top:1rem">Separate the columns with commas, tabs or semicolons. A header row is optional; with one, the columns can be in any
   order. It can also name <code>pm_ra_mas_yr</code>, <code>pm_dec_mas_yr</code> (proper motion) and
   <code>hide_type</code>. Lines that start with <code>#</code> are ignored.</p>
 

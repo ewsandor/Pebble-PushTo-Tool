@@ -161,14 +161,78 @@ assert.equal(bad.length, 22);
 assert.equal(bad[0], '0 objects, 30 lines skipped');
 assert.equal(bad[21], 'and 10 more');
 
+// Lists of other programs. Known objects become references whatever position they come with;
+// the others need a position. The rows follow the formats section 8.8 names.
+const skySafari = object => 'SkyObject=BeginObject\n\tObjectID=4,0,1\n' +
+  object.map(line => '\t' + line + '\n').join('') + 'EndObject=SkyObject\n';
+let list = parse('SkySafariObservingListVersion=3.0\r\nSortedBy=Default Order\r\n' + [
+  ['CommonName=Andromeda Galaxy', 'CatalogNumber=M 31', 'CatalogNumber=NGC 224', 'DefaultIndex=1'],
+  ['CommonName=Jupiter'],
+  ['CatalogNumber=PGC 1', 'CatalogNumber=NGC 1'],
+  ['CommonName=McNaught', 'CommonName=220P', 'CatalogNumber=220'],
+  ['CommonName=My star', 'CatalogNumber=HD 1', 'EndObjectRA=5.5', 'EndObjectDec=-10.25']
+].map(skySafari).join(''));
+assert.deepEqual(list.status, ['4 objects (SkySafari list), 1 line skipped',
+                               'line 19: unknown object "McNaught"']);
+assert.deepEqual(list.objects.slice(0, 2).map(target), ['messier/M31', 'sol_system/Jupiter']);
+assert.equal(list.objects[2].id, 'NGC 1');
+assert.deepEqual([list.objects[3].id, list.objects[3].name, list.objects[3].ra, list.objects[3].dec],
+                 ['HD 1', 'My star', 82.5, -10.25], 'the RA is in hours');
+
+const telescopius = 'Catalogue Entry,Familiar Name,Alternative Entries,Type,Constellation,' +
+  'Right Ascension (j2000),Declination (j2000),Magnitude,Size,Notes,Right Ascension (jNow),' +
+  'Declination (jNow),Label\r\n';
+list = parse(telescopius +
+  'M 33,Triangulum Galaxy,"NGC 598,MCG +05-04-069",Spiral Galaxy,Triangulum,01h 33\' 51"",' +
+  '30\u00ba 39\' 37"",5.70,1.2\u00ba,"one; two; three\r\nfour",01h 35\' 20"",30\u00ba 47\' 40"",\r\n' +
+  'CR 399,Coathanger,"MEL 0",Open Cluster,Vulpecula,19h 25\' 24"",-00\u00ba 11\' 00"",3.6,,,,,\r\n' +
+  'SH 2-1,,,Emission Nebula,Scorpius,15h 58\' 0"",-26\u00ba 0\' 0"",,,,,,\r\n');
+assert.deepEqual(list.status, ['3 objects (Telescopius list)']);
+assert.equal(target(list.objects[0]), 'messier/M33');
+near(list.objects[1].ra, (19 + 25.4 / 60) * 15);
+near(list.objects[1].dec, -11 / 60);
+assert.deepEqual([list.objects[1].type, list.objects[1].mag, list.objects[2].type, list.objects[2].mag],
+                 ['open_cluster', 3.6, 'nebula', undefined]);
+// The older export: every header quoted, no "(j2000)", single quote marks.
+list = parse('"Catalogue Entry","Familiar Name","Alternative Entries","Type","Right Ascension","Declination"\n' +
+             'X 1,,,Galaxy,03h 46\' 24",24\u00ba 06\' 50"\n');
+near(list.objects[0].dec, 24 + 6 / 60 + 50 / 3600);
+
+const stellarium = objects => JSON.stringify({version: '2.1', observingLists: {'{a}': {objects}}});
+list = parse(stellarium([
+  {designation: 'M 31', type: 'Nebula', objtype: 'galaxy', ra: '', dec: '', magnitude: '3.44'},
+  {designation: 'Jupiter', type: 'Planet'},
+  {designation: 'Mine', objtype: 'planetary nebula', ra: '0h42m44.3s', dec: '+41\u00b016\'09"',
+   magnitude: '\u2014'},
+  {designation: 'Nowhere', ra: '', dec: ''}, null]));
+assert.deepEqual(list.status, ['3 objects (Stellarium list), 2 lines skipped',
+                               'object 4: unknown object "Nowhere"', 'object 5: no ID or name']);
+near(list.objects[2].ra, (42 / 60 + 44.3 / 3600) * 15);
+assert.equal(list.objects[2].type, 'planetary_nebula');
+assert.deepEqual(parse('{"a": 1}').status, ['0 objects', 'not a Stellarium observing list']);
+assert.deepEqual(parse('{broken').status, ['0 objects', 'not a Stellarium observing list']);
+
+// Tables: common column names, hours by column name, semicolons with decimal commas, and
+// AstroHopper's name,ra,dec.
+near(parse('Object,RAJ2000,DEJ2000,Vmag\nx,10.5,-3,4').objects[0].dec, -3);
+near(parse('name,ra_hours,dec\nx,5.5,1').objects[0].ra, 82.5);
+near(parse('id;name;ra;dec\nx;;10,5;-3,25').objects[0].dec, -3.25);
+near(parse('x,5:30:00,-1.5').objects[0].ra, 82.5);
+assert.deepEqual(errors('x,My name,5'), ['line 1: RA without Dec']);
+// Decimal hours in a plain RA column are read as degrees, with a warning.
+const low = Array.from({length: 5}, (unused, i) => `o${i},,${i * 4},0`).join('\n');
+assert.match(parse(low).status[1], /^Every RA is below 24/);
+assert.equal(parse('id,name,ra_deg,dec_deg\n' + low).status.length, 1);
+
 // The sample lists of the user guide: every line is used, on the phone and on the page.
 const SAMPLES = path.join(ROOT, 'docs/custom-lists');
 const samples = fs.readdirSync(SAMPLES).filter(name => name.endsWith('.csv'));
 assert.deepEqual(samples.sort(), ['fall', 'spring', 'summer', 'winter'].map(s => s + '-showpieces.csv'));
 // The app starts with the same four lists.
-assert.deepEqual(sampleLists.map(list => list.name), ['Winter', 'Spring', 'Summer', 'Fall']);
+assert.deepEqual(sampleLists.map(list => list.name),
+                 ['Example: Winter', 'Example: Spring', 'Example: Summer', 'Example: Fall']);
 sampleLists.forEach(list => assert.equal(
-  list.text, fs.readFileSync(path.join(SAMPLES, `${list.name.toLowerCase()}-showpieces.csv`), 'utf8')));
+  list.text, fs.readFileSync(path.join(SAMPLES, `${list.name.split(' ')[1].toLowerCase()}-showpieces.csv`), 'utf8')));
 const guide = fs.readFileSync(path.join(SAMPLES, 'index.html'), 'utf8');
 samples.forEach(name => {
   assert.ok(guide.includes(`data-file="${name}"`), name + ' is on the guide page');

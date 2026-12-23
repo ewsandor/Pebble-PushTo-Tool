@@ -21,7 +21,7 @@ the manual location) stay in `localStorage`; the C app also persists watch-relev
 | | Vibrate for passes (`CFG_PASS_ALERTS`; emery and gabbro only; hidden while Satellites is off; the watch alerts only for the shown satellite and not in Quiet Time, §7.12) | toggle | **on** |
 | | (status, hidden while off) one line per satellite, `name (NORAD): ` then the element age (`5h old` up to 48 h, then `2.3d old`), "not found", "not downloaded yet" or "internet access off in the Pebble app"; the single line "Orbital elements not downloaded yet" while every satellite is waiting | text | — |
 | **Custom lists** (third section, emery and gabbro only; §8.8) | Four lists, each: shown on the watch (phone-only key `LIST_SHOWN_1`…`4`), labelled with the list's name | toggle | off |
-| | Name (`LIST_NAME_1`…`4`, percent-encoded; at most 23 bytes, empty means "List 1"…"List 4"; hidden while the list is off) | text | Winter, Spring, Summer, Fall |
+| | Name (`LIST_NAME_1`…`4`, percent-encoded; at most 23 bytes, empty means "List 1"…"List 4"; hidden while the list is off) | text | Example: Winter, Example: Spring, Example: Summer, Example: Fall |
 | | Objects (`LIST_TEXT_1`…`4`, percent-encoded), with **Choose file** and a status line: the object count and the skipped lines (hidden while the list is off) | text box | the seasonal samples (§8.8) |
 | **Filters** | Filter by elevation | toggle + slider −10…60° (slider hidden while off) | **on, 0° (horizon)** |
 | | Filter by magnitude | toggle + "Limiting magnitude" slider −2…15 (slider hidden while off; its hint says larger magnitudes are fainter) | off (8) |

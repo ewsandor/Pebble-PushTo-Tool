@@ -534,7 +534,7 @@ async function listTests() {
   let page = await c.open();
   assert.deepEqual(page.components.map(component => component.name), ['listname', 'listbox']);
   assert.equal(JSON.stringify(page.config).match(/"type":"listbox"/g).length, 4);
-  assert.equal(decodeText(page.settings.LIST_NAME_4), 'Fall');
+  assert.equal(decodeText(page.settings.LIST_NAME_4), 'Example: Fall');
   assert.match(decodeText(page.settings.LIST_TEXT_4), /M31/);
   assert.equal(page.settings.LIST_SHOWN_1, false);
   assert.equal(directories(c).length, 0);

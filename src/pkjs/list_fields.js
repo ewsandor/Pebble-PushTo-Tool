@@ -68,7 +68,7 @@ var textField = {
     'autocorrect="off" autocapitalize="off" spellcheck="false" ' +
     'placeholder="One object per line, such as M31"></textarea>' +
     '<button type="button" class="list-file-button">Choose file</button>' +
-    '<input type="file" class="list-file" accept=".csv,.tsv,.txt,text/*"/>' +
+    '<input type="file" class="list-file"/>' +
     '<div class="description list-status"></div></div>',
   style: '.component-listbox .label{display:block;margin-bottom:0.4rem}' +
     '.component-listbox textarea{box-sizing:border-box;width:100%;background:#333;color:#fff;' +
@@ -91,7 +91,7 @@ var textField = {
       var chosen = file.files && file.files[0];
       if (!chosen) return;
       // Far more than 250 objects: not a list, and a box that large would stall the page.
-      if (chosen.size > 100000) {
+      if (chosen.size > 200000) {
         status.textContent = 'That file is too large to be a list.';
         file.value = '';
         return;

@@ -7,6 +7,8 @@
  *           typeLabels: [label], maxObjects,
  *           ngc(prefix, number) -> {id, name, ra, dec, mag, type, hide} or null (optional: the
  *           page has no NGC/IC data and accepts every number in range)}
+ * Besides its own format it reads the observing lists of SkySafari (.skylist), Telescopius (CSV) and
+ * Stellarium (JSON); section 8.8 describes them.
  * Returns {objects: [{ref} or {id, name, ra, dec, pmRa, pmDec, mag, type, hideType}],
  *          status: [text]}: the count first, then one text per skipped line. */
 'use strict';
@@ -37,9 +39,11 @@ function parseList(text, context) {
 
   function byteLength(value) { return unescape(encodeURIComponent(value)).length; }
 
-  /* A comma or tab separated line with optional double-quoted fields, or null if a quote is open. */
+  /* A line separated by tabs, commas or semicolons, with optional double-quoted fields, or null if
+   * a quote is open. */
   function split(line) {
-    var delimiter = line.indexOf('\t') === -1 ? ',' : '\t';
+    var delimiter = line.indexOf('\t') !== -1 ? '\t' :
+      line.split(';').length > line.split(',').length ? ';' : ',';
     var fields = [], field = '', quoted = false, i, c;
     for (i = 0; i < line.length; ++i) {
       c = line.charAt(i);
@@ -61,18 +65,24 @@ function parseList(text, context) {
     return quoted ? null : fields;
   }
 
-  var COLUMNS = {id: 'id', name: 'name', ra: 'ra', ra_deg: 'ra', dec: 'dec', dec_deg: 'dec',
-                 pm_ra_mas_yr: 'pmRa', pm_dec_mas_yr: 'pmDec', mag: 'mag', type: 'type',
-                 hide_type: 'hideType'};
+  /* Lower case, without a "(j2000)" at the end. */
+  var COLUMNS = {
+    id: 'id', designation: 'id', object: 'id', 'catalogue entry': 'id', name: 'name',
+    'familiar name': 'name', 'alternative entries': 'others',
+    ra: 'ra', ra_deg: 'raDegrees', raj2000: 'ra', 'right ascension': 'ra', ra_hours: 'raHours',
+    dec: 'dec', dec_deg: 'dec', de: 'dec', dej2000: 'dec', declination: 'dec',
+    pm_ra_mas_yr: 'pmRa', pm_dec_mas_yr: 'pmDec', mag: 'mag', vmag: 'mag', magnitude: 'mag',
+    type: 'type', hide_type: 'hideType'
+  };
 
   /* The column names if `fields` is a header row, else null. */
   function header(fields) {
     var names = fields.map(function(field) {
-      var key = field.toLowerCase();
+      var key = field.toLowerCase().replace(/\s*\(j2000(\.0)?\)$/, '');
       return has.call(COLUMNS, key) ? COLUMNS[key] : '';
     });
     var allKnown = fields.every(function(field, i) { return !field || names[i]; });
-    var positions = names.indexOf('ra') !== -1 && names.indexOf('dec') !== -1;
+    var positions = /\bra(Degrees|Hours)?\b/.test(names.join()) && names.indexOf('dec') !== -1;
     if (names.indexOf('id') === -1 && names.indexOf('name') === -1) return null;
     return allKnown || positions ? names : null;
   }
@@ -81,8 +91,8 @@ function parseList(text, context) {
   function plain(value) {
     return value.replace(/[\u2010-\u2015\u2212\uFE63\uFF0D]/g, '-')
       .replace(/[\u2018\u2019\u2032\u00B4]/g, "'").replace(/[\u201C\u201D\u2033]/g, '"')
-      .replace(/''/g, '"').replace(/[\u00B0\u00BA\u02DA]/g, 'd').replace(/\u00A0/g, ' ')
-      .trim().toLowerCase();
+      .replace(/''/g, '"').replace(/"+/g, '"').replace(/[\u00B0\u00BA\u02DA]/g, 'd').replace(/\u00A0/g, ' ')
+      .replace(/^([+-]?[0-9]+),([0-9]+)$/, '$1.$2').trim().toLowerCase();
   }
 
   function decimal(value) {
@@ -98,12 +108,13 @@ function parseList(text, context) {
     return whole + minutes / 60 + seconds / 3600;
   }
 
-  /* Degrees: a decimal number is degrees, a sexagesimal value is hours. */
-  function rightAscension(value) {
+  /* Degrees: a sexagesimal value is hours, a decimal number is degrees unless `inHours`. */
+  function rightAscension(value, inHours) {
     var s = plain(value);
     var degrees = decimal(s.replace(/\s*d$/, ''));
+    if (inHours) degrees *= 15;
     if (isNaN(degrees)) {
-      var m = /^\+?([0-9]+(?:\.[0-9]+)?)(?:\s*h\s*|\s*:\s*|\s+)(?:([0-9]+(?:\.[0-9]+)?)(?:\s*m\s*|\s*'\s*|\s*:\s*|\s+|$)(?:([0-9]+(?:\.[0-9]+)?)\s*[s"]?)?)?$/.exec(s);
+      var m = /^\+?([0-9]+(?:\.[0-9]+)?)(?:\s*hr?\s*|\s*:\s*|\s+)(?:([0-9]+(?:\.[0-9]+)?)(?:\s*m\s*|\s*'\s*|\s*:\s*|\s+|$)(?:([0-9]+(?:\.[0-9]+)?)\s*[s"]?)?)?$/.exec(s);
       if (!m) throw 'RA not understood';
       var hours = sexagesimal(m.slice(1));
       if (!(hours < 24)) throw 'RA out of range';
@@ -167,23 +178,114 @@ function parseList(text, context) {
     throw 'unknown object "' + value + '"';
   }
 
-  function ownObject(cell) {
+  /* The type names of other programs. */
+  function objectType(value) {
+    var type = value.toLowerCase().replace(/[\s-]+/g, '_');
+    if (has.call(context.types, type)) return type;
+    if (/planetary/.test(type)) return 'planetary_nebula';
+    if (/globular/.test(type)) return 'globular_cluster';
+    if (/open_cluster|star_cluster/.test(type)) return 'open_cluster';
+    if (/galax/.test(type)) return 'galaxy';
+    if (/nebula|supernova_remnant|hii_region/.test(type)) return 'nebula';
+    if (/asterism/.test(type)) return 'asterism';
+    if (/double_star|binary/.test(type)) return 'double_star';
+    if (/variable/.test(type)) return 'variable_star';
+    return '';
+  }
+
+  /* `imported`: a row of another program, whose extra values never refuse the object. */
+  function ownObject(cell, imported) {
     var id = cell.id || '', name = cell.name || '';
     if (context.typeLabels.indexOf(name.toLowerCase()) !== -1) name = '';
     if (!id && !name) throw 'no ID or name';
     if (byteLength(id) > 31) throw 'ID too long';
     if (byteLength(name) > 63) throw 'name too long';
-    var type = (cell.type || 'other').toLowerCase();
-    if (!has.call(context.types, type)) throw 'unknown type "' + type + '"';
+    var type = objectType(cell.type || 'other') || (imported ? 'other' : '');
+    if (!type) throw 'unknown type "' + cell.type + '"';
     var hideType = cell.hideType || '';
     if (hideType && hideType !== '1') throw 'hide_type must be 1 or blank';
     if (hideType && !name) throw 'hide_type needs a name';
-    var row = {id: id, name: name, ra: rightAscension(cell.ra), dec: declination(cell.dec),
-               type: type, hideType: hideType};
-    if (cell.mag) row.mag = bounded(cell.mag, 'magnitude', 327.67, -327.67);
+    var row = {id: id, name: name, ra: rightAscension(cell.ra, cell.inHours),
+               dec: declination(cell.dec), type: type, hideType: hideType};
+    if (cell.mag && !(imported && !(Math.abs(decimal(plain(cell.mag))) < 90))) {
+      row.mag = bounded(cell.mag, 'magnitude', 327.67, -327.67);
+    }
     if (cell.pmRa) row.pmRa = bounded(cell.pmRa, 'pm_ra_mas_yr', 32767, -32768);
     if (cell.pmDec) row.pmDec = bounded(cell.pmDec, 'pm_dec_mas_yr', 32767, -32768);
     return {key: normalize(id || name), row: row};
+  }
+
+  /* A row of another program: the first of its names (cell.names) that is a known object, else an
+   * own object at the given position. */
+  function importedObject(cell) {
+    var names = cell.names.filter(function(name) { return name; });
+    if (!names.length) throw 'no ID or name';
+    var problem = '';
+    for (var i = 0; i < names.length; ++i) {
+      try {
+        return reference(names[i]);
+      } catch (error) {
+        if (typeof error !== 'string') throw error;
+        problem = problem || error;
+      }
+    }
+    if (!cell.ra || !cell.dec) throw problem;
+    return ownObject(cell, true);
+  }
+
+  /* The objects of a SkySafari list: a block of "Key=value" lines each; keys can repeat. */
+  function skySafari(lines) {
+    var cells = [], cell = null, ids = [], names = [];
+    lines.forEach(function(line, n) {
+      var at = line.indexOf('=');
+      var key = line.slice(0, at).trim(), value = line.slice(at + 1).trim();
+      if (key === 'SkyObject') {
+        cell = {place: 'line ' + (n + 1), inHours: true};
+        ids = [];
+        names = [];
+      } else if (!cell) {
+        return;
+      } else if (key === 'CatalogNumber') {
+        if (!/^[0-9]+$/.test(value)) ids.push(value);   // a periodic comet's bare number
+      } else if (key === 'CommonName') {
+        names.push(value);
+      } else if (key === 'EndObjectRA') {
+        cell.ra = value;
+      } else if (key === 'EndObjectDec') {
+        cell.dec = value;
+      } else if (key === 'EndObject') {
+        cell.names = ids.concat(names);
+        cell.id = ids[0] || '';
+        cell.name = names[0] || '';
+        cells.push(cell);
+        cell = null;
+      }
+    });
+    return cells;
+  }
+
+  /* The objects of all lists in a Stellarium observing list file, or null if it is not one. */
+  function stellarium(source) {
+    var lists, cells = [];
+    try {
+      lists = JSON.parse(source).observingLists;
+    } catch (error) {
+      return null;
+    }
+    if (!lists || typeof lists !== 'object') return null;
+    Object.keys(lists).forEach(function(key) {
+      var found = lists[key] && lists[key].objects;
+      (Array.isArray(found) ? found : []).forEach(function(object) {
+        var text = function(field) {
+          var value = object && object[field];
+          return typeof value === 'string' || typeof value === 'number' ? String(value).trim() : '';
+        };
+        cells.push({place: 'object ' + (cells.length + 1), names: [text('designation')],
+                    id: text('designation'), ra: text('ra'), dec: text('dec'),
+                    mag: text('magnitude'), type: text('objtype')});
+      });
+    });
+    return cells;
   }
 
   /* Control characters and lone surrogates cannot be stored in a catalog. */
@@ -192,60 +294,123 @@ function parseList(text, context) {
     .replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]|[\uD800-\uDFFF]/g,
              function(found) { return found.length === 2 ? found : '\uFFFD'; });
   var lines = clean.split(/\r\n|\r|\n|\u2028|\u2029/);
-  var names = null, first = true, skipped = 0, full = 0;
-  for (var n = 0; n < lines.length; ++n) {
-    var line = lines[n];
-    if (!line.trim() || line.trim().charAt(0) === '#') continue;
+  var names = null, first = true, skipped = 0, full = '', hours = 0, decimals = 0, program = '';
+
+  /* Adds what `make` returns ({key, row}, or null for no object). False once the list is full. */
+  function add(place, make) {
     try {
-      var fields = split(line);
-      if (!fields) throw 'unmatched quote';
-      if (first) {
-        first = false;
-        names = header(fields);
-        if (names) continue;
-      }
-      var columns = names || ['id', 'name', 'ra', 'dec', 'mag', 'type'];
-      var cell = {};
-      if (fields.length === 1) {
-        cell.id = fields[0];
-      } else {
-        fields.forEach(function(field, i) {
-          if (i < columns.length) {
-            if (columns[i]) cell[columns[i]] = field;
-          } else if (field) {
-            throw 'too many columns';
-          }
-        });
-      }
-      var made;
-      if (cell.ra || cell.dec) {
-        if (!cell.ra) throw 'Dec without RA';
-        if (!cell.dec) throw 'RA without Dec';
-        made = ownObject(cell);
-      } else {
-        if (!cell.id && !cell.name) throw 'no ID or name';
-        made = reference(cell.id || cell.name);
-      }
-      if (seen[made.key]) throw 'duplicate of line ' + seen[made.key];
+      var made = make();
+      if (!made) return true;
+      if (seen[made.key]) throw 'duplicate of ' + seen[made.key];
       if (objects.length >= context.maxObjects) {
-        full = n + 1;
-        break;
+        full = place;
+        return false;
       }
-      seen[made.key] = n + 1;
+      seen[made.key] = place;
       objects.push(made.row);
     } catch (error) {
       if (typeof error !== 'string') throw error;
       skipped += 1;
-      if (errors.length < MAX_ERRORS) errors.push('line ' + (n + 1) + ': ' + error.slice(0, 120));
+      if (errors.length < MAX_ERRORS) errors.push(place + ': ' + error.slice(0, 120));
+    }
+    return true;
+  }
+
+  /* Whether `fields` are a name and a position, the list format of AstroHopper. */
+  function nameAndPosition(fields) {
+    if (fields.length !== 3) return false;
+    try {
+      rightAscension(fields[1]);
+      declination(fields[2]);
+      return true;
+    } catch (error) {
+      return false;
     }
   }
-  var count = objects.length + (objects.length === 1 ? ' object' : ' objects');
-  if (skipped) count += ', ' + skipped + (skipped === 1 ? ' line skipped' : ' lines skipped');
-  var status = [count].concat(errors);
-  if (skipped > errors.length) status.push('and ' + (skipped - errors.length) + ' more');
-  if (full) {
-    status.push('line ' + full + ': only the first ' + context.maxObjects + ' objects are used');
+
+  /* The object of one line of a table; null for the header row. */
+  function tableRow(line) {
+    var fields = split(line);
+    if (!fields) throw 'unmatched quote';
+    if (first) {
+      first = false;
+      names = header(fields);
+      if (names) {
+        if (names.indexOf('others') !== -1) program = 'Telescopius';
+        return null;
+      }
+    }
+    var columns = names || (nameAndPosition(fields) ? ['id', 'ra', 'dec'] :
+                            ['id', 'name', 'ra', 'dec', 'mag', 'type']);
+    var cell = {};
+    if (fields.length === 1) {
+      cell.id = fields[0];
+    } else {
+      fields.forEach(function(field, i) {
+        if (i < columns.length) {
+          if (columns[i] && !cell[columns[i]]) cell[columns[i]] = field;
+        } else if (field && !program) {
+          throw 'too many columns';
+        }
+      });
+    }
+    if (cell.raHours) cell.inHours = true;
+    var degrees = cell.raDegrees;
+    cell.ra = cell.ra || cell.raHours || degrees;
+    if (program) {
+      cell.names = [cell.id].concat((cell.others || '').split(','), cell.name).map(function(name) {
+        return (name || '').trim();
+      });
+      return importedObject(cell);
+    }
+    if (!cell.ra && !cell.dec) {
+      if (!cell.id && !cell.name) throw 'no ID or name';
+      return reference(cell.id || cell.name);
+    }
+    if (!cell.ra) throw 'Dec without RA';
+    if (!cell.dec) throw 'RA without Dec';
+    var made = ownObject(cell);
+    if (!degrees && !cell.inHours && !isNaN(decimal(plain(cell.ra)))) {
+      decimals += 1;
+      if (made.row.ra < 24) hours += 1;
+    }
+    return made;
   }
+
+  var cells = null;
+  if (/^\s*SkySafariObservingListVersion\s*=/.test(clean)) {
+    program = 'SkySafari';
+    cells = skySafari(lines);
+  } else if (/^\s*\{/.test(clean)) {
+    cells = stellarium(clean);
+    if (!cells) return {objects: [], status: ['0 objects', 'not a Stellarium observing list']};
+    program = 'Stellarium';
+  }
+  if (cells) {
+    cells.every(function(cell) {
+      return add(cell.place, function() { return importedObject(cell); });
+    });
+  }
+  for (var n = 0; !cells && n < lines.length; ++n) {
+    var line = lines[n], place = 'line ' + (n + 1);
+    if (!line.trim() || line.trim().charAt(0) === '#') continue;
+    // A quoted note of a Telescopius export can span lines.
+    for (var end = n + 1; program && !split(line) && end < lines.length && end < n + 50; ++end) {
+      line += ' ' + lines[end];
+      if (split(line)) n = end;
+    }
+    if (!add(place, tableRow.bind(null, line))) break;
+  }
+  var count = objects.length + (objects.length === 1 ? ' object' : ' objects');
+  if (program) count += ' (' + program + ' list)';
+  if (skipped) count += ', ' + skipped + (skipped === 1 ? ' line skipped' : ' lines skipped');
+  var status = [count];
+  if (decimals >= 5 && hours === decimals) {
+    status.push('Every RA is below 24. If these are hours, name the column ra_hours');
+  }
+  status = status.concat(errors);
+  if (skipped > errors.length) status.push('and ' + (skipped - errors.length) + ' more');
+  if (full) status.push(full + ': only the first ' + context.maxObjects + ' objects are used');
   return {objects: objects, status: status};
 }
 
