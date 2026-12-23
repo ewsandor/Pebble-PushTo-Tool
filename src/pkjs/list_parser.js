@@ -65,20 +65,21 @@ function parseList(text, context) {
     return quoted ? null : fields;
   }
 
-  /* Lower case, without a "(j2000)" at the end. */
+  /* Lower case, without a "(j2000)" at the end; "RA (deg)" is ra_deg. */
   var COLUMNS = {
     id: 'id', designation: 'id', object: 'id', 'catalogue entry': 'id', name: 'name',
     'familiar name': 'name', 'alternative entries': 'others',
     ra: 'ra', ra_deg: 'raDegrees', raj2000: 'ra', 'right ascension': 'ra', ra_hours: 'raHours',
     dec: 'dec', dec_deg: 'dec', de: 'dec', dej2000: 'dec', declination: 'dec',
     pm_ra_mas_yr: 'pmRa', pm_dec_mas_yr: 'pmDec', mag: 'mag', vmag: 'mag', magnitude: 'mag',
-    type: 'type', hide_type: 'hideType'
+    magnitudes: 'mag', type: 'type', 'object type': 'type', hide_type: 'hideType'
   };
 
   /* The column names if `fields` is a header row, else null. */
   function header(fields) {
     var names = fields.map(function(field) {
-      var key = field.toLowerCase().replace(/\s*\(j2000(\.0)?\)$/, '');
+      var key = field.toLowerCase().replace(/\s*\(j2000(\.0)?\)$/, '')
+        .replace(/^(ra|dec)\s*\((deg|hours)\)$/, '$1_$2');
       return has.call(COLUMNS, key) ? COLUMNS[key] : '';
     });
     var allKnown = fields.every(function(field, i) { return !field || names[i]; });
@@ -87,9 +88,11 @@ function parseList(text, context) {
     return allKnown || positions ? names : null;
   }
 
-  /* Curly quotes, primes, degree signs and dashes to plain characters. */
+  /* Curly quotes, primes, degree signs and dashes to plain characters. A file in the old Mac encoding
+   * has its degree sign and apostrophe read as other letters, or as U+FFFD. */
   function plain(value) {
-    return value.replace(/[\u2010-\u2015\u2212\uFE63\uFF0D]/g, '-')
+    return value.replace(/[\u00D5\u0150\uFFFD](?=')/g, '').replace(/[\u00A1\u0104\uFFFD]/g, 'd')
+      .replace(/[\u2010-\u2015\u2212\uFE63\uFF0D]/g, '-')
       .replace(/[\u2018\u2019\u2032\u00B4]/g, "'").replace(/[\u201C\u201D\u2033]/g, '"')
       .replace(/''/g, '"').replace(/"+/g, '"').replace(/[\u00B0\u00BA\u02DA]/g, 'd').replace(/\u00A0/g, ' ')
       .replace(/^([+-]?[0-9]+),([0-9]+)$/, '$1.$2').trim().toLowerCase();
@@ -114,7 +117,7 @@ function parseList(text, context) {
     var degrees = decimal(s.replace(/\s*d$/, ''));
     if (inHours) degrees *= 15;
     if (isNaN(degrees)) {
-      var m = /^\+?([0-9]+(?:\.[0-9]+)?)(?:\s*hr?\s*|\s*:\s*|\s+)(?:([0-9]+(?:\.[0-9]+)?)(?:\s*m\s*|\s*'\s*|\s*:\s*|\s+|$)(?:([0-9]+(?:\.[0-9]+)?)\s*[s"]?)?)?$/.exec(s);
+      var m = /^\+?([0-9]+(?:\.[0-9]+)?)(?:\s*hr?\s*|\s*:\s*|\s+)(?:([0-9]+(?:\.[0-9]+)?)(?:\s*m(?:in\.?)?\s*|\s*'\s*|\s*:\s*|\s+|$)(?:([0-9]+(?:\.[0-9]+)?)\s*[s"]?)?)?$/.exec(s);
       if (!m) throw 'RA not understood';
       var hours = sexagesimal(m.slice(1));
       if (!(hours < 24)) throw 'RA out of range';
@@ -186,9 +189,9 @@ function parseList(text, context) {
     if (/globular/.test(type)) return 'globular_cluster';
     if (/open_cluster|star_cluster/.test(type)) return 'open_cluster';
     if (/galax/.test(type)) return 'galaxy';
-    if (/nebula|supernova_remnant|hii_region/.test(type)) return 'nebula';
+    if (/nebula|supernova|hii_region/.test(type)) return 'nebula';
     if (/asterism/.test(type)) return 'asterism';
-    if (/double_star|binary/.test(type)) return 'double_star';
+    if (/(double|triple|multiple)_star|binary/.test(type)) return 'double_star';
     if (/variable/.test(type)) return 'variable_star';
     return '';
   }
@@ -207,9 +210,13 @@ function parseList(text, context) {
     if (hideType && !name) throw 'hide_type needs a name';
     var row = {id: id, name: name, ra: rightAscension(cell.ra, cell.inHours),
                dec: declination(cell.dec), type: type, hideType: hideType};
-    if (cell.mag && !(imported && !(Math.abs(decimal(plain(cell.mag))) < 90))) {
-      row.mag = bounded(cell.mag, 'magnitude', 327.67, -327.67);
+    var mag = cell.mag;
+    if (mag && imported) {
+      // Of several magnitudes ("4.7, 5.5" or "7.9-8.7"), the first.
+      if (isNaN(decimal(plain(mag)))) mag = (/^-?[0-9]+(\.[0-9]+)?(?![0-9.])/.exec(plain(mag)) || [''])[0];
+      if (!(Math.abs(decimal(plain(mag))) < 90)) mag = '';
     }
+    if (mag) row.mag = bounded(mag, 'magnitude', 327.67, -327.67);
     if (cell.pmRa) row.pmRa = bounded(cell.pmRa, 'pm_ra_mas_yr', 32767, -32768);
     if (cell.pmDec) row.pmDec = bounded(cell.pmDec, 'pm_dec_mas_yr', 32767, -32768);
     return {key: normalize(id || name), row: row};
@@ -296,7 +303,7 @@ function parseList(text, context) {
     .replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]|[\uD800-\uDFFF]/g,
              function(found) { return found.length === 2 ? found : '\uFFFD'; });
   var lines = clean.split(/\r\n|\r|\n|\u2028|\u2029/);
-  var names = null, first = true, skipped = 0, full = '', hours = 0, decimals = 0, program = '';
+  var names = null, first = true, foreign = false, skipped = 0, full = '', hours = 0, decimals = 0, program = '';
 
   /* Adds what `make` returns ({key, row}, or null for no object). False once the list is full. */
   function add(place, make) {
@@ -334,13 +341,18 @@ function parseList(text, context) {
   function tableRow(line) {
     var fields = split(line);
     if (!fields) throw 'unmatched quote';
-    if (first) {
-      first = false;
-      names = header(fields);
-      if (names) {
+    // The header is the first row, or a row with position columns below titles.
+    if (!names && !objects.length) {
+      var found = header(fields);
+      if (found && (first || found.indexOf('dec') !== -1)) {
+        names = found;
+        foreign = fields.some(function(field, i) { return field && !names[i]; });
         if (names.indexOf('others') !== -1) program = 'Telescopius';
+        skipped = 0;
+        errors.length = 0;
         return null;
       }
+      first = false;
     }
     var columns = names || (nameAndPosition(fields) ? ['id', 'ra', 'dec'] :
                             ['id', 'name', 'ra', 'dec', 'mag', 'type']);
@@ -351,7 +363,7 @@ function parseList(text, context) {
       fields.forEach(function(field, i) {
         if (i < columns.length) {
           if (columns[i] && !cell[columns[i]]) cell[columns[i]] = field;
-        } else if (field && !program) {
+        } else if (field && !foreign) {
           throw 'too many columns';
         }
       });
@@ -359,9 +371,9 @@ function parseList(text, context) {
     if (cell.raHours) cell.inHours = true;
     var degrees = cell.raDegrees;
     cell.ra = cell.ra || cell.raHours || degrees;
-    if (program) {
-      cell.names = [cell.id].concat((cell.others || '').split(','), cell.name).map(function(name) {
-        return (name || '').trim();
+    if (foreign) {
+      cell.names = [cell.id, cell.others, cell.name].join(',').split(',').map(function(name) {
+        return name.trim();
       });
       return importedObject(cell);
     }

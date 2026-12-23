@@ -216,9 +216,34 @@ assert.deepEqual(parse('{broken').status, ['0 objects', 'not a Stellarium observ
 // AstroHopper's name,ra,dec.
 near(parse('Object,RAJ2000,DEJ2000,Vmag\nx,10.5,-3,4').objects[0].dec, -3);
 near(parse('name,ra_hours,dec\nx,5.5,1').objects[0].ra, 82.5);
+near(parse('Name,RA (deg),Dec (deg)\nx,5.5,1').objects[0].ra, 5.5);
+near(parse('Name,RA (hours),Dec (deg)\nx,5.5,1').objects[0].ra, 82.5);
 near(parse('id;name;ra;dec\nx;;10,5;-3,25').objects[0].dec, -3.25);
 near(parse('x,5:30:00,-1.5').objects[0].ra, 82.5);
 assert.deepEqual(errors('x,My name,5'), ['line 1: RA without Dec']);
+// A spreadsheet pasted from another source: titles above the header, extra columns, several names and
+// magnitudes in a cell, and degree signs and apostrophes of the old Mac encoding read as other letters.
+const sheet = degree => ['', '\t\tMy objects', '\tMade up\t\t\tCoordinates',
+  '\tName\tNotes\tObject Type\tMagnitudes\tRight Ascension\tDeclination', '\t\t\t\t\t\t',
+  `\t"Beta Test, Jupiter"\tx\tDouble Star\t"1.0, 2.0"\t1 H 2 min.\t3${degree} 4'`,
+  `\t"Gamma Test, Other"\ta; b, c\tTriple Star\t"4.7, 5.5"\t5 H 30.6 min.\t-0${degree} 30\u0150'`,
+  `\tP 1\t\tVariable\t7.9-8.7; 6 days\t5 H 35 min.\t9${degree} 0'`,
+  `\tP 2\t\tDiffuse Nebula\t7.95.3\t5 H 61 min.\t9${degree} 0'`,
+  `\tP 3\t\tDiffuse Nebula\t7.95.3\t5 H 6 min.\t9${degree} 0'`].join('\r\n');
+for (const degree of ['\u00b0', '\u0104', '\u00a1', '\ufffd']) {
+  list = parse(sheet(degree));
+  assert.deepEqual(list.status, ['4 objects, 1 line skipped', 'line 9: RA out of range'], degree);
+  assert.equal(target(list.objects[0]), 'sol_system/Jupiter');
+  assert.equal(list.objects[1].name, 'Gamma Test, Other');
+  near(list.objects[1].ra, (5 + 30.6 / 60) * 15);
+  near(list.objects[1].dec, -0.5);
+  assert.deepEqual(list.objects.slice(1).map(object => object.mag),
+                   [4.7, 7.9, undefined]);
+  assert.deepEqual(list.objects.slice(2).map(object => object.type), ['variable_star', 'nebula']);
+}
+assert.match(list.objects[1].type, /_star$/);
+// Rows after the first object are never taken for a header.
+assert.deepEqual(errors('M31\nname,ra,dec'), ['line 2: RA without Dec']);
 // Decimal hours in a plain RA column are read as degrees, with a warning.
 const low = Array.from({length: 5}, (unused, i) => `o${i},,${i * 4},0`).join('\n');
 assert.match(parse(low).status[1], /^Every RA is below 24/);

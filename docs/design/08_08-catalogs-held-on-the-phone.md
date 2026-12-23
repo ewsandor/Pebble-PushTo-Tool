@@ -117,6 +117,9 @@ missing type is `other`, and a name equal to a type label counts as no name.
 
 Common column names of other tables are accepted (`object`, `designation`, `RAJ2000`, `DEJ2000`,
 `Vmag`…), decimal hours in a column `ra_hours`, and headerless `name,ra,dec` rows (AstroHopper).
+Title rows above a header that has position columns are ignored. In a table with columns the app does
+not know, a known object is a reference whatever its position (published tables have typing errors),
+a name cell can hold several names separated by commas, and the first of several magnitudes counts.
 Decimal degrees are the convention of catalog tables, but not every program follows it: if every
 decimal RA of at least five rows is below 24 and the column name gives no unit, the status says so.
 
