@@ -161,7 +161,7 @@ static Layout layout(void) {
     .status_font = FONT_KEY_GOTHIC_14_BOLD, .label_font = FONT_KEY_GOTHIC_18_BOLD,
     .caption_font = FONT_KEY_GOTHIC_14_BOLD};
 #else
-  return (Layout){.status_h = 20, .label_y = 18, .label_h = 22, .label_ink_top = 4, .label_ink_bottom = 22, .footer_y = 144,
+  return (Layout){.status_h = 20, .label_y = 18, .label_h = 22, .label_ink_top = 7, .label_ink_bottom = 19, .footer_y = 144,
     .status_font = FONT_KEY_GOTHIC_18_BOLD, .label_font = FONT_KEY_GOTHIC_18_BOLD,
     .caption_font = FONT_KEY_GOTHIC_14_BOLD, .footer_font = FONT_KEY_GOTHIC_18};
 #endif
@@ -338,6 +338,9 @@ static bool flashlight_visible(const ScreenState *state) {
 // The resource of the type icon that a screen draws, or 0.
 static uint32_t type_resource(const ScreenState *state) {
   if (!state->type_icon || (state->banner && state->has_message)) return 0;
+#ifndef LARGE_COORDINATE_LAYOUT
+  if (!state->banner) return 0;  // No icon on the small main screens: the label needs the width.
+#endif
 #if defined(PBL_PLATFORM_EMERY)
   if (state->banner) return BANNER_ICON(STAR) + state->type_icon - 1;
 #endif
@@ -542,7 +545,7 @@ static inline __attribute__((always_inline)) void draw_type_text(
   draw_text(context, text, font, box, centered ? GTextAlignmentCenter : GTextAlignmentLeft);
 }
 
-// The main screen's object label, with the type icon before it.
+// The main screen's object label; emery and gabbro put the type icon before it.
 static inline __attribute__((always_inline)) void draw_label(
     GContext *context, const Layout *item, int x, int width, bool centered) {
   GRect box = GRect(x, item->label_y - 2, width, item->label_h);
@@ -561,10 +564,10 @@ static inline __attribute__((always_inline)) void draw_label(
     font = FONT_KEY_GOTHIC_18_BOLD;
     box.origin.y += 4;
   }
-#else
-  int cap_mid = box.origin.y + 13;
-#endif
   draw_type_text(context, text, font, box, cap_mid, centered);
+#else
+  draw_text(context, text, font, box, centered ? GTextAlignmentCenter : GTextAlignmentLeft);
+#endif
 }
 
 static void draw_main(GContext *context, GRect bounds, Layout *item) {
@@ -574,7 +577,8 @@ static void draw_main(GContext *context, GRect bounds, Layout *item) {
     choose_font(item, width);
   }
   if (!item->round) {
-    // The label row is as tall as its type icon, which overlaps the text above and below.
+    // The label's nominal bottom balances names with and without descenders. On emery the label
+    // row is as tall as its type icon.
     int label_h = item->label_ink_bottom - item->label_ink_top;
     int spare = item->footer_y - item->status_h - 1 - label_h -
                 2 * (CAPTION_INK_H + s_value_metrics->ink_h);

@@ -18,7 +18,7 @@
 | Region (y, px) | Content | Font |
 |---|---|---|
 | Status bar (0–24) | Local time (left); temperature and status icons (right) | Gothic 18 Bold; icons 25 px |
-| Label | Type icon (25 px), then catalog ID and common name on one line (the type label stands in for a missing name unless the catalog hides it); see below if too long | Gothic 24 Bold, 18 Bold |
+| Label | Type icon (25 px, emery and gabbro only), then catalog ID and common name on one line (the type label stands in for a missing name unless the catalog hides it); see below if too long | Gothic 24 Bold, 18 Bold |
 | Az row | `AZ` caption on the left; value right-aligned | Gothic 18 Bold; LECO 60 at 0.1°, LECO 42 at 0.01° |
 | El row | `EL` caption on the left; value right-aligned, sign only if negative | Gothic 18 Bold; same value font as Az |
 | Footer (200–228) | Next rise or set event (left); magnitude (right) | Gothic 18 |
@@ -29,12 +29,13 @@
   common name, else the ID (never the type label), else the shown name. "ID and name" (the
   default) shows the ID, a colon and the shown name, for example `M13: Hercules Cluster` or
   `M92: Globular cluster`.
-* The type icon (§9.12) is 4 px before the label, centered on its capitals, also where the catalog
-  hides the type words. Empty Favorites has no object and no icon.
+* On emery and gabbro the type icon (§9.12) is 4 px before the label, centered on its capitals, also
+  where the catalog hides the type words. Empty Favorites has no object and no icon. The 64 KB
+  platforms have no icon on the main screen, so that the label keeps the full width.
 * A label that does not fit beside the icon is shortened on emery and gabbro: in "ID and name"
   mode, stand-in type words are dropped first (`NGC 6781: Planetary nebula` becomes `NGC 6781`;
   `ScreenState.label_id_len`), then the font steps down to Gothic 18 Bold, then an ellipsis. The
-  64 KB platforms only use the ellipsis, as the banner has already shown the full text.
+  64 KB platforms only use the ellipsis.
 * The status icons are the flashlight-on indicator (§6.8) and the status icon of §9.7. They appear
   only while their conditions are active.
 * At 0.01° precision, `"359.99°"` measures about 158 px in LECO 42, which still fits within 200 px.
@@ -137,7 +138,7 @@ off.
 | Region | flint | gabbro |
 |---|---|---|
 | Status line | Time, temperature, icons (Gothic 18 Bold; icons 18 px) | Time, temperature, one icon, centered (Gothic 18 Bold) |
-| Label | 18 px type icon, then ID and name, or type label (Gothic 18 Bold) | 25 px type icon and ID and name, centered as one group (Gothic 24 Bold, then §9.2's shortening) |
+| Label | ID and name, or type label (Gothic 18 Bold), no icon | 25 px type icon and ID and name, centered as one group (Gothic 24 Bold, then §9.2's shortening) |
 | Az/El captions | Top left of each row (Gothic 14 Bold), followed by the error label | Centered above each value (Gothic 14 Bold), centered together with the label |
 | Az/El values | Right-aligned (LECO 38 Bold) | Centered (LECO 60 at 0.1°, LECO 42 at 0.01°) |
 | Footer | Next event; `mag` (Gothic 18) | Next event and `Magnitude`, centered (Gothic 18) |
@@ -159,8 +160,8 @@ off.
 ## 9.5 Font ladder (largest that fits)
 
 All platforms distribute the space around and between the AZ/EL captions and readings using
-the visible height of the label and numeric fonts, rather than fixed row positions. On rectangular
-screens the label row is as tall as its type icon (§9.12), which is taller than the label's text.
+the visible height of the label and numeric fonts, rather than fixed row positions. On emery the label row
+is as tall as its type icon (§9.12), which is taller than the label's text.
 With no
 footer, chalk uses an inset from the bottom to keep the readings inside the circular display.
 The clock, temperature and icons share a vertical center in the top status row. Footer text, where
@@ -368,7 +369,7 @@ planet. `update_display` puts the choice in `ScreenState.type_icon`.
 
 | Size | Stroke | Platforms | Used on |
 |---|---|---|---|
-| 18 px (own drawing) | 2 px (1 px constellation lines) | flint, basalt, chalk, diorite | main screen, banner |
+| 18 px (own drawing) | 2 px (1 px constellation lines) | flint, basalt, chalk, diorite | banner |
 | 25 px | 2 px | emery, gabbro | main screen; gabbro banner |
 | 50 px | 3 px | emery | banner |
 
