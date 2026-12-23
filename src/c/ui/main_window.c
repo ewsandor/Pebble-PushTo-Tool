@@ -140,7 +140,6 @@ TYPE_ICONS(TYPE_ICON_ORDER)
 
 #if defined(PBL_PLATFORM_EMERY)
 // The banner has the icon above the ID.
-#define BANNER_ICON_SIZE 50
 #define BANNER_ICON(NAME) RESOURCE_ID_TYPE_##NAME##_50
 #define BANNER_ICON_ORDER(NAME) _Static_assert( \
     BANNER_ICON(NAME) == BANNER_ICON(STAR) + TYPE_INDEX_##NAME, "banner icon resource order");
@@ -523,7 +522,9 @@ static bool __attribute__((noinline)) draw_type_icon(GContext *context, GRect *b
                                                      int cap_mid, bool centered) {
   GDrawCommandImage *image = type_image();
   if (!image) return false;
-  int lead = TYPE_ICON_SIZE + (centered && !text_w ? 0 : TYPE_ICON_GAP);
+  // The image is as wide as its drawing (tools/build_type_icons.py), so the gap is the same.
+  int lead = gdraw_command_image_get_bounds_size(image).w +
+             (centered && !text_w ? 0 : TYPE_ICON_GAP);
   int spare = centered ? box->size.w - lead - text_w : 0;
   if (spare > 0) {
     box->origin.x += spare / 2;
@@ -553,7 +554,8 @@ static inline __attribute__((always_inline)) void draw_label(
 #ifdef LARGE_COORDINATE_LAYOUT
   // A label that does not fit drops the stand-in type words, then takes a smaller font.
   int cap_mid = box.origin.y + 17;
-  int room = width - (s_screen->type_icon ? TYPE_ICON_SIZE + TYPE_ICON_GAP : 0);
+  GDrawCommandImage *image = type_image();
+  int room = width - (image ? gdraw_command_image_get_bounds_size(image).w + TYPE_ICON_GAP : 0);
   static char id[sizeof(s_screen->banner_id)];  // Off the 2 KB stack; see draw_footer.
   if (s_screen->label_id_len && text_width(text, font) > room) {
     memcpy(id, text, s_screen->label_id_len);
@@ -725,7 +727,8 @@ static void draw_banner(GContext *context, GRect bounds, const Layout *item) {
   GDrawCommandImage *image = type_image();
   if (image) {
     gdraw_command_image_draw(context, image,
-                             GPoint((width - BANNER_ICON_SIZE) / 2, type_cap + shift));
+                             GPoint((width - gdraw_command_image_get_bounds_size(image).w) / 2,
+                                    type_cap + shift));
   }
 #else
   // Gothic line boxes start 10 px (24 and 28) or 7 px (18) above the capitals.

@@ -1,6 +1,7 @@
 """The object type icons: the SVG lint, the committed PDCs and their resource registration."""
 import json
 from pathlib import Path
+import struct
 import sys
 import tempfile
 import unittest
@@ -45,6 +46,11 @@ class TypeIconTests(unittest.TestCase):
             source.write_text(f'<svg xmlns="http://www.w3.org/2000/svg" '
                               f'viewBox="0 0 {size} {size}">{shape}</svg>')
             return icons.parse(source, size)
+
+    def test_blank_sides_are_cut_off(self):
+        data = icons.pdc([(0, 0xFF, 0xC0, 2, [(4.0, 2.0), (10.0, 8.0)])], 18)
+        self.assertEqual(struct.unpack_from("<hh", data, 10), (8, 18))  # ink spans x 3-11
+        self.assertEqual(struct.unpack_from("<h", data, 25), (4,))  # first x: (4 - 3 - 0.5) * 8
 
     def test_lint(self):
         line = '<polyline points="{}" fill="none" stroke="#000000" stroke-width="{}"/>'

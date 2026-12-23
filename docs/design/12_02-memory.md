@@ -27,14 +27,14 @@ Release, LTO. Flint: `.text` 55,151 B, `.data` 400 B, `.bss` 3,476 B.
 
 | Platform | RAM | Release free heap at load | Debug free heap at load |
 |---|---:|---:|---:|
-| flint | 64 KB | 6,541 B | 2,410 B |
-| basalt, diorite | 64 KB | 6,649 B | 2,518 B |
-| chalk | 64 KB | 6,958 B | 2,811 B |
-| emery | 128 KB | 30,717 B | 20,606 B |
-| gabbro | 128 KB | 30,626 B | 20,638 B |
+| flint | 64 KB | 6,493 B | 2,402 B |
+| basalt, diorite | 64 KB | 6,601 B | 2,510 B |
+| chalk | 64 KB | 6,918 B | 2,827 B |
+| emery | 128 KB | 30,645 B | 20,542 B |
+| gabbro | 128 KB | 30,554 B | 20,550 B |
 
 All six debug builds link. The release figures include every feature in the standing-cost table
-below; the margin over the 3,168 B gate on flint is 3,373 B.
+below; the margin over the 3,168 B gate on flint is 3,325 B.
 
 Keep flint debug at 2,000 B free or more: startup allocates about 1,120 B and the loaded icons
 come from the rest (two type icons, up to about 230 B each at 18 px), and a failed icon load leaves

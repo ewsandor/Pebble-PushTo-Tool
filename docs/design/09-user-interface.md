@@ -379,6 +379,8 @@ planet. `update_display` puts the choice in `ScreenState.type_icon`.
   filled; globular cluster and planetary nebula follow star-atlas symbols; only Saturn has large
   tilted rings (Uranus has a steep ring); constellation is Cassiopeia's W, asterism the Big Dipper,
   "other" an eyepiece view.
+* The builder cuts off the blank columns at each side, so an image is as wide as its drawing and
+  the 4 px gap to the text looks the same for every icon.
 * Draw 2 px dots as a 1 px stroked, filled square on pixel centers: a zero-length stroke is gray on
   the antialiased platforms. Unstroked fills lose edge pixels, so stroke solid shapes.
 * The icons are loaded with the status icons (`update_icons`), never while drawing: at most one

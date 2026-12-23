@@ -6,9 +6,12 @@ is resources/icons/types/<name>_<size>.pdc, which is committed. No third-party p
 
 The SVGs use only <polyline> and <polygon>. An SVG coordinate is the pixel edge grid, and PDC
 precise paths address pixel centers, so every coordinate is written 0.5 px lower.
+
+Blank columns at the sides are cut off (the image is as wide as its drawing), so that the app
+can put text the same distance from every icon. The height stays the size of the icon.
 """
 import argparse
-from math import gcd
+from math import ceil, floor, gcd
 from pathlib import Path
 import struct
 import sys
@@ -85,12 +88,14 @@ def parse(source, size):
 
 def pdc(shapes, size):
     """A PDC image (version 1) of the parsed shapes."""
-    body = struct.pack("<BBhhH", 1, 0, size, size, len(shapes))
+    left = floor(min(x - width / 2 for *_, width, points in shapes for x, _ in points))
+    right = ceil(max(x + width / 2 for *_, width, points in shapes for x, _ in points))
+    body = struct.pack("<BBhhH", 1, 0, right - left, size, len(shapes))
     for is_open, fill, stroke, width, points in shapes:
         body += struct.pack("<BBBBBHH", PRECISE_PATH, 0, stroke, width, fill, is_open,
                             len(points))
         for x, y in points:
-            body += struct.pack("<hh", round((x - 0.5) * 8), round((y - 0.5) * 8))
+            body += struct.pack("<hh", round((x - left - 0.5) * 8), round((y - 0.5) * 8))
     return b"PDCI" + struct.pack("<I", len(body)) + body
 
 
