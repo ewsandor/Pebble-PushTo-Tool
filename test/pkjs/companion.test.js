@@ -629,6 +629,17 @@ async function main() {
                  /CFG_ANIMATIONS/);
   }
 
+  // Chalk's main screen has no footer and no temperature, so their settings are left out.
+  for (const platform of ['basalt', 'chalk', 'diorite', 'emery', 'flint', 'gabbro']) {
+    const layout = JSON.stringify(buildConfig({platform, catalogCredits: []}));
+    const full = platform !== 'chalk';
+    assert.equal(/CFG_SHOW_EVENT/.test(layout), full, platform);
+    assert.equal(/CFG_SHOW_MAG/.test(layout), full, platform);
+    assert.equal(/Temperature in the status bar/.test(layout), full, platform);
+    assert.match(layout, /CFG_USE_WEATHER/);
+    assert.match(layout, /CFG_MAX_MAG_ENABLED/);
+  }
+
   let count = sent.length;
   await page({CFG_MIN_ELEV: 61, CFG_LABEL_MODE: '1', CFG_SHOW_TIME: true, LATITUDE: ''});
   assert.equal(sent.length, count + 1);

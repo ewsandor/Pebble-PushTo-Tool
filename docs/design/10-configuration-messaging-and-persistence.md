@@ -24,8 +24,8 @@ the manual location) stay in `localStorage`; the C app also persists watch-relev
 | | Filter by magnitude | toggle + "Limiting magnitude" slider −2…15 (slider hidden while off; its hint says larger magnitudes are fainter) | off (8) |
 | **Display** | Object label | select: ID / Name / ID + Name | ID + Name |
 | | Local time | toggle | on |
-| | Next rise or set | toggle | on |
-| | Magnitude | toggle | on |
+| | Next rise or set (omitted on chalk, which has no footer, §9.4) | toggle | on |
+| | Magnitude (omitted on chalk, as above) | toggle | on |
 | | Object banner | toggle | on |
 | | Animations (`CFG_ANIMATIONS`; screen transitions) | toggle | on |
 | | Invert colors (last: the only one off by default) | toggle (off: black on white, on: white on black) | off |
@@ -39,7 +39,7 @@ the manual location) stay in `localStorage`; the C app also persists watch-relev
 | | Elevation (meters; −500…12000; also sets the air pressure used for refraction) | number | **46** |
 | | "Use last phone GPS fix" | button: asks PKJS for its last fix and fills the three fields | — |
 | | (note, shown only after copying a fix without altitude, until GPS is turned on) "That fix has no altitude; elevation was not changed." | text | — |
-| | Use local weather (temperature in the status bar, also used for refraction; here because it shares the Location permission) | toggle (on in the phone settings; the watch's own default, before it first receives settings, is off). Requires the weather plugin and an available Location permission; denied permission, unavailable or expired data falls back to 10°C for refraction, and the settings page warns when Location is denied. Uses the current location in GPS mode, else the saved weather location nearest the observer within 50 km; none in range clears the weather (§7.7). | on |
+| | Use local weather (temperature in the status bar, except on chalk, also used for refraction; here because it shares the Location permission) | toggle (on in the phone settings; the watch's own default, before it first receives settings, is off). Requires the weather plugin and an available Location permission; denied permission, unavailable or expired data falls back to 10°C for refraction, and the settings page warns when Location is denied. Uses the current location in GPS mode, else the saved weather location nearest the observer within 50 km; none in range clears the weather (§7.7). | on |
 | **Favorites** (second section, after Catalogs) | One checkbox per favorite, in the order added, labelled `<object ID> <name> (<catalog short title>)` (the name is left out when it equals the ID) and all checked: unchecking one and saving removes it (§8.9). "Add from catalog" carries the help "Or hold Up on the watch to add the selected object". If the list is longer than the watch's limit: "This watch shows only the first <limit> favorites." Phone key `FAVORITES` (an array of booleans, not a watch key) | checkbox group | the phone's list |
 | **Advanced** | Show advanced settings (phone-only key `ADVANCED`; reveals the items below, so the section starts collapsed) | toggle | off |
 | | Coordinate precision (the number of decimals shown; when the estimated error is larger than the last digit, it is shown next to AZ or EL, e.g. `AZ (±0.025)`; omitted on the 64 KB platforms, which use 0.1°) | select: 0.1° / 0.01° | 0.1° |

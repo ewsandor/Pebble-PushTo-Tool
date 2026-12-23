@@ -37,14 +37,20 @@ function buildConfig(page) {
       escapeHtml(credit.license).replace(/; /g, ';<br>');
   }).join('<br><br>');
   var lowMemoryPlatforms = ['basalt', 'chalk', 'diorite', 'flint'];
+  // Chalk's main screen has no room for a footer (rise/set and magnitude) or the temperature.
+  var smallRound = page.platform === 'chalk';
   var displayItems = [
     {type: 'heading', defaultValue: 'Display'},
     {type: 'select', messageKey: 'CFG_LABEL_MODE', label: 'Object label',
      options: options([[0, 'ID'], [1, 'Name'], [2, 'ID + name']])},
-    toggle('CFG_SHOW_TIME', 'Local time'),
-    toggle('CFG_SHOW_EVENT', 'Next rise or set'),
-    toggle('CFG_SHOW_MAG', 'Magnitude')
+    toggle('CFG_SHOW_TIME', 'Local time')
   ];
+  if (!smallRound) {
+    displayItems.push(
+      toggle('CFG_SHOW_EVENT', 'Next rise or set'),
+      toggle('CFG_SHOW_MAG', 'Magnitude')
+    );
+  }
   // The toggle itself stays visible; the items after it are revealed by it.
   var advancedItems = [
     {type: 'toggle', messageKey: 'ADVANCED', label: 'Show advanced settings'}
@@ -196,7 +202,8 @@ function buildConfig(page) {
       {type: 'button', id: 'last-fix', defaultValue: 'Use last phone GPS fix'},
       note('last-fix-note', 'That fix has no altitude; elevation was not changed.'),
       toggle('CFG_USE_WEATHER', 'Use local weather',
-             'Temperature in the status bar and for refraction (requires Pebble plugins)')
+             (smallRound ? 'Temperature for refraction' :
+               'Temperature in the status bar and for refraction') + ' (requires Pebble plugins)')
     ]},
     {type: 'section', items: [{type: 'heading', defaultValue: 'Advanced'}].concat(advancedItems)},
     {type: 'submit', defaultValue: 'Save'},
