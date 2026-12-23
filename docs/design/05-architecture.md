@@ -163,7 +163,9 @@ Pebble-PushTo-Tool/
 * No heap allocation in `astro/`. The app allocates only at window load.
 * Logging goes through `ASTRO_LOG` and `ASTRO_LOG_CODE` (`src/c/logging.h`). Debug builds print
   every message (errors with the prefix `ASTRO_ERROR`) without the file name and line (`pebble
-  logs` shows `:0>`); a module can opt in with `#define ASTRO_LOG_FILE_LINE` before it includes
+  logs` shows `:0>`). On the `ASTRO_LOW_MEMORY` platforms the `ASTRO_ERROR` marker is passed
+  once as the file name instead (`ASTRO_ERROR:0> Could not ...`), which saves 12 B per error
+  message. A module can opt in with `#define ASTRO_LOG_FILE_LINE` before it includes
   the header. Release builds print only errors and drop their text: `ASTRO_ERROR`, or
   `ASTRO_ERROR <code>` for `ASTRO_LOG_CODE` (an AppMessage, dictionary or persist result), after
   the SDK's `file.c:line`, which identifies the call. Every message text in `src/c` is unique

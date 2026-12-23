@@ -6,9 +6,11 @@
  * message whose only payload is one integer code (an AppMessageResult, DictionaryResult, persist
  * status...).
  *
- * Debug builds (ASTRO_DEBUG) print every message in full. Errors get the prefix "ASTRO_ERROR ",
- * and ASTRO_LOG_CODE prints "Text: code". The file name and line are not passed (the CLI prints
- * ":0>"), which saves the file-name strings and the line arguments, so every ASTRO_LOG and
+ * Debug builds (ASTRO_DEBUG) print every message in full. Errors get the prefix "ASTRO_ERROR "
+ * (on the ASTRO_LOW_MEMORY platforms "ASTRO_ERROR" is printed in place of the file name, to
+ * save the room of a prefix in every message), and ASTRO_LOG_CODE prints "Text: code". The file
+ * name and line are not passed (the CLI prints ":0>"), which saves the file-name strings and the
+ * line arguments, so every ASTRO_LOG and
  * ASTRO_LOG_CODE message text must be unique in src/c (test/tools/test_log_messages.py).
  * A module that wants file:line back defines ASTRO_LOG_FILE_LINE before it first includes
  * this header.
@@ -21,13 +23,19 @@
 
 #ifdef ASTRO_DEBUG
 #ifdef ASTRO_LOG_FILE_LINE
-#define ASTRO_LOG_EMIT(LEVEL, ...) APP_LOG(LEVEL, __VA_ARGS__)
+#define ASTRO_LOG_EMIT(LEVEL, FILE_NAME, ...) APP_LOG(LEVEL, __VA_ARGS__)
 #else
-#define ASTRO_LOG_EMIT(LEVEL, ...) app_log(LEVEL, "", 0, __VA_ARGS__)
+#define ASTRO_LOG_EMIT(LEVEL, FILE_NAME, ...) app_log(LEVEL, FILE_NAME, 0, __VA_ARGS__)
+#endif
+#if defined(ASTRO_LOW_MEMORY) && !defined(ASTRO_LOG_FILE_LINE)
+// The marker stands in for the file name: one copy instead of one in every error message.
+#define ASTRO_LOG_ERROR(LEVEL, ...) ASTRO_LOG_EMIT(LEVEL, "ASTRO_ERROR", __VA_ARGS__)
+#else
+#define ASTRO_LOG_ERROR(LEVEL, ...) ASTRO_LOG_EMIT(LEVEL, "", "ASTRO_ERROR " __VA_ARGS__)
 #endif
 #define ASTRO_LOG(LEVEL, ...) do { \
-  if ((LEVEL) == APP_LOG_LEVEL_ERROR) ASTRO_LOG_EMIT(LEVEL, "ASTRO_ERROR " __VA_ARGS__); \
-  else ASTRO_LOG_EMIT(LEVEL, __VA_ARGS__); \
+  if ((LEVEL) == APP_LOG_LEVEL_ERROR) ASTRO_LOG_ERROR(LEVEL, __VA_ARGS__); \
+  else ASTRO_LOG_EMIT(LEVEL, "", __VA_ARGS__); \
 } while (0)
 #define ASTRO_LOG_CODE(LEVEL, TEXT, CODE) ASTRO_LOG(LEVEL, TEXT ": %d", (int)(CODE))
 #define ASTRO_LOG_TIMER_FIELDS time_t started_seconds; uint16_t started_ms;

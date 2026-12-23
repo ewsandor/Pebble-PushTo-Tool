@@ -44,6 +44,8 @@ See [limitations](#limitations-and-open-issues) before using it.
   round-trips.
 - Configurable object name, local time, next rise or set time, magnitude and
   optional local weather temperature, subject to screen space.
+- An icon for the object's type beside its name, and on the selection banner (a
+  large one on Pebble Time 2). The Sun and each planet have their own.
 - High-contrast display with an invert option, a configurable red backlight on
   supported watches, and elevation and magnitude filters.
 - A timed flashlight, warning icons and a selection banner; credits remain in
@@ -110,7 +112,8 @@ if it no longer passes the filters.
 ## Interface mockups
 
 These design renderings show the main screen and the temporary object banner at
-the same scale. Live values and text vary with the selected object.
+the same scale. Live values and text vary with the selected object. They predate
+the object type icons.
 
 | | Pebble Time 2 (emery) | Pebble Round 2 (gabbro) |
 |---|---|---|
@@ -626,8 +629,8 @@ and screen state for interaction checks. This adds one 32-bit capture flag, no
 persistent buffers or heap allocations, and no capture logging during normal
 operation. Errors keep an `ASTRO_ERROR` marker in both modes so the CLI cannot
 hide their severity. Code also occupies RAM on the smaller watches: release
-builds use about 59 KB of their 64 KB budget (roughly 5.8 KB heap available).
-Debug Flint has roughly 2.2 KB of heap available. Check the SDK's per-platform
+builds use about 59 KB of their 64 KB budget (roughly 6.5 KB heap available).
+Debug Flint has roughly 2.4 KB of heap available. Check the SDK's per-platform
 memory report when changing instrumentation.
 
 The runner fails on app errors, missing responses, wrong selections, malformed
