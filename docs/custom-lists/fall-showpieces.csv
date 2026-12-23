@@ -1,0 +1,31 @@
+# Fall showpieces for the evening sky, northern hemisphere
+# Known objects need only an ID or a name; the name here is for reading.
+id,name,ra_deg,dec_deg,mag,type
+M31,Andromeda Galaxy
+M32
+M110
+M33,Triangulum Galaxy
+M15,Great Pegasus Cluster
+M2
+M30,Jellyfish Cluster
+M52,Scorpion Cluster
+M103
+M34,Spiral Cluster
+M74,Phantom Galaxy
+M76,Little Dumbbell Nebula
+M77,Squid Galaxy
+NGC 457,ET Cluster
+NGC 663
+NGC 752
+NGC 869,Double Cluster
+NGC 884,Double Cluster
+NGC 253,Sculptor Galaxy
+NGC 891,Silver Needle Galaxy
+NGC 7331,Deer Lick Group
+NGC 7662,Blue Snowball Nebula
+NGC 7009,Saturn Nebula
+NGC 7293,Helix Nebula
+NGC 7789,Caroline's Rose
+Almach
+# An object of your own, with its position (Yale Bright Star Catalogue)
+mu Cep,Garnet Star,325.87670,58.78000,4.08,variable_star

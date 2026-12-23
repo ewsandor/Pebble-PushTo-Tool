@@ -115,6 +115,8 @@ NGC/IC data (`lookup()` in `ngc.js`) and becomes an own record. A bare number is
 
 *Limits and reports.* The first 250 objects are used. A repeat of an object (by ID) and a bad
 line are skipped and reported by line number (at most 20 lines, then a count).
+The user guide and four sample lists are in `docs/custom-lists/`, linked from the settings page;
+`list_parser.test.js` checks that every sample line is accepted.
 Tests: `test/pkjs/list_parser.test.js`, `lists.test.js`, `companion.test.js`; emulator case
 `ui-custom-lists`.
 

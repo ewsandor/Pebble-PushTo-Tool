@@ -15,6 +15,9 @@ function escapeHtml(text) {
 
 /* Help text that is not tied to one control, styled like a control's description. Help is one short
  * phrase without a full stop; messages that answer an action are sentences. */
+/* GitHub renders the folder's README.md and lists its sample files. */
+var LISTS_GUIDE = 'https://github.com/ewsandor/Pebble-PushTo-Tool/tree/main/docs/custom-lists';
+
 function note(id, text) {
   return {type: 'text', id: id,
           defaultValue: '<span class="description" style="padding:0">' + text + '</span>'};
@@ -167,7 +170,9 @@ function buildConfig(page) {
   var listItems = [
     {type: 'heading', defaultValue: 'Custom lists'},
     note('lists-note', 'One object per line: a name such as M31 or Jupiter, or ID, name, RA, ' +
-                       'Dec, magnitude, type')
+                       'Dec, magnitude, type<br>Guide and sample lists: ' +
+                       '<a href="' + LISTS_GUIDE + '" style="color:inherit">' +
+                       LISTS_GUIDE.replace('https://', '') + '</a>')
   ];
   for (var list = 1; list <= (page.lists || 0); ++list) {
     listItems.push(

@@ -1,0 +1,32 @@
+# Spring showpieces for the evening sky, northern hemisphere
+# Known objects need only an ID or a name; the name here is for reading.
+id,name,ra_deg,dec_deg,mag,type
+M44,Beehive Cluster
+M67,King Cobra Cluster
+NGC 2903
+M81,Bode's Galaxy
+M82,Cigar Galaxy
+M97,Owl Nebula
+M108,Surfboard Galaxy
+M95
+M96
+M65
+M66
+NGC 3628,Hamburger Galaxy
+NGC 3242,Ghost of Jupiter
+M106
+M94,Cat's Eye Galaxy
+M51,Whirlpool Galaxy
+M63,Sunflower Galaxy
+M101,Pinwheel Galaxy
+M64,Black Eye Galaxy
+NGC 4565,Needle Galaxy
+NGC 4631,Whale Galaxy
+M84
+M86
+M87,Virgo Galaxy
+M104,Sombrero Galaxy
+M3
+Mizar
+# An object of your own, with its position (Yale Bright Star Catalogue)
+Y CVn,La Superba,191.28250,45.44030,4.99,variable_star

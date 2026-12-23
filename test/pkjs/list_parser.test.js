@@ -160,6 +160,17 @@ assert.equal(bad.length, 22);
 assert.equal(bad[0], '0 objects, 30 lines skipped');
 assert.equal(bad[21], 'and 10 more');
 
+// The sample lists of the user guide: every line is used, on the phone and on the page.
+const SAMPLES = path.join(ROOT, 'docs/custom-lists');
+const samples = fs.readdirSync(SAMPLES).filter(name => name.endsWith('.csv'));
+assert.deepEqual(samples.sort(), ['fall', 'spring', 'summer', 'winter'].map(s => s + '-showpieces.csv'));
+samples.forEach(name => {
+  const text = fs.readFileSync(path.join(SAMPLES, name), 'utf8');
+  const rows = text.split('\n').filter(line => line && line[0] !== '#').length - 1;
+  assert.deepEqual(parse(text).status, [rows + ' objects'], name);
+  assert.deepEqual(parseList(text, page).status, [rows + ' objects'], name);
+});
+
 // Self-contained: the settings page rebuilds it from its source, which Clay puts into the page
 // with String.replace.
 const source = parseList.toString();
