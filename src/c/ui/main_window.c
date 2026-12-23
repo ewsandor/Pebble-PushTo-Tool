@@ -31,8 +31,18 @@
 #define CAPTION_INK_H 9
 #endif
 
-// Gabbro groups each caption with its value: this is the ink gap between them.
+// Gabbro's main screen, in visible ink: each caption is this far above its value, and the gaps
+// between the groups (clock, label, AZ, EL, footer) are equal at about 13 px.
 #define GABBRO_CAPTION_GAP 4
+// From the top of one footer line to the next on a round screen: 8 px between the lines.
+#define ROUND_FOOTER_LINE_H 19
+// A footer of one line is centered in the space of two.
+#define ROUND_FOOTER_ONE_LINE_Y (ROUND_FOOTER_LINE_H / 2)
+#if defined(PBL_PLATFORM_GABBRO)
+#define ROUND_LABEL_INSET 37
+#else
+#define ROUND_LABEL_INSET 36
+#endif
 
 typedef struct {
   int16_t status_h, label_y, label_h, label_ink_top, label_ink_bottom, footer_y;
@@ -155,10 +165,10 @@ static Layout layout(void) {
     .status_font = FONT_KEY_GOTHIC_18_BOLD, .label_font = FONT_KEY_GOTHIC_24_BOLD,
     .caption_font = FONT_KEY_GOTHIC_18_BOLD, .footer_font = FONT_KEY_GOTHIC_18};
 #elif defined(PBL_PLATFORM_GABBRO)
-  // label_y keeps a full-width label (the icon and text box, x 36 to 224) about 8 px inside the
-  // circle; the box stays that wide so that names like "M13: Hercules Cluster" keep their font.
-  // label_ink_bottom is between the label's baseline and the bottom of its type icon.
-  return (Layout){.label_y = 43, .label_h = 26, .label_ink_bottom = 26, .footer_y = 208, .round = true,
+  // label_y and ROUND_LABEL_INSET keep a full-width label at least 6 px inside the circle without
+  // making "M13: Hercules Cluster" smaller. label_ink_bottom is the label's baseline, and footer_y
+  // is the top of the capitals in the footer's first line.
+  return (Layout){.label_y = 40, .label_h = 26, .label_ink_bottom = 24, .footer_y = 211, .round = true,
     .status_font = FONT_KEY_GOTHIC_18_BOLD, .label_font = FONT_KEY_GOTHIC_24_BOLD,
     .caption_font = FONT_KEY_GOTHIC_14_BOLD, .footer_font = FONT_KEY_GOTHIC_18};
 #elif defined(PBL_ROUND)
@@ -235,10 +245,9 @@ static void draw_coordinates(GContext *context, GSize size, const Layout *item) 
   int digit_h = s_value_metrics->ink_h;
   int y = item->label_y - 2 + item->label_ink_bottom;
 #if defined(PBL_PLATFORM_GABBRO)
-  // Three equal gaps: label to AZ, AZ value to EL, and EL value to the two-line footer's ink,
-  // which starts 10 px below footer_y.
+  // Three equal gaps: label to AZ, AZ value to EL, and EL value to the footer.
   int caption_gap = GABBRO_CAPTION_GAP;
-  int spare = item->footer_y + 10 - y - 2 * (CAPTION_INK_H + caption_gap + digit_h);
+  int spare = item->footer_y - y - 2 * (CAPTION_INK_H + caption_gap + digit_h);
 #else
   // Chalk has no footer; reserve the narrow bottom of its circular display.
   int bottom = item->footer_font ? item->footer_y : size.h - 18;
@@ -417,8 +426,7 @@ static const char *fit_event(const Layout *item, int room) {
 static void draw_round_event(GContext *context, GRect bounds, const Layout *item) {
   int width = bounds.size.w;
   int room = width - 120;  // the circle is narrow here: keep clear of its edge
-  int y = item->footer_y + (bounds.size.h - item->footer_y - FOOTER_TEXT_INK_H) / 2 -
-          GOTHIC_18_INK_TOP;
+  int y = item->footer_y + ROUND_FOOTER_ONE_LINE_Y - GOTHIC_18_INK_TOP;
   draw_text(context, fit_event(item, room), item->footer_font,
             GRect((width - room) / 2, y, room, 22), GTextAlignmentCenter);
 }
@@ -455,6 +463,8 @@ static void draw_footer(GContext *context, GRect bounds, const Layout *item) {
   if (!item->round) {
     draw_separator(context, width, footer_y);
     text_y = footer_text_y(bounds, item);
+  } else {
+    text_y += ROUND_FOOTER_ONE_LINE_Y - GOTHIC_18_INK_TOP;  // For a reason, which is one line.
   }
   if (s_screen->no_coordinates) {
     // A round screen shows a reason as its status icon only, except with no icon (empty Favorites).
@@ -473,7 +483,7 @@ static void draw_footer(GContext *context, GRect bounds, const Layout *item) {
   magnitude[0] = '\0';
   if (item->round) {
     // The shorter rise/set text goes on the lower line, where the circle is narrowest.
-    int line_h = 18;
+    int line_h = ROUND_FOOTER_LINE_H;
     int magnitude_w = width - 80;
     int event_w = width - 110;
     if (s_screen->magnitude[0]) {
@@ -489,9 +499,8 @@ static void draw_footer(GContext *context, GRect bounds, const Layout *item) {
 #endif
       }
     }
-    int block_h = FOOTER_TEXT_INK_H;
-    if (magnitude[0] && s_screen->event[0]) block_h += line_h;
-    int y = footer_y + (bounds.size.h - footer_y - block_h) / 2 - GOTHIC_18_INK_TOP;
+    int y = footer_y - GOTHIC_18_INK_TOP;
+    if (!magnitude[0] || !s_screen->event[0]) y += ROUND_FOOTER_ONE_LINE_Y;
     if (magnitude[0]) {
       draw_text(context, magnitude, item->footer_font,
                 GRect((width - magnitude_w) / 2, y, magnitude_w, line_h + 4),
@@ -633,7 +642,7 @@ static void draw_main(GContext *context, GRect bounds, Layout *item) {
 #ifdef LARGE_COORDINATE_LAYOUT
     // Inset the row from the narrow top of the circle. Center both elements
     // on the same axis above the catalog's visible glyphs.
-    int status_mid = 26;  // Gabbro only; the gap to the label is close to the gaps below it.
+    int status_mid = 28;  // Gabbro only; 14 px of clear space above the label's capitals.
     time_y = status_mid - STATUS_TEXT_INK_H / 2 - GOTHIC_18_INK_TOP;
     icon_y = status_mid - (icon_size - 1) / 2;
 #else
@@ -650,7 +659,8 @@ static void draw_main(GContext *context, GRect bounds, Layout *item) {
     }
   }
   // One call site, so that no frame of its own is under the label's text drawing.
-  draw_label(context, item, item->round ? 36 : 4, width - (item->round ? 72 : 8), item->round);
+  draw_label(context, item, item->round ? ROUND_LABEL_INSET : 4,
+             width - (item->round ? 2 * ROUND_LABEL_INSET : 8), item->round);
   draw_coordinates(context, bounds.size, item);
   draw_footer(context, bounds, item);
 }

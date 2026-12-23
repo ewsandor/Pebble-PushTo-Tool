@@ -162,14 +162,16 @@ off.
 All platforms distribute the space around and between the AZ/EL captions and readings using
 the visible height of the label and numeric fonts, rather than fixed row positions. On emery the label row
 is as tall as its type icon (§9.12), which is taller than the label's text.
-Gabbro instead groups each caption with its value, 4 px of ink apart, and makes three gaps equal:
-below the label, between the two groups and above the two-line footer. Its label sits low enough
-(`label_y` 43) that the label box, 188 px wide from x = 36, stays about 8 px inside the circle, and
-its status row is centered at y = 26.
+Gabbro instead spaces its groups by visible ink: each caption is 4 px above its value, and the
+gaps from the clock to the label, the label to AZ, AZ to EL and EL to the footer are equal at about
+13 to 14 px. The footer's two lines are 8 px apart, and a one-line footer (no magnitude, a
+satellite's pass, a reason) is centered in the space of two, so the readings do not move. The label
+(`label_y` 40, 186 px wide from x = 37) stays at least 6 px inside the circle; it sets the top
+margin (about 23 px above the clock, 19 px below the footer).
 With no
 footer, chalk uses an inset from the bottom to keep the readings inside the circular display.
 The clock, temperature and icons share a vertical center in the top status row. Footer text, where
-present, is vertically centered; gabbro centers the visible one- or two-line block.
+present, is vertically centered; gabbro's is placed as described above.
 
 Emery and gabbro use LECO 60 Regular at 0.1° when the widest azimuth fits, and LECO 42 otherwise,
 including at 0.01°. On other platforms the app picks the first font in the ladder whose rendered width
