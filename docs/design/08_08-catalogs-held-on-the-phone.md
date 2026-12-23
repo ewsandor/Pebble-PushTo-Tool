@@ -155,16 +155,16 @@ dropped. Tests: `test/pkjs/satellites.test.js`.
 57166 (NOAA 15, 18 and 19 are retired and not listed) and the
 geosynchronous weather satellites GOES 18 51850 and GOES 19 60133 (popular targets of amateur
 reception, and the app's examples of deep-space orbits). The user list holds up to 32 NORAD
-numbers (§10.1). The default list applies only while the stored settings hold no `satelliteIds`:
+catalog numbers (§10.1). The default list applies only while the stored settings hold no `satelliteIds`:
 the phone saves its whole settings object (the list included) when the settings page is saved, so
 a list that was ever saved keeps what it holds, even if it equals an older default list. A
-saved list gains a default satellite (such as a GOES) only by adding its NORAD number or by
+saved list gains a default satellite (such as a GOES) only by adding its NORAD catalog number or by
 clearing the field, which restores the defaults. The default names (`GOES 18`, `GOES 19`) apply
 wherever the numbers are listed.
 
-*Order.* The catalog is sorted by name, case-insensitive, then by NORAD number (`sortRows`); a
+*Order.* The catalog is sorted by name, case-insensitive, then by NORAD catalog number (`sortRows`); a
 satellite with no name yet (outside the defaults, before its first fetch) goes last, by NORAD
-number. Plain code-unit comparison, not `localeCompare`, so every phone sorts alike. The defaults
+catalog number. Plain code-unit comparison, not `localeCompare`, so every phone sorts alike. The defaults
 read AO-7, AO-73, AO-91, FO-29, GOES 18, GOES 19, Hubble, ISS, Meteor-M2 3, NOAA 20, NOAA 21,
 RS-44, SO-50, Tiangong. Blob 0 and blob 1 come from the same sorted rows, so `element_index` stays the record's
 index. Selection memory is an object index (§8.7): when a new satellite's name first arrives, or
@@ -273,7 +273,7 @@ other platforms check the negative). The emulator's phone cannot reach CelesTrak
 has a test-only settings-response hook (`{"satellitesTest": {"omm": [...], "mute": bool}}` in
 `src/pkjs/index.js`, never produced by the settings page): it enables satellites, seeds the
 satellites.js cache from the given OMM objects (ISS and Hubble fixtures, nudged per run so their
-elements blob differs from any copy an earlier run left on the watch; a bare NORAD number is a
+elements blob differs from any copy an earlier run left on the watch; a bare NORAD catalog number is a
 satellite without elements) and publishes the catalog, with no network request. The case checks, on
 the debug build (`SAT req <mask>` and `SAT <norad> age= req= el= az=` log lines): (a) with
 satellites off nothing is fetched (no CelesTrak line in the log) and Select cycles only the built-in

@@ -296,7 +296,7 @@ async function satelliteTests() {
   assert.equal(scriptPage.items['satellite-status'].visible, true);
   // Pass alerts: on by default, offered with the satellite settings, hidden with them, and sent to the watch.
   assert.equal(c.sent.find(m => 'CFG_PASS_ALERTS' in m).CFG_PASS_ALERTS, 1);
-  assert.match(JSON.stringify(opened.config), /"messageKey":"CFG_PASS_ALERTS"[^}]*Vibrate for satellite passes/);
+  assert.match(JSON.stringify(opened.config), /"messageKey":"CFG_PASS_ALERTS"[^}]*Vibrate for passes/);
   scriptPage.items['satellite-pass-alerts'] = new scriptPage.Item(true);
   scriptPage.items.SATELLITES.set(false);
   assert.equal(scriptPage.items['satellite-pass-alerts'].visible, false);
@@ -388,7 +388,7 @@ async function ngcTests() {
   assert.equal(items[at].label, 'Complete NGC/IC Catalog');
   assert.equal(items[at].description, undefined);
   assert.deepEqual(items[at + 1], {type: 'input', id: 'ngc-ids', messageKey: 'NGC_IDS',
-    label: 'NGC/IC objects', description: 'Comma separated (up to 100)',
+    label: 'NGC/IC numbers', description: 'Comma separated (up to 100)',
     attributes: {placeholder: 'NGC 7331, IC 434, NGC 891'}});
   assert.equal(items[at + 2].messageKey, 'SATELLITES');
   assert.equal(page.settings.NGC, false);
@@ -438,14 +438,15 @@ async function ngcTests() {
   assert.equal((await start(c.storage).open()).settings.NGC_IDS, '');
 
   // The page script: dependent items follow their toggle with no separators of their own, and the
-  // Satellites help text shows only while that toggle is on.
+  // Satellites help text shows only while that toggle is on. Advanced items keep separators.
   const scriptPage = fakePage([true, true, true], false);
   const styles = [];
   const classes = [];
   const help = {style: {}};
   scriptPage.items.NGC = new scriptPage.Item(false);
-  const grouped = ['ngc-ids', 'satellite-ids', 'satellite-pass-alerts', 'satellite-status'];
-  grouped.forEach(id => {
+  const grouped = ['ngc-ids', 'satellite-ids', 'satellite-pass-alerts', 'satellite-status',
+                   'min-elevation', 'flashlight-duration', 'gps-note', 'manual-latitude'];
+  grouped.concat('advanced-refraction').forEach(id => {
     scriptPage.items[id] = new scriptPage.Item('');
     scriptPage.items[id].$element = [{
       classList: {add: name => classes.push(id + ' ' + name)},
@@ -465,7 +466,7 @@ async function ngcTests() {
   assert.equal(help.style.display, '');
   scriptPage.items.SATELLITES.set(false);
   assert.equal(help.style.display, 'none');
-  assert.deepEqual(classes, grouped.map(id => id + ' joined'));
+  assert.deepEqual(classes.sort(), grouped.map(id => id + ' joined').sort());
   assert.equal(styles.length, 1);
   assert.match(styles[0].textContent, /\.joined:after\{display:none !important\}/);
 
@@ -606,13 +607,13 @@ async function main() {
   assert.match(configText, /Sonia Keys \(MIT\)/);
   assert.match(configText, /Pebble iconography, Apache-2\.0/);
   assert.match(configText, /<strong>Test catalog<\/strong><br>Source: Test source<br>Terms: CC0-1\.0/);
-  assert.match(configText, /<strong>Algorithms and code<\/strong>/);
+  assert.match(configText, /<strong>Algorithms and data<\/strong>/);
   assert.match(configText, /<strong>Catalog sources and terms<\/strong>/);
   assert.match(configText, /personal and scientific use only/);
-  assert.match(configText, /bending of light near the horizon/);
-  assert.match(configText, /Larger magnitudes are dimmer/);
+  assert.match(configText, /assumes 10°C when weather is unavailable/);
+  assert.match(configText, /Larger magnitudes are fainter/);
   assert.match(configText, /Coordinate precision/);
-  assert.match(configText, /it is shown too, for example AZ \(±0\.025\)/);
+  assert.match(configText, /larger than the last digit, e\.g\. AZ \(±0\.025\)/);
 
   const buildConfig = require('../../src/pkjs/config.js');
   for (const platform of ['basalt', 'chalk', 'diorite', 'flint']) {
@@ -821,6 +822,7 @@ async function main() {
   assert.match(keysIn('Advanced'), /CFG_REFRACTION/);
   assert.doesNotMatch(keysIn('Display'), /CFG_PRECISION|CFG_REFRACTION/);
   assert.doesNotMatch(keysIn('Display'), /CFG_USE_WEATHER/);
+  assert.match(keysIn('Display'), /CFG_ANIMATIONS[^{]*{[^{]*CFG_INVERT[^{]*$/);
   assert.match(keysIn('Location'), /USE_GPS[\s\S]*LATITUDE[\s\S]*CFG_USE_WEATHER/);
   assert.doesNotMatch(keysIn('Location'), /MANUAL/);
   const lowMemory = buildConfig({platform: 'flint', catalogCredits: TEST_CREDITS});

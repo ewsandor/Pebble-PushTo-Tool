@@ -535,28 +535,35 @@ function settingsPageScript() {
       update();
     });
 
-    // The NGC/IC and satellite items belong to their toggles: no separator lines within a group
-    // (Clay draws one above each item).
-    ['ngc-ids', 'satellite-ids', 'satellite-pass-alerts', 'satellite-status'].forEach(function(id, i) {
+    // Items that belong to the control above them: no separator line between (Clay draws one above
+    // each item). The Advanced items are unrelated settings, so they keep theirs.
+    var joined = ['last-fix-note', 'favorites-add-button', 'favorites-added', 'favorites-add-undo',
+                  'favorites-add-note'].concat(clayConfig.meta.userData.favoritesAddIds || []);
+    REVEALED_BY.forEach(function(rule) {
+      if (rule.toggle !== 'ADVANCED') joined = joined.concat(rule.ids);
+    });
+    var style = null;
+    joined.forEach(function(id) {
       var item = clayConfig.getItemById(id);
       if (!item || !item.$element) return;
       var node = item.$element[0];
-      if (i === 0) {
-        var style = node.ownerDocument.createElement('style');
+      if (!style) {
+        style = node.ownerDocument.createElement('style');
         style.textContent = '.component.joined:after{display:none !important}';
         node.ownerDocument.head.appendChild(style);
       }
       node.classList.add('joined');
     });
 
-    // The Satellites help text is shown only while the toggle is on.
-    var satellites = clayConfig.getItemByMessageKey('SATELLITES');
-    if (satellites && satellites.$element) {
-      var help = satellites.$element[0].querySelector('.description');
-      var showHelp = function() { help.style.display = satellites.get() ? '' : 'none'; };
-      satellites.on('change', showHelp);
-      showHelp();
-    }
+    // Help that matters only once the feature is on.
+    ['SATELLITES', 'CFG_FLASHLIGHT_ENABLED'].forEach(function(key) {
+      var toggle = clayConfig.getItemByMessageKey(key);
+      if (!toggle || !toggle.$element) return;
+      var help = toggle.$element[0].querySelector('.description');
+      function update() { help.style.display = toggle.get() ? '' : 'none'; }
+      toggle.on('change', update);
+      update();
+    });
 
     // At least one catalog stays on: put back the box that was just cleared.
     var catalogs = clayConfig.getItemByMessageKey('CATALOGS');

@@ -96,7 +96,7 @@ disabled by default there. The flashlight is turned off (`light_enable(false)`) 
 
   * **Internet (satellites).** Without `Internet` the phone cannot send anything out, so the
     app uses it only when the user turns on **Satellites** (emery and gabbro, §10.1). Each request
-    carries a NORAD number only, never the location. Before a fetch batch PKJS calls
+    carries a NORAD catalog number only, never the location. Before a fetch batch PKJS calls
     `Pebble.permissions.query('Internet/celestrak.org')` when the API exists: `denied` makes no
     request (the settings page says "internet access off in the Pebble app"); `granted`,
     `prompt` and a missing API attempt the request, and a network or permission failure is a

@@ -13,7 +13,8 @@ function escapeHtml(text) {
   return String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
-/* Help text that is not tied to one control, styled like a control's description. */
+/* Help text that is not tied to one control, styled like a control's description. Help is one short
+ * phrase without a full stop; messages that answer an action are sentences. */
 function note(id, text) {
   return {type: 'text', id: id,
           defaultValue: '<span class="description" style="padding:0">' + text + '</span>'};
@@ -40,9 +41,9 @@ function buildConfig(page) {
     {type: 'heading', defaultValue: 'Display'},
     {type: 'select', messageKey: 'CFG_LABEL_MODE', label: 'Object label',
      options: options([[0, 'ID'], [1, 'Name'], [2, 'ID + name']])},
-    toggle('CFG_SHOW_TIME', 'Show local time'),
-    toggle('CFG_SHOW_EVENT', 'Show next rise or set'),
-    toggle('CFG_SHOW_MAG', 'Show magnitude')
+    toggle('CFG_SHOW_TIME', 'Local time'),
+    toggle('CFG_SHOW_EVENT', 'Next rise or set'),
+    toggle('CFG_SHOW_MAG', 'Magnitude')
   ];
   // The toggle itself stays visible; the items after it are revealed by it.
   var advancedItems = [
@@ -52,29 +53,29 @@ function buildConfig(page) {
     advancedItems.push({
       type: 'select', id: 'advanced-precision', messageKey: 'CFG_PRECISION',
       label: 'Coordinate precision',
-      description: 'Digits shown for AZ and EL. When the estimated error is larger than the last ' +
-        'digit, it is shown too, for example AZ (±0.025).',
+      description: 'Estimated error is added when it is larger than the last digit, ' +
+        'e.g. AZ (±0.025)',
       options: options([[0, '0.1 degrees'], [1, '0.01 degrees']])
     });
   }
   advancedItems.push({
     type: 'toggle', id: 'advanced-refraction', messageKey: 'CFG_REFRACTION',
     label: 'Atmospheric refraction',
-    description: 'Corrects elevation for the bending of light near the horizon. Uses the local ' +
-      'weather temperature when available, otherwise 10°C.'
+    description: 'Corrects elevation near the horizon using the local weather temperature ' +
+      '(assumes 10°C when weather is unavailable)'
   });
   advancedItems.push({
     type: 'toggle', id: 'advanced-filter-lists', messageKey: 'CFG_FILTER_LISTS',
     label: 'Apply filters to Favorites',
-    description: 'Off: every favorite is shown while cycling. On: Favorites follows the ' +
-      'elevation and magnitude filters like the other catalogs.'
+    description: 'Elevation and magnitude filters also apply to Favorites'
   });
   displayItems.push(
-    toggle('CFG_BANNER', 'Show object banner'),
+    toggle('CFG_BANNER', 'Object banner'),
+    // Every target platform has room for screen transitions.
+    toggle('CFG_ANIMATIONS', 'Animations'),
+    // Last: the only one that is off by default.
     toggle('CFG_INVERT', 'Invert colors')
   );
-  // Every target platform has room for screen transitions.
-  displayItems.push(toggle('CFG_ANIMATIONS', 'Animations'));
   var config = [{type: 'heading', defaultValue: appName}];
   if (page.notice) config.push({type: 'text', defaultValue: page.notice});
   var catalogs = page.catalogCredits || [];
@@ -88,7 +89,7 @@ function buildConfig(page) {
   if (page.ngc) {
     catalogItems.push(
       toggle('NGC', 'Complete NGC/IC Catalog'),
-      {type: 'input', id: 'ngc-ids', messageKey: 'NGC_IDS', label: 'NGC/IC objects',
+      {type: 'input', id: 'ngc-ids', messageKey: 'NGC_IDS', label: 'NGC/IC numbers',
        description: 'Comma separated (up to 100)',
        attributes: {placeholder: 'NGC 7331, IC 434, NGC 891'}}
     );
@@ -96,14 +97,14 @@ function buildConfig(page) {
   if (page.satellites) {
     catalogItems.push(
       toggle('SATELLITES', 'Satellites',
-             'Orbital elements are downloaded from CelesTrak.'),
+             'Orbital elements are downloaded from CelesTrak'),
       {type: 'input', id: 'satellite-ids', messageKey: 'SATELLITE_IDS',
-       label: 'NORAD numbers',
-       description: 'Comma-separated, up to 32. Invalid entries are ignored; with none valid, the ' +
-                      'default list is restored.'},
+       label: 'NORAD catalog numbers',
+       description: 'Comma separated (up to 32)',
+       attributes: {placeholder: 'Empty restores the default list'}},
       {type: 'toggle', id: 'satellite-pass-alerts', messageKey: 'CFG_PASS_ALERTS',
-       label: 'Vibrate for satellite passes',
-       description: '5 minutes and 1 minute before AOS, at AOS, and at the peak elevation.'},
+       label: 'Vibrate for passes',
+       description: '5 minutes and 1 minute before AOS, at AOS and at peak elevation'},
       {type: 'text', id: 'satellite-status', defaultValue:
        '<span class="description" style="padding:0">' +
        (page.satellites.status || []).map(escapeHtml).join('<br>') + '</span>'}
@@ -121,7 +122,7 @@ function buildConfig(page) {
       options: favorites.map(escapeHtml), defaultValue: favorites.map(function() { return true; })
     });
   } else {
-    favoritesItems.push(note('favorites-empty', 'Hold Up on the watch to add the selected object.'));
+    favoritesItems.push(note('favorites-empty', 'Hold Up on the watch to add the selected object'));
   }
   // Clay escapes option labels itself (a select's label is raw HTML, so that one is escaped here).
   var addCatalogs = page.favoritesAdd || [];
@@ -161,12 +162,12 @@ function buildConfig(page) {
     {type: 'section', items: favoritesItems},
     {type: 'section', items: [
       {type: 'heading', defaultValue: 'Filters'},
-      toggle('CFG_MIN_ELEV_ENABLED', 'Skip objects below elevation'),
+      toggle('CFG_MIN_ELEV_ENABLED', 'Filter by elevation'),
       {type: 'slider', id: 'min-elevation', messageKey: 'CFG_MIN_ELEV', label: 'Minimum elevation (degrees)',
        min: -10, max: 60, step: 1},
-      toggle('CFG_MAX_MAG_ENABLED', 'Limit faintest magnitude'),
-      {type: 'slider', id: 'max-magnitude', messageKey: 'CFG_MAX_MAG', label: 'Faintest magnitude',
-       description: 'Larger magnitudes are dimmer.',
+      toggle('CFG_MAX_MAG_ENABLED', 'Filter by magnitude'),
+      {type: 'slider', id: 'max-magnitude', messageKey: 'CFG_MAX_MAG', label: 'Limiting magnitude',
+       description: 'Larger magnitudes are fainter',
        min: -2, max: 15, step: 1}
     ]},
     {type: 'section', items: displayItems},
@@ -175,26 +176,26 @@ function buildConfig(page) {
       {type: 'toggle', messageKey: 'CFG_TINT', label: 'Red backlight',
        capabilities: ['PLATFORM_EMERY']},
       toggle('CFG_FLASHLIGHT_ENABLED', 'Flashlight',
-             'Hold Select to toggle the flashlight on and off.'),
-      {type: 'select', id: 'flashlight-duration', messageKey: 'CFG_FLASHLIGHT_MIN', label: 'Flashlight duration',
+             'Hold Select on the watch to turn on or off'),
+      {type: 'select', id: 'flashlight-duration', messageKey: 'CFG_FLASHLIGHT_MIN', label: 'Duration',
        options: options([[1, '1 minute'], [2, '2 minutes'], [5, '5 minutes'], [10, '10 minutes']])}
     ]},
     {type: 'section', items: [
       {type: 'heading', defaultValue: 'Location'},
       toggle('USE_GPS', 'Use phone GPS'),
-      note('gps-note', 'Hold Down to refresh location.'),
+      note('gps-note', 'Updates at launch and every hour. Only if you have moved or accuracy is ' +
+                       'poor, hold Down on the watch to refresh sooner'),
       {type: 'input', id: 'manual-latitude', messageKey: 'LATITUDE', label: 'Latitude (degrees, +N)',
        attributes: {type: 'number', min: -90, max: 90, step: 'any'}},
       {type: 'input', id: 'manual-longitude', messageKey: 'LONGITUDE', label: 'Longitude (degrees, +E)',
        attributes: {type: 'number', min: -180, max: 180, step: 'any'}},
       {type: 'input', id: 'manual-elevation', messageKey: 'ELEVATION', label: 'Elevation (meters)',
-       description: 'Also sets the air pressure used for refraction.',
+       description: 'Also sets the air pressure used for refraction',
        attributes: {type: 'number', min: -500, max: 12000, step: 1}},
       {type: 'button', id: 'last-fix', defaultValue: 'Use last phone GPS fix'},
       note('last-fix-note', 'That fix has no altitude; elevation was not changed.'),
       toggle('CFG_USE_WEATHER', 'Use local weather',
-             'Shows the local temperature in the status bar and corrects for atmospheric ' +
-             'refraction. Requires Pebble plugins.')
+             'Temperature in the status bar and for refraction (requires Pebble plugins)')
     ]},
     {type: 'section', items: [{type: 'heading', defaultValue: 'Advanced'}].concat(advancedItems)},
     {type: 'submit', defaultValue: 'Save'},
@@ -203,7 +204,7 @@ function buildConfig(page) {
       {type: 'text', defaultValue:
        '<strong>' + appName + ' ' + escapeHtml(appVersion) +
        '</strong><hr><br>' +
-       '<strong>Algorithms and code</strong><br>' +
+       '<strong>Algorithms and data</strong><br>' +
        '&bull; J. Meeus, Astronomical Algorithms.<br>' +
        '&bull; VSOP87, Bretagnon &amp; Francou / IMCCE.<br>' +
        '&bull; NASA/JPL Horizons and SBDB.<br>' +

@@ -199,7 +199,7 @@ function layout() {
   // Heading, Sort by, then the note (no add controls without catalogs to add from).
   assert.equal(emptySection.length, 3);
   assert.equal(emptySection[2].type, 'text');
-  assert.match(emptySection[2].defaultValue, /Hold Up on the watch to add the selected object\./);
+  assert.match(emptySection[2].defaultValue, /Hold Up on the watch to add the selected object/);
   assert.ok(!emptySection.some(item => item.messageKey === 'FAVORITES'));
   // Without any page data the page is the same as with an empty list.
   assert.deepEqual(sections(buildConfig({platform: 'emery'}))[1].items.length, 3);
@@ -349,7 +349,7 @@ async function clayPage() {
   assert.equal(c.storage[KEY], '[]');
   const emptyPage = await c.open();
   assert.doesNotMatch(JSON.stringify(emptyPage.config), /"FAVORITES"/);
-  assert.match(JSON.stringify(emptyPage.config), /Hold Up on the watch to add the selected object\./);
+  assert.match(JSON.stringify(emptyPage.config), /Hold Up on the watch to add the selected object/);
   // The page opens with no favorites at all, and saves other settings.
   const fresh = companion({});
   assert.ok(await fresh.open());

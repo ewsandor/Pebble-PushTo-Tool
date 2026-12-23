@@ -80,7 +80,7 @@ Where the implementation differs from the approved intent, the Status column rec
 | UX-5 | Option to dim the backlight | 🔮 future; no SDK brightness control | §3.3, §15 |
 | UX-6 | Down = next object, Up = previous object, Select = next catalog | ✅ | §9.9 |
 | UX-7 | On a change of object or catalog, briefly show the catalog title and the selected object's ID and name in large text (can be turned off) | ✅ | §9.3 |
-| UX-8 | Filters set on the phone: minimum elevation and faintest magnitude | ✅ | §8.6 |
+| UX-8 | Filters set on the phone: minimum elevation and limiting magnitude | ✅ | §8.6 |
 | UX-9 | Configure the app in the Pebble mobile app, with an "Advanced" section | ⚠️ implemented with Clay and an explicit Save action, not a bundled `configPage` | §3.5, §10.1 |
 | UX-10 | en_US by default; use a localization mechanism | ⚠️ English string lookup exists; SDK locale-framework integration and additional locales are not implemented | §11 |
 | UX-11 | Long-press Select toggles a configurable timed flashlight (1, 2, 5 or 10 min; default 5 min). Enabled by default on emery, disabled elsewhere | ✅ white light on non-emery models | §6.8, §9.9 |

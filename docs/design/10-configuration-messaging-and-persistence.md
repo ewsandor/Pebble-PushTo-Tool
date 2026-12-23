@@ -15,32 +15,32 @@ the manual location) stay in `localStorage`; the C app also persists watch-relev
 |---|---|---|---|
 | **Catalogs** (first section) | Enabled catalogs: one checkbox per catalog, in pack order, labelled with its title. Unchecked catalogs are skipped by Select. At least one stays checked: the page script restores the last box and shows a note, PKJS ignores a submission that hides every catalog, and the watch ignores such a list. Phone key `CATALOGS` (an array of booleans, not a watch key) | checkbox group | per catalog: its `# default:` header (§8.2); RASC Finest NGC, Caldwell and IAU Constellations are off |
 | | Complete NGC/IC Catalog (emery and gabbro only; phone-only key `NGC`, stored as `ngc`; reveals the item below) | toggle | **off** |
-| | NGC/IC objects (phone-only key `NGC_IDS`, stored as `ngcIds`, the normalized list such as `NGC 7331`; "Comma separated (up to 100)", placeholder "NGC 7331, IC 434, NGC 891"; no separator line under the toggle; hidden while off; §8.8) | text | empty |
-| | Satellites (emery and gabbro only; phone-only key `SATELLITES`; "Orbital elements are downloaded from CelesTrak.", shown only while on; reveals the two items below) | toggle | **off** |
-| | NORAD numbers (phone-only key `SATELLITE_IDS`; comma-separated, up to 32; invalid entries are ignored and nothing valid restores the default list; hidden while off) | text | 25544, 48274, 20580, 7530, 24278, 27607, 39444, 44909, 43017, 43013, 54234, 57166, 51850, 60133 |
-| | Vibrate for satellite passes (`CFG_PASS_ALERTS`; emery and gabbro only; hidden while Satellites is off; the watch alerts only for the shown satellite and not in Quiet Time, §7.12) | toggle | **on** |
-| | (status, hidden while off) one line per satellite, `name (NORAD): ` then the element age (`5h old` up to 48 h, then `2.3d old`), "not found", "not fetched yet" or "internet access off in the Pebble app" | text | — |
-| **Filters** | Skip objects below elevation | toggle + slider −10…60° (slider hidden while off) | **on, 0° (horizon)** |
-| | Limit faintest magnitude | toggle + "Faintest magnitude" slider −2…15 (slider hidden while off; its hint says larger magnitudes are dimmer) | off (8) |
+| | NGC/IC numbers (phone-only key `NGC_IDS`, stored as `ngcIds`, the normalized list such as `NGC 7331`; "Comma separated (up to 100)", placeholder "NGC 7331, IC 434, NGC 891"; no separator line under the toggle; hidden while off; §8.8) | text | empty |
+| | Satellites (emery and gabbro only; phone-only key `SATELLITES`; "Orbital elements are downloaded from CelesTrak", shown only while on; reveals the two items below) | toggle | **off** |
+| | NORAD catalog numbers (phone-only key `SATELLITE_IDS`; "Comma separated (up to 32)", placeholder "Empty restores the default list"; invalid entries are ignored and nothing valid restores the default list; hidden while off) | text | 25544, 48274, 20580, 7530, 24278, 27607, 39444, 44909, 43017, 43013, 54234, 57166, 51850, 60133 |
+| | Vibrate for passes (`CFG_PASS_ALERTS`; emery and gabbro only; hidden while Satellites is off; the watch alerts only for the shown satellite and not in Quiet Time, §7.12) | toggle | **on** |
+| | (status, hidden while off) one line per satellite, `name (NORAD): ` then the element age (`5h old` up to 48 h, then `2.3d old`), "not found", "not downloaded yet" or "internet access off in the Pebble app"; the single line "Orbital elements not downloaded yet" while every satellite is waiting | text | — |
+| **Filters** | Filter by elevation | toggle + slider −10…60° (slider hidden while off) | **on, 0° (horizon)** |
+| | Filter by magnitude | toggle + "Limiting magnitude" slider −2…15 (slider hidden while off; its hint says larger magnitudes are fainter) | off (8) |
 | **Display** | Object label | select: ID / Name / ID + Name | ID + Name |
-| | Show local time | toggle | on |
-| | Show next rise or set | toggle | on |
-| | Show magnitude | toggle | on |
-| | Show object banner | toggle | on |
-| | Invert colors | toggle (off: black on white, on: white on black) | off |
+| | Local time | toggle | on |
+| | Next rise or set | toggle | on |
+| | Magnitude | toggle | on |
+| | Object banner | toggle | on |
 | | Animations (`CFG_ANIMATIONS`; screen transitions) | toggle | on |
+| | Invert colors (last: the only one off by default) | toggle (off: black on white, on: white on black) | off |
 | **Backlight** | Red backlight (tint; emery only, hidden on other models; off uses the system color) | toggle | on |
-| | Flashlight ("Hold Select to toggle the flashlight on and off.") | toggle | **on (emery) / off (others)** |
-| | Flashlight duration (long-press Select again to turn off early; hidden while the flashlight is off) | select: 1 / 2 / 5 / 10 min | 5 min |
+| | Flashlight ("Hold Select on the watch to turn on or off", shown only while on) | toggle | **on (emery) / off (others)** |
+| | Duration (long-press Select again to turn off early; hidden while the flashlight is off) | select: 1 / 2 / 5 / 10 min | 5 min |
 | **Location** | Use phone GPS (phone-only key `USE_GPS`, the stored `manual` flag inverted; off reveals the four items below and hides the GPS note) | toggle | **on** |
-| | (help text, GPS only) "Hold Down to refresh location." | text | — |
+| | (help text, GPS only) "Updates at launch and every hour. Only if you have moved or accuracy is poor, hold Down on the watch to refresh sooner" | text | — |
 | | Latitude (degrees, +N; −90…90) | number | **51.4778** |
 | | Longitude (degrees, +E; −180…180) | number | **−0.0015** |
 | | Elevation (meters; −500…12000; also sets the air pressure used for refraction) | number | **46** |
 | | "Use last phone GPS fix" | button: asks PKJS for its last fix and fills the three fields | — |
 | | (note, shown only after copying a fix without altitude, until GPS is turned on) "That fix has no altitude; elevation was not changed." | text | — |
 | | Use local weather (temperature in the status bar, also used for refraction; here because it shares the Location permission) | toggle (on in the phone settings; the watch's own default, before it first receives settings, is off). Requires the weather plugin and an available Location permission; denied permission, unavailable or expired data falls back to 10°C for refraction, and the settings page warns when Location is denied. Uses the current location in GPS mode, else the saved weather location nearest the observer within 50 km; none in range clears the weather (§7.7). | on |
-| **Favorites** (second section, after Catalogs) | One checkbox per favorite, in the order added, labelled `<object ID> <name> (<catalog short title>)` (the name is left out when it equals the ID) and all checked: unchecking one and saving removes it (§8.9). Empty list: the text "Hold Up on the watch to add the selected object." If the list is longer than the watch's limit: "This watch shows only the first <limit> favorites." Phone key `FAVORITES` (an array of booleans, not a watch key) | checkbox group | the phone's list |
+| **Favorites** (second section, after Catalogs) | One checkbox per favorite, in the order added, labelled `<object ID> <name> (<catalog short title>)` (the name is left out when it equals the ID) and all checked: unchecking one and saving removes it (§8.9). Empty list: the text "Hold Up on the watch to add the selected object" If the list is longer than the watch's limit: "This watch shows only the first <limit> favorites." Phone key `FAVORITES` (an array of booleans, not a watch key) | checkbox group | the phone's list |
 | **Advanced** | Show advanced settings (phone-only key `ADVANCED`; reveals the items below, so the section starts collapsed) | toggle | off |
 | | Coordinate precision (the number of decimals shown; when the estimated error is larger than the last digit, it is shown next to AZ or EL, e.g. `AZ (±0.025)`; omitted on the 64 KB platforms, which use 0.1°) | select: 0.1° / 0.01° | 0.1° |
 | | Atmospheric refraction | toggle | on |
@@ -54,9 +54,11 @@ hides dependent items by id, following the `REVEALED_BY` table (toggle message k
 whether they show while it is on or off; `{toggle: 'SATELLITES', ids: ['satellite-ids', 'satellite-pass-alerts', 'satellite-status']}`
 is the satellite entry and `{toggle: 'NGC', ids: ['ngc-ids']}` the NGC/IC one), with `item.show()` and `item.hide()` after the page is built and whenever
 a toggle changes. Hidden items remain in the page, so Clay still serializes and saves their
-values. The script also hides the Satellites toggle's own description while it is off, and the
-separator lines above the NGC/IC input and the three satellite items, so each toggle and its
-items read as one group. The three satellite items exist only for a watch in `SATELLITE_PLATFORMS`
+values. The script also hides the Satellites and Flashlight toggles' own descriptions while they are off.
+It removes the separator lines above every item in `REVEALED_BY` and above the add-a-favorite
+controls, so a control and its dependent items read as one group; the Advanced items are unrelated
+settings and keep theirs. Help text is one short phrase without a full stop.
+The three satellite items exist only for a watch in `SATELLITE_PLATFORMS`
 (`src/pkjs/index.js`); the status text is built when the page opens, which also starts a fetch of
 due elements (§8.8).
 
@@ -96,7 +98,7 @@ successful phone GPS fix is also cached in `localStorage` for the "Use last phon
 | phone → watch (settings page via PKJS) | `CFG_*` | ints | One per watch-relevant setting in §10.1 (including `CFG_FLASHLIGHT_ENABLED`, `CFG_FLASHLIGHT_MIN`) |
 | | `CFG_HIDDEN_CATALOGS` | byte array | Catalogs hidden from Select: up to 16 little-endian uint16 catalog IDs (§8.7); ID 0 is ignored, and PKJS sends `[0, 0]` alone when nothing is hidden, because a phone may drop an empty array. A catalog not listed is shown |
 | | `CFG_FILTER_LISTS` | uint8 | 0/1, "Apply filters to Favorites" (§8.6) |
-| | `CFG_PASS_ALERTS` | uint8 | 0/1, "Vibrate for satellite passes" (§7.12); default 1 |
+| | `CFG_PASS_ALERTS` | uint8 | 0/1, "Vibrate for passes" (§7.12); default 1 |
 | phone → watch (catalogs, §8.8; emery and gabbro only: the phone sends none to other watches, which ignore them) | `CAT_DIRECTORY` | byte array | Up to 8 phone catalogs: `[count]` and 44-byte entries |
 | | `CAT_BEGIN`, `CAT_CHUNK`, `CAT_END` | byte array | Start, 128-byte data chunks, and end of one blob transfer |
 | | `CAT_DELETE` | byte array | `[id u16]`: remove the cached copy |

@@ -29,8 +29,8 @@ See [limitations](#limitations-and-open-issues) before using it.
   catalog. The phone app holds the whole catalog.
 - Satellites (Pebble Time 2 and Round 2 only, off by default): when turned on in
   the phone settings, the phone downloads orbital elements for a list of NORAD
-  numbers from [CelesTrak](https://celestrak.org) and sends them to the watch.
-  This needs the optional Internet permission; only the NORAD numbers are sent.
+  catalog numbers from [CelesTrak](https://celestrak.org) and sends them to the watch.
+  This needs the optional Internet permission; only the NORAD catalog numbers are sent.
   The watch holds the elements and shows the live altitude and azimuth, or why
   there is none (elements missing or needing refresh). Deep-space satellites
   (period of 225 minutes or more: geosynchronous, GPS and navigation, Molniya)
@@ -41,7 +41,7 @@ See [limitations](#limitations-and-open-issues) before using it.
   LOS) and shows the pass's peak elevation on the right ("Peak elevation 67°", or
   "Peak EL 67°" where space is short). The watch vibrates 5 minutes and 1 minute
   before the AOS (short), at the AOS (long), and at the peak of the pass (a
-  subtle double pulse), unless Quiet Time is on or "Vibrate for satellite
+  subtle double pulse), unless Quiet Time is on or "Vibrate for
   passes" is off in the settings.
 - Phone GPS at startup and hourly, with manual coordinates as an alternative and
   a persisted last fix. Astronomy calculations run on the watch without phone
