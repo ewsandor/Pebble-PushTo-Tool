@@ -881,7 +881,7 @@ async function main() {
   assert.equal(clayPage.items['last-fix-note'].visible, false);
   assert.equal(clayPage.items['last-fix'].disabled, true);
 
-  // Copying a fix without altitude keeps the elevation and shows a note until GPS is back on.
+  // Copying a fix without a height keeps the elevation and shows a note until GPS is back on.
   const fixPage = fakePage([true, true, true], false);
   fixPage.config.meta.userData.lastFix = {latitude: 1.5, longitude: 2.5, elevation: 0,
                                           altitudeKnown: false};

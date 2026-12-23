@@ -35,7 +35,7 @@ typedef struct {
 
 typedef struct {
   double azimuth_deg;
-  double elevation_deg;
+  double altitude_deg;
   bool azimuth_defined;
 } AstroHorizontal;
 
@@ -88,6 +88,6 @@ bool astro_fixed_apparent(double jd_tt, double ra_deg, double dec_deg,
 bool astro_horizontal(double jd_utc, const AstroObserver *observer,
                       const AstroEquatorial *position, bool refraction,
                       double temperature_c, AstroHorizontal *horizontal);
-// Refraction in degrees at 10 C and 1010 hPa for the true (airless) elevation h_deg:
+// Refraction in degrees at 10 C and 1010 hPa for the true (airless) altitude h_deg:
 // Saemundsson's formula, Meeus equation 16.4.
 double astro_refraction_deg(double h_deg);

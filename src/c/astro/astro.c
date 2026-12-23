@@ -232,12 +232,12 @@ bool astro_horizontal(double jd_utc, const AstroObserver *observer,
                                           astro_cos(dec) * astro_sin(phi) * astro_cos(hour_angle)));
   horizontal->azimuth_defined = astro_fabs(altitude / ASTRO_DEG) <= 89.99;
   horizontal->azimuth_deg = azimuth / ASTRO_DEG;
-  horizontal->elevation_deg = altitude / ASTRO_DEG;
-  if (refraction && horizontal->elevation_deg > -1.0) {
+  horizontal->altitude_deg = altitude / ASTRO_DEG;
+  if (refraction && horizontal->altitude_deg > -1.0) {
     // Saemundsson/Meeus chapter 16, pressure from the standard atmosphere.
     double pressure =
         1013.25 * astro_exp(5.25588 * astro_log(1.0 - 2.25577e-5 * observer->elevation_m));
-    horizontal->elevation_deg += astro_refraction_deg(horizontal->elevation_deg) *
+    horizontal->altitude_deg += astro_refraction_deg(horizontal->altitude_deg) *
                                  (pressure / 1010.0) * (283.0 / (273.0 + temperature_c));
   }
   return true;

@@ -54,9 +54,9 @@ typedef struct {
     struct {  // main screen (banner false)
       char label[100];
       char azimuth[24];
-      char elevation[24];
+      char altitude[24];
       // The estimated error, such as "(±0.025)", when it exceeds half the last digit; else empty.
-      char az_marker[12], el_marker[12];
+      char az_marker[12], alt_marker[12];
       char event[32];
 #if defined(ASTRO_SATELLITES)
       // Shorter forms of `event`, longest first, for when it does not fit; empty for none (the
@@ -65,6 +65,8 @@ typedef struct {
       // True when `magnitude` holds a satellite pass's maximum elevation ("67°"): the right-hand
       // text is then "max 67°", not "Mag ..." (satellites have no magnitude).
       bool magnitude_is_max;
+      // The target is a satellite: the second caption reads EL, not ALT.
+      bool satellite;
 #endif
       char magnitude[16];
     };

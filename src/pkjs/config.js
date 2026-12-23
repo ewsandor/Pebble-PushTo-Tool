@@ -67,13 +67,13 @@ function buildConfig(page) {
   advancedItems.push({
     type: 'toggle', id: 'advanced-refraction', messageKey: 'CFG_REFRACTION',
     label: 'Atmospheric refraction',
-    description: 'Corrects elevation near the horizon using local temperature ' +
+    description: 'Corrects altitude near the horizon using local temperature ' +
       '(assumes 10°C when weather is unavailable)'
   });
   advancedItems.push({
     type: 'toggle', id: 'advanced-filter-lists', messageKey: 'CFG_FILTER_LISTS',
     label: 'Apply filters to Favorites',
-    description: 'Elevation and magnitude filters also apply to Favorites'
+    description: 'Altitude and magnitude filters also apply to Favorites'
   });
   displayItems.push(
     toggle('CFG_BANNER', 'Object banner'),
@@ -169,8 +169,8 @@ function buildConfig(page) {
     {type: 'section', items: favoritesItems},
     {type: 'section', items: [
       {type: 'heading', defaultValue: 'Filters'},
-      toggle('CFG_MIN_ELEV_ENABLED', 'Filter by elevation'),
-      {type: 'slider', id: 'min-elevation', messageKey: 'CFG_MIN_ELEV', label: 'Minimum elevation (degrees)',
+      toggle('CFG_MIN_ELEV_ENABLED', 'Filter by altitude'),
+      {type: 'slider', id: 'min-elevation', messageKey: 'CFG_MIN_ELEV', label: 'Minimum altitude (degrees)',
        min: -10, max: 60, step: 1},
       toggle('CFG_MAX_MAG_ENABLED', 'Filter by magnitude'),
       {type: 'slider', id: 'max-magnitude', messageKey: 'CFG_MAX_MAG', label: 'Limiting magnitude',
@@ -200,7 +200,7 @@ function buildConfig(page) {
        description: 'Also sets the air pressure used for refraction',
        attributes: {type: 'number', min: -500, max: 12000, step: 1}},
       {type: 'button', id: 'last-fix', defaultValue: 'Use last phone GPS fix'},
-      note('last-fix-note', 'That fix has no altitude; elevation was not changed.'),
+      note('last-fix-note', 'That fix has no height; elevation was not changed.'),
       toggle('CFG_USE_WEATHER', 'Use local weather',
              (smallRound ? 'Temperature for refraction' :
                'Temperature in the status bar and for refraction') + ' (requires Pebble plugins)')

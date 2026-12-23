@@ -123,7 +123,7 @@ message strings. Debug builds pass an empty file name and line 0, which saves on
 `.text` because each call still passes a file-name pointer and a line number; the 64 KB debug builds
 pass the `ASTRO_ERROR` marker as that file name instead of prefixing every error message (§5.5),
 which saves about 1 KB. The label, azimuth and
-elevation live in the main-screen side of the `ScreenState` union (§9.3), so each of the three
+altitude live in the main-screen side of the `ScreenState` union (§9.3), so each of the three
 snapshot buffers is 288 B and the status reason is a pointer. Shared helpers have one home each:
 `src/c/util/bytes.h` (little-endian readers), `util/timer.h` (`cancel_timer`), `util/format.[ch]`
 (fixed-point formatting), `services/persist_keys.h` and the `LocationError` codes in `location.h`.
@@ -177,7 +177,7 @@ Measures that keep frames small on paths under or near the resource reads:
 - The term loop is in the `noinline` `vsop_batch` (48 B), which runs between reads, not under them;
   `vsop` is 224 B with a 96 B read buffer; `f32` is a `noinline` 8 B leaf (saves 48 B of `.text`
   against inlining).
-- `step_may_be_slow`, `init`, the horizontal-coordinate, elevation-filter and fixed-object helpers
+- `step_may_be_slow`, `init`, the horizontal-coordinate, altitude-filter and fixed-object helpers
   are `noinline`, so their locals are not live during the reads. The draw scratch buffers in
   `main_window.c` are static.
 - Catalog navigation uses shared scratch storage for its candidate and search result.

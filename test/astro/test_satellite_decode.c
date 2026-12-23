@@ -75,8 +75,8 @@ static void encode(uint8_t record[40]) {
 static double separation_deg(const AstroHorizontal *a, const AstroHorizontal *b) {
   double dz = a->azimuth_deg - b->azimuth_deg;
   dz -= 360.0 * floor((dz + 180.0) / 360.0);
-  double de = a->elevation_deg - b->elevation_deg;
-  double c = cos(a->elevation_deg * ASTRO_DEG);
+  double de = a->altitude_deg - b->altitude_deg;
+  double c = cos(a->altitude_deg * ASTRO_DEG);
   return sqrt(de * de + dz * dz * c * c);
 }
 

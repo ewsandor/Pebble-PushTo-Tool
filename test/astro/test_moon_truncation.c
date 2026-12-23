@@ -53,8 +53,8 @@ static double clamp_unit(double value) {
 }
 
 static double horizontal_separation(AstroHorizontal a, AstroHorizontal b) {
-  double altitude_a = a.elevation_deg * ASTRO_DEG;
-  double altitude_b = b.elevation_deg * ASTRO_DEG;
+  double altitude_a = a.altitude_deg * ASTRO_DEG;
+  double altitude_b = b.altitude_deg * ASTRO_DEG;
   double azimuth_delta = remainder(a.azimuth_deg - b.azimuth_deg, 360) * ASTRO_DEG;
   double cosine = sin(altitude_a) * sin(altitude_b) +
     cos(altitude_a) * cos(altitude_b) * cos(azimuth_delta);
@@ -168,9 +168,9 @@ int main(int argc, char **argv) {
       assert(astro_horizontal(jd, &observers[i], &full_moon.equatorial, false, 10,
                               &full_horizontal));
       record_error(&topocentric, horizontal_separation(short_horizontal, full_horizontal));
-      record_error(&altitude, short_horizontal.elevation_deg - full_horizontal.elevation_deg);
+      record_error(&altitude, short_horizontal.altitude_deg - full_horizontal.altitude_deg);
       if (short_horizontal.azimuth_defined && full_horizontal.azimuth_defined &&
-          short_horizontal.elevation_deg < 89 && full_horizontal.elevation_deg < 89) {
+          short_horizontal.altitude_deg < 89 && full_horizontal.altitude_deg < 89) {
         record_error(&azimuth, remainder(short_horizontal.azimuth_deg -
                                          full_horizontal.azimuth_deg, 360));
       }

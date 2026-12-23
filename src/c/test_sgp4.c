@@ -77,7 +77,7 @@ __attribute__((noinline)) void test_sgp4_tick(void) {
     return;
   }
   char alt[12], az[12];
-  format_fixed(alt, sizeof alt, horizontal.elevation_deg, 3);  // APP_LOG has no %f
+  format_fixed(alt, sizeof alt, horizontal.altitude_deg, 3);  // APP_LOG has no %f
   format_fixed(az, sizeof az, horizontal.azimuth_deg, 3);
   APP_LOG(APP_LOG_LEVEL_INFO,
           "SGP4 test: %d calls in %d ms (%d us/call), t=%d min, r=%d km, alt %s az %s",

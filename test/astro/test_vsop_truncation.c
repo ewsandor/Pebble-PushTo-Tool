@@ -84,8 +84,8 @@ static double prv_apparent_separation(AstroEquatorial a, AstroEquatorial b) {
 }
 
 static double prv_horizontal_separation(AstroHorizontal a, AstroHorizontal b) {
-  double altitude_a = a.elevation_deg * ASTRO_DEG;
-  double altitude_b = b.elevation_deg * ASTRO_DEG;
+  double altitude_a = a.altitude_deg * ASTRO_DEG;
+  double altitude_b = b.altitude_deg * ASTRO_DEG;
   double azimuth_delta = remainder(a.azimuth_deg - b.azimuth_deg, 360) * ASTRO_DEG;
   double cosine = sin(altitude_a) * sin(altitude_b) +
     cos(altitude_a) * cos(altitude_b) * cos(azimuth_delta);

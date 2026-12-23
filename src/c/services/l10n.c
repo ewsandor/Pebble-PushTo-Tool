@@ -4,6 +4,7 @@ const char *l10n(StringId id) {
   static const char *const english[STR_COUNT] = {
     [STR_AZ] = "AZ",
     [STR_EL] = "EL",
+    [STR_ALT] = "ALT",
     [STR_RISE] = "Rise",
     [STR_SET] = "Set",
     [STR_CIRCUMPOLAR] = "Circumpolar",
@@ -14,7 +15,7 @@ const char *l10n(StringId id) {
     [STR_NO_MATCHES] = "No objects match filters",
     [STR_OBJECTS_FILTERED] = "Some catalog objects were filtered. Adjust filters in the Pebble app."
                              "\n\nScroll to continue.",
-    [STR_FILTER_NEEDS_LOCATION] = "Elevation filter needs location",
+    [STR_FILTER_NEEDS_LOCATION] = "Altitude filter needs location",
     [STR_UPDATING_LOCATION] = "Updating location...",
     [STR_FLASHLIGHT_ON] = "Flashlight on",
     [STR_FLASHLIGHT_OFF] = "Flashlight off",

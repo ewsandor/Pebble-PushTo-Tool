@@ -304,7 +304,7 @@ static void sky_test(void) {
     if (!astro_horizontal(jd, &o, &eq, false, 10.0, &h)) continue;  // inside the earth
     double alt, az;
     direct_sky(jd, r, &o, &alt, &az);
-    worst_alt = fmax(worst_alt, fabs(h.elevation_deg - alt));
+    worst_alt = fmax(worst_alt, fabs(h.altitude_deg - alt));
     if (h.azimuth_defined && alt < 89.0 && alt > -89.0) {
       double d = fabs(h.azimuth_deg - az);
       if (d > 180) d = 360 - d;

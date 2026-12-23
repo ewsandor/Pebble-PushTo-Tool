@@ -36,7 +36,7 @@ sequenceDiagram
     end
     M->>L: location_process_message - persist fix, next request in 60 min
     L->>M: location changed callback
-    M->>UI: render live Az/El
+    M->>UI: render live Az/Alt
 ```
 
 ## 6.2 Adaptive refresh timer and minute tick
@@ -61,11 +61,11 @@ sequenceDiagram
         E->>E: cache current position and keep per-object solar cache
     end
     C->>A: sidereal time, topocentric parallax, horizontal coordinates, refraction
-    A-->>C: Az/El
+    A-->>C: Az/Alt
     opt rise/set due - object/location/settings change or 10-minute refresh
         C->>A: astro_next_event, moving bodies use timer-sliced sampling if needed
     end
-    A-->>C: Az/El and next event
+    A-->>C: Az/Alt and next event
     C->>UI: ui_update - redraw custom canvas
     C->>C: schedule next refresh timer
 ```
@@ -74,7 +74,7 @@ Refresh interval:
 
 * The digits always have the resolution of the coordinate precision setting, `res` = 0.1° or 0.01°.
   The readout stays within half a digit (`res / 2`) of the true value. Stars, planets and DSOs
-  move at most about 0.25°/min (0.004°/s) in alt/az, but azimuth speeds up as 1/cos(El) near the
+  move at most about 0.25°/min (0.004°/s) in alt/az, but azimuth speeds up as 1/cos(Alt) near the
   zenith.
 * Each recompute also evaluates the horizontal position at `now + 1 s` (positions are computed, so there is no noise to filter) and keeps the azimuth change (wrapped) and the altitude
   change as two separate rates `r`.
@@ -88,7 +88,7 @@ Refresh interval:
 * `astro_total_error(s, r, T)` is that total, and the caption label of §9.5 is shown when it exceeds
   `res / 2` or `s` exceeds `res / 3` (`astro_error_label()`, with hysteresis on `s`, because the
   total sits at `res / 2` whenever the refresh fills the budget).
-* Typical results: about 12 s at 0.1° and 2–3 s at 0.01° for a star at mid elevation, 1 s near the
+* Typical results: about 12 s at 0.1° and 2–3 s at 0.01° for a star at mid altitude, 1 s near the
   zenith. With no location or no valid position the interval is 60 s.
 * The OS `MINUTE_UNIT` tick refreshes the clock, weather expiry and rise/set checks, recomputes the
   position and reschedules the timer, so nothing wakes every second. Selecting an object or
@@ -127,8 +127,8 @@ sequenceDiagram
     App->>Catalog: read candidate record
     loop each candidate, wrapping at most one full cycle
         Catalog->>App: fixed or solar-system object data
-        App->>Astro: compute apparent place and elevation as needed
-        App->>App: magnitude and minimum-elevation filter checks
+        App->>Astro: compute apparent place and altitude as needed
+        App->>App: magnitude and minimum-altitude filter checks
     end
     alt match found
         Catalog-->>App: matching object
@@ -206,12 +206,12 @@ stateDiagram-v2
 ```
 
 **Persisted fix (LOC-7).** A fresh fix is requested at every launch (LOC-2). Until it arrives, the
-last persisted fix is used, so Az/El is shown immediately and the app keeps working when the phone
+last persisted fix is used, so Az/Alt is shown immediately and the app keeps working when the phone
 is out of range. While a request is pending, the Location icon is shown. A fix older than 75 minutes
 or one without a known altitude is marked with the Warning icon; unknown GPS altitude is treated as
 sea level.
 
-| State | Az/El | Status icon |
+| State | Az/Alt | Status icon |
 |---|---|---|
 | MISSING / ACQUIRING (no fix) | `---.-°` | Location icon while requesting (steady); otherwise a location problem. Rect screens show a short reason. |
 | ACQUIRING with a persisted fix | live from saved fix | Location icon until a new fix arrives |

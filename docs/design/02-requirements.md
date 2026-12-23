@@ -10,7 +10,7 @@ Where the implementation differs from the approved intent, the Status column rec
 | ID | Requirement | Status | Design ref |
 |---|---|---|---|
 | PLT-1 | Support Pebble Time 2 (**emery**), Pebble 2 Duo (**flint**) and Pebble Round 2 (**gabbro**) | ✅ | §9 |
-| PLT-2 | Gabbro may reduce secondary fields, but always shows Az/El | ✅ | §9.4 |
+| PLT-2 | Gabbro may reduce secondary fields, but always shows Az/Alt | ✅ | §9.4 |
 | PLT-3 | Older models are best effort and must not impact the required models | ⚠️ basalt, chalk and diorite supported; aplite not supported | §3.2 |
 | PLT-4 | Watchapp written in C | ✅ | §5 |
 
@@ -46,9 +46,9 @@ Where the implementation differs from the approved intent, the Status column rec
 
 | ID | Requirement | Status | Design ref |
 |---|---|---|---|
-| DSP-1 | Az/El in a large, high-contrast font in the center of the screen | ✅ | §9 |
+| DSP-1 | Az/Alt in a large, high-contrast font in the center of the screen | ✅ | §9 |
 | DSP-2 | Degrees with at least 0.1° resolution; finer resolution optional where it fits and is accurate | ✅ 0.1° or 0.01° | §9.6 |
-| DSP-3 | Az/El is always displayed | ✅ | §9 |
+| DSP-3 | Az/Alt is always displayed | ✅ | §9 |
 | DSP-4 | An error placeholder is shown when the value is unknown | ✅ `---.-°` | §9.7 |
 | DSP-5 | Configurable secondary fields: local time, object ID/name, only the next rise or set, magnitude and optional local temperature | ✅ abbreviated or omitted on smaller screens | §9 |
 | DSP-6 | Refresh rate derived from the displayed precision and the object's apparent motion (1 s to 1 min); no user setting | ✅ | §6.2 |
@@ -75,12 +75,12 @@ Where the implementation differs from the approved intent, the Status column rec
 |---|---|---|---|
 | UX-1 | Single purpose, no clutter | ✅ | §9 |
 | UX-2 | Black on white by default, with an invert option | ✅ | §9.8 |
-| UX-3 | Use Pebble system fonts only; display Az/El in the largest practical, readable font | ✅ per-platform LECO font ladder | §9.5 |
+| UX-3 | Use Pebble system fonts only; display Az/Alt in the largest practical, readable font | ✅ per-platform LECO font ladder | §9.5 |
 | UX-4 | Red backlight by default where supported (configurable) | ⚠️ emery only (white LED on other models) | §3.3 |
 | UX-5 | Option to dim the backlight | 🔮 future; no SDK brightness control | §3.3, §15 |
 | UX-6 | Down = next object, Up = previous object, Select = next catalog | ✅ | §9.9 |
 | UX-7 | On a change of object or catalog, briefly show the catalog title and the selected object's ID and name in large text (can be turned off) | ✅ | §9.3 |
-| UX-8 | Filters set on the phone: minimum elevation and limiting magnitude | ✅ | §8.6 |
+| UX-8 | Filters set on the phone: minimum altitude and limiting magnitude | ✅ | §8.6 |
 | UX-9 | Configure the app in the Pebble mobile app, with an "Advanced" section | ⚠️ implemented with Clay and an explicit Save action, not a bundled `configPage` | §3.5, §10.1 |
 | UX-10 | en_US by default; use a localization mechanism | ⚠️ English string lookup exists; SDK locale-framework integration and additional locales are not implemented | §11 |
 | UX-11 | Long-press Select toggles a configurable timed flashlight (1, 2, 5 or 10 min; default 5 min). Enabled by default on emery, disabled elsewhere | ✅ white light on non-emery models | §6.8, §9.9 |

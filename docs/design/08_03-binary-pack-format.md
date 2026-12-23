@@ -6,7 +6,7 @@
 PackHeader       { char magic[4] = "ASCP"; uint8 version = 3; uint8 catalog_count; uint16 reserved; }
 CatalogDirEntry  { uint32 offset; uint32 length; uint8 provider; uint8 flags; uint16 catalog_id; }  × catalog_count
 
-  flags          bit 0 BYPASS_FILTERS: the elevation and magnitude filters do not apply (§8.6); set by
+  flags          bit 0 BYPASS_FILTERS: the altitude and magnitude filters do not apply (§8.6); set by
                        Favorites and by the phone's satellite catalog
                  bit 1 FAST_MOVER: objects can move quickly (satellites); set by the phone's
                        satellite catalog (§8.8); satellites bypass the position cache by their

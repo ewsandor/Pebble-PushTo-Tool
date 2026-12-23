@@ -41,18 +41,18 @@ static void old_magnitude(char *buffer, size_t size, double magnitude) {
   snprintf(buffer, size, "%s%ld.%ld", negative ? "-" : "", rounded / 10, rounded % 10);
 }
 
-static void old_banner(char *buffer, size_t size, double az, double el) {
+static void old_banner(char *buffer, size_t size, double az, double alt) {
   long azimuth = astro_lround(az) % 360;
   if (azimuth < 0) azimuth += 360;
-  long elevation = astro_lround(el);
-  snprintf(buffer, size, "%s %ld" DEG "  %s %ld" DEG, "Az", azimuth, "El", elevation);
+  long altitude = astro_lround(alt);
+  snprintf(buffer, size, "%s %ld" DEG "  %s %ld" DEG, "Az", azimuth, "Alt", altitude);
 }
 
-static void new_banner(char *buffer, size_t size, double az, double el) {
-  char azimuth[8], elevation[8];
+static void new_banner(char *buffer, size_t size, double az, double alt) {
+  char azimuth[8], altitude[8];
   format_fixed_wrapped(azimuth, sizeof(azimuth), az, 0, 360);
-  format_fixed(elevation, sizeof(elevation), el, 0);
-  snprintf(buffer, size, "%s %s" DEG "  %s %s" DEG, "Az", azimuth, "El", elevation);
+  format_fixed(altitude, sizeof(altitude), alt, 0);
+  snprintf(buffer, size, "%s %s" DEG "  %s %s" DEG, "Az", azimuth, "Alt", altitude);
 }
 
 static void old_temperature(char *buffer, size_t size, int dc, bool fahrenheit) {
@@ -85,7 +85,7 @@ static void check_value(double v) {
     for (int azimuth = 0; azimuth < 2; ++azimuth) {
       old_angle(a, sizeof(a), v, azimuth, precise);
       new_angle(b, sizeof(b), v, azimuth, precise);
-      expect(azimuth ? "azimuth" : "elevation", v, a, b);
+      expect(azimuth ? "azimuth" : "altitude", v, a, b);
     }
   }
   old_magnitude(a, sizeof(a), v);

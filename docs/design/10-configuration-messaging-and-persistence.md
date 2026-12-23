@@ -20,7 +20,7 @@ the manual location) stay in `localStorage`; the C app also persists watch-relev
 | | NORAD catalog numbers (phone-only key `SATELLITE_IDS`; "Comma separated (up to 32)", placeholder "Empty restores the default list"; invalid entries are ignored and nothing valid restores the default list; hidden while off) | text | 25544, 48274, 20580, 7530, 24278, 27607, 39444, 44909, 43017, 43013, 54234, 57166, 51850, 60133 |
 | | Vibrate for passes (`CFG_PASS_ALERTS`; emery and gabbro only; hidden while Satellites is off; the watch alerts only for the shown satellite and not in Quiet Time, §7.12) | toggle | **on** |
 | | (status, hidden while off) one line per satellite, `name (NORAD): ` then the element age (`5h old` up to 48 h, then `2.3d old`), "not found", "not downloaded yet" or "internet access off in the Pebble app"; the single line "Orbital elements not downloaded yet" while every satellite is waiting | text | — |
-| **Filters** | Filter by elevation | toggle + slider −10…60° (slider hidden while off) | **on, 0° (horizon)** |
+| **Filters** | Filter by altitude | toggle + slider −10…60° (slider hidden while off) | **on, 0° (horizon)** |
 | | Filter by magnitude | toggle + "Limiting magnitude" slider −2…15 (slider hidden while off; its hint says larger magnitudes are fainter) | off (8) |
 | **Display** | Object label | select: ID / Name / ID + Name | ID + Name |
 | | Local time | toggle | on |
@@ -38,13 +38,13 @@ the manual location) stay in `localStorage`; the C app also persists watch-relev
 | | Longitude (degrees, +E; −180…180) | number | **−0.0015** |
 | | Elevation (meters; −500…12000; also sets the air pressure used for refraction) | number | **46** |
 | | "Use last phone GPS fix" | button: asks PKJS for its last fix and fills the three fields | — |
-| | (note, shown only after copying a fix without altitude, until GPS is turned on) "That fix has no altitude; elevation was not changed." | text | — |
+| | (note, shown only after copying a fix without a height, until GPS is turned on) "That fix has no height; elevation was not changed." | text | — |
 | | Use local weather (temperature in the status bar, except on chalk, also used for refraction; here because it shares the Location permission) | toggle (on in the phone settings; the watch's own default, before it first receives settings, is off). Requires the weather plugin and an available Location permission; denied permission, unavailable or expired data falls back to 10°C for refraction, and the settings page warns when Location is denied. Uses the current location in GPS mode, else the saved weather location nearest the observer within 50 km; none in range clears the weather (§7.7). | on |
 | **Favorites** (second section, after Catalogs) | One checkbox per favorite, in the order added, labelled `<object ID> <name> (<catalog short title>)` (the name is left out when it equals the ID) and all checked: unchecking one and saving removes it (§8.9). "Add from catalog" carries the help "Or hold Up on the watch to add the selected object". If the list is longer than the watch's limit: "This watch shows only the first <limit> favorites." Phone key `FAVORITES` (an array of booleans, not a watch key) | checkbox group | the phone's list |
 | **Advanced** | Show advanced settings (phone-only key `ADVANCED`; reveals the items below, so the section starts collapsed) | toggle | off |
-| | Coordinate precision (the number of decimals shown; when the estimated error is larger than the last digit, it is shown next to AZ or EL, e.g. `AZ (±0.025)`; omitted on the 64 KB platforms, which use 0.1°) | select: 0.1° / 0.01° | 0.1° |
+| | Coordinate precision (the number of decimals shown; when the estimated error is larger than the last digit, it is shown next to AZ or ALT, e.g. `AZ (±0.025)`; omitted on the 64 KB platforms, which use 0.1°) | select: 0.1° / 0.01° | 0.1° |
 | | Atmospheric refraction | toggle | on |
-| | Apply filters to Favorites (the elevation and magnitude filters also apply in Favorites and in catalogs that skip them; §8.6) | toggle, `CFG_FILTER_LISTS` | off |
+| | Apply filters to Favorites (the altitude and magnitude filters also apply in Favorites and in catalogs that skip them; §8.6) | toggle, `CFG_FILTER_LISTS` | off |
 | **Save** | Submit button, placed before About | submit | — |
 | **About** | App version, nominal minor-planet date range, acknowledgements, catalog sources and terms (collapsed in a `<details>` block) and repository link | text | — |
 

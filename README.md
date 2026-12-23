@@ -10,10 +10,10 @@ See [limitations](#limitations-and-open-issues) before using it.
 
 ## Features
 
-- Live azimuth and elevation in degrees, measured clockwise from true north.
+- Live azimuth and altitude in degrees, measured clockwise from true north.
   The precision (0.1° by default, or 0.01°) is configurable. When the estimated
-  error is larger than the last digit, it is shown next to AZ or EL, for example
-  `AZ (±0.025)`, and the refresh interval follows from it.
+  error is larger than the last digit, it is shown next to AZ or ALT (EL for
+  satellites), for example `AZ (±0.025)`, and the refresh interval follows from it.
 - On-watch catalogs: the Sun, Moon, planets and selected minor planets; the 100
   brightest stars; 110 Messier objects; the 110 RASC Finest NGC objects; the 109
   Caldwell objects; and the centers of the 88 IAU constellations. M102 is
@@ -51,7 +51,7 @@ See [limitations](#limitations-and-open-issues) before using it.
 - An icon for the object's type beside its name, and on the selection banner (a
   large one on Pebble Time 2). The Sun and each planet have their own.
 - High-contrast display with an invert option, a configurable red backlight on
-  supported watches, and elevation and magnitude filters.
+  supported watches, and altitude and magnitude filters.
 - A timed flashlight, warning icons and a selection banner; credits remain in
   the phone settings.
 - Short screen transitions when browsing objects and catalogs and when opening or
@@ -82,7 +82,7 @@ until the next object is ready.
 Favorites is a catalog like the others: Select reaches it after the last
 built-in catalog, and it can be turned off under **Catalogs**. When empty, it
 shows "Hold Up to add objects" ("Hold Up to add" where that does not fit).
-Objects in it skip the elevation and magnitude filters; **Apply filters to
+Objects in it skip the altitude and magnitude filters; **Apply filters to
 Favorites** under **Advanced** turns them back on. Favorites refer to objects of
 the built-in catalogs only. The settings page has a **Favorites** section, after
 **Catalogs**:
@@ -107,7 +107,7 @@ you turn it on). Coordinate precision and atmospheric refraction are under
 **Advanced**, behind the **Show advanced settings** toggle. Settings that depend
 on a toggle (filter limits, flashlight duration, manual coordinates) appear only
 while it allows them. **Use phone GPS** is on by default; turning it off shows
-the manual location fields. The elevation filter is enabled at 0° by default;
+the manual location fields. The altitude filter is enabled at 0° by default;
 disable it to browse objects below the horizon. On watches with a white
 backlight, the flashlight is disabled by default. The first visit to a catalog
 selects its first matching object; later visits restore the last selection even
@@ -121,7 +121,7 @@ the object type icons.
 
 | | Pebble Time 2 (emery) | Pebble Round 2 (gabbro) |
 |---|---|---|
-| Main screen | <img src="docs/images/readme/emery_main.png" alt="Emery main screen showing M31 azimuth and elevation" width="200"> | <img src="docs/images/readme/gabbro_main.png" alt="Gabbro main screen showing M31 azimuth and elevation" width="260"> |
+| Main screen | <img src="docs/images/readme/emery_main.png" alt="Emery main screen showing M31 azimuth and altitude" width="200"> | <img src="docs/images/readme/gabbro_main.png" alt="Gabbro main screen showing M31 azimuth and altitude" width="260"> |
 | Object banner | <img src="docs/images/readme/emery_banner.png" alt="Emery object banner for M31 Andromeda Galaxy" width="200"> | <img src="docs/images/readme/gabbro_banner.png" alt="Gabbro object banner for M31 Andromeda Galaxy" width="260"> |
 
 More platform and state mockups are in the [design document](docs/design/09-user-interface.md#911-design-mockups).
@@ -133,11 +133,11 @@ Native-resolution app store screenshots are workflow artifacts; see
 
 The watchapp uses the watch's system clock and a location from the Pebble mobile
 app (or manual coordinates). For the selected object, it calculates an apparent
-celestial position and converts it to local azimuth and elevation using sidereal
+celestial position and converts it to local azimuth and altitude using sidereal
 time and the observer's latitude and longitude. Solar-system positions use
 planetary, lunar or orbital models; fixed objects use catalog coordinates
 corrected for proper motion, precession, nutation and aberration. Topocentric
-parallax is included. Elevation includes atmospheric refraction by default,
+parallax is included. Altitude includes atmospheric refraction by default,
 using observer elevation and optionally a weather temperature. When enabled, the
 display also shows the next rise or set event.
 
@@ -601,7 +601,7 @@ rectangular main-screen spacing and one-pixel separators in both display themes
 and available precisions, including a status-icon case.
 
 **Comprehensive** adds clock/event/magnitude and label settings, location-error
-recovery, elevation filtering, the no-matching-objects notice, and Back from the
+recovery, altitude filtering, the no-matching-objects notice, and Back from the
 main screen. It reuses all 66 Horizons pointing vectors and all 12 ERFA stellar
 vectors from the host tests, and adds host/watch CPU-parity comparisons for every
 solar-system catalog entry and M1/M31/M42/M102 at Greenwich, Chile and Tromso.

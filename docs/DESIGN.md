@@ -65,7 +65,7 @@ links one file per subsection.
 
 PushTo Tool is a Pebble watchapp for **visual astronomy in the field with an
 altitude–azimuth mount**, such as a Dobsonian telescope. The user selects a catalog object, and the
-watch continuously displays its **azimuth and elevation** for the observer's location and current
+watch continuously displays its **azimuth and altitude** for the observer's location and current
 time. The user points the telescope with an azimuth **setting circle** and an **inclinometer**.
 
 The app has one purpose: to show where to point.
@@ -75,7 +75,7 @@ The app has one purpose: to show where to point.
 | Term | Meaning |
 |---|---|
 | Az | Azimuth, measured in this app from **true North (0°) through East (90°)**, range 0–360°. |
-| El | Elevation (altitude) above the horizon, −90°…+90°. Refraction is applied by default. |
+| Alt | Altitude above the horizon, −90°…+90°. Refraction is applied by default. Called elevation (El) for satellites. |
 | RA/Dec | Right ascension / declination (equatorial coordinates). |
 | J2000 | Standard epoch/equinox, JD 2451545.0 (TT). |
 | JD / JDE | Julian Day (UT) / Julian Ephemeris Day (TT). |

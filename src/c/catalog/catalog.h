@@ -22,7 +22,7 @@ typedef enum {
 } CatalogSource;
 
 // Per-catalog flags from the pack directory (DESIGN §8.3).
-// The elevation and magnitude filters do not apply while cycling this catalog.
+// The altitude and magnitude filters do not apply while cycling this catalog.
 #define CATALOG_FLAG_BYPASS_FILTERS 0x01
 // Objects can move quickly across the sky (satellites); reserved for refresh and precision.
 #define CATALOG_FLAG_FAST_MOVER 0x02

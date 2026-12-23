@@ -43,7 +43,7 @@ static void test_algorithm(void) {
     AstroError out = estimate(&in);
     double algorithm = astro_error_algorithm_deg((AstroPath)path);
     check(algorithm > 0 && algorithm < 0.02, "algorithm constant is in range");
-    near(out.el_deg, algorithm, 1e-12, "zero inputs give the algorithm term in elevation");
+    near(out.alt_deg, algorithm, 1e-12, "zero inputs give the algorithm term in altitude");
     near(out.az_deg, algorithm, 1e-12, "zero inputs give the algorithm term in azimuth");
   }
 #if defined(ASTRO_LOW_MEMORY)
@@ -58,27 +58,27 @@ static void test_element_age(void) {
   AstroErrorInput in = input(ASTRO_PATH_MINOR);
   double base = astro_error_algorithm_deg(ASTRO_PATH_MINOR);
   in.element_age_days = 30;
-  near(estimate(&in).el_deg, base + 6.1e-7 * 900, 1e-12, "30-day element age");
+  near(estimate(&in).alt_deg, base + 6.1e-7 * 900, 1e-12, "30-day element age");
   in.element_age_days = 120;
-  near(estimate(&in).el_deg, base + 6.1e-7 * 14400, 1e-12, "120-day element age");
+  near(estimate(&in).alt_deg, base + 6.1e-7 * 14400, 1e-12, "120-day element age");
 #if !defined(ASTRO_LOW_MEMORY)
   // Half the 90-day element spacing with a manual (30 m) location keeps the static error
   // under res/3 at 0.01 degrees, so no error label is shown (docs/DESIGN.md section 7.9).
   in.element_age_days = 45;
   in.location_accuracy_m = 30;
   in.distance_au = 1;
-  check(estimate(&in).el_deg < 0.01 / 3 && estimate(&in).az_deg < 0.01 / 3,
+  check(estimate(&in).alt_deg < 0.01 / 3 && estimate(&in).az_deg < 0.01 / 3,
         "45-day element age stays under res/3 at 0.01 degrees");
   in.location_accuracy_m = 0;
   in.distance_au = 0;
 #endif
   in.element_age_days = 65535;  // Saturated age: large but finite.
-  check(isfinite(estimate(&in).el_deg), "saturated age is finite");
+  check(isfinite(estimate(&in).alt_deg), "saturated age is finite");
   in.element_age_days = -5;
-  near(estimate(&in).el_deg, base, 1e-12, "negative age is ignored");
+  near(estimate(&in).alt_deg, base, 1e-12, "negative age is ignored");
   AstroErrorInput planet = input(ASTRO_PATH_PLANET);
   planet.element_age_days = 100;
-  near(estimate(&planet).el_deg, astro_error_algorithm_deg(ASTRO_PATH_PLANET), 1e-12,
+  near(estimate(&planet).alt_deg, astro_error_algorithm_deg(ASTRO_PATH_PLANET), 1e-12,
        "element age applies only to minor planets");
 }
 
@@ -87,42 +87,42 @@ static void test_location(void) {
   double base = astro_error_algorithm_deg(ASTRO_PATH_FIXED);
   in.location_accuracy_m = 100;
   double tilt_deg = 100.0 / 6371000.0 * 180.0 / ASTRO_PI;
-  near(estimate(&in).el_deg - base, tilt_deg, 1e-12, "local vertical tilt");
+  near(estimate(&in).alt_deg - base, tilt_deg, 1e-12, "local vertical tilt");
   in.distance_au = 0.00257;  // About the Moon's distance.
   double parallax_deg = 100.0 / (0.00257 * 149597870700.0) * 180.0 / ASTRO_PI;
-  near(estimate(&in).el_deg - base, tilt_deg + parallax_deg, 1e-12, "parallax at the Moon");
+  near(estimate(&in).alt_deg - base, tilt_deg + parallax_deg, 1e-12, "parallax at the Moon");
   in.location_accuracy_m = 2147483647.0;
   AstroError huge = estimate(&in);
   in.location_accuracy_m = 100000.0;
   AstroError limit = estimate(&in);
-  near(huge.el_deg, limit.el_deg, 1e-12, "huge location accuracy is clamped (elevation)");
+  near(huge.alt_deg, limit.alt_deg, 1e-12, "huge location accuracy is clamped (altitude)");
   near(huge.az_deg, limit.az_deg, 1e-12, "huge location accuracy is clamped (azimuth)");
-  check(limit.el_deg - base < 1.0, "clamped location error is below a degree");
+  check(limit.alt_deg - base < 1.0, "clamped location error is below a degree");
   in.location_accuracy_m = -50;
-  near(estimate(&in).el_deg, base, 1e-12, "negative location accuracy is zero");
+  near(estimate(&in).alt_deg, base, 1e-12, "negative location accuracy is zero");
   in.location_accuracy_m = NAN;
-  near(estimate(&in).el_deg, limit.el_deg, 1e-12, "unknown location accuracy is the maximum");
+  near(estimate(&in).alt_deg, limit.alt_deg, 1e-12, "unknown location accuracy is the maximum");
 }
 
 static void test_refraction(void) {
   AstroErrorInput in = input(ASTRO_PATH_FIXED);
   double base = astro_error_algorithm_deg(ASTRO_PATH_FIXED);
-  in.elevation_deg = 10;
+  in.altitude_deg = 10;
   AstroError off = estimate(&in);
   in.refraction = true;
   AstroError on = estimate(&in);
-  near(on.el_deg - off.el_deg, 0.1 * refraction_deg(10) + 0.003, 1e-9, "refraction at 10 degrees");
+  near(on.alt_deg - off.alt_deg, 0.1 * refraction_deg(10) + 0.003, 1e-9, "refraction at 10 degrees");
   near(on.az_deg, off.az_deg, 1e-12, "refraction does not touch azimuth");
-  in.elevation_deg = 0.5;
-  near(estimate(&in).el_deg - base, 0.1 * refraction_deg(0.5) + 0.003, 1e-9,
+  in.altitude_deg = 0.5;
+  near(estimate(&in).alt_deg - base, 0.1 * refraction_deg(0.5) + 0.003, 1e-9,
        "refraction at 0.5 degrees");
-  in.elevation_deg = -1;
-  double at_minus_one = estimate(&in).el_deg;
+  in.altitude_deg = -1;
+  double at_minus_one = estimate(&in).alt_deg;
   near(at_minus_one - base, 0.1 * refraction_deg(-1) + 0.003, 1e-9, "refraction at -1 degree");
-  in.elevation_deg = -20;
-  near(estimate(&in).el_deg, at_minus_one, 1e-12, "below -1 degree the value at -1 is used");
-  in.elevation_deg = 90;
-  near(estimate(&in).el_deg - base, 0.1 * refraction_deg(90) + 0.003, 1e-9, "refraction at zenith");
+  in.altitude_deg = -20;
+  near(estimate(&in).alt_deg, at_minus_one, 1e-12, "below -1 degree the value at -1 is used");
+  in.altitude_deg = 90;
+  near(estimate(&in).alt_deg - base, 0.1 * refraction_deg(90) + 0.003, 1e-9, "refraction at zenith");
 }
 
 static void test_time(void) {
@@ -131,12 +131,12 @@ static void test_time(void) {
   in.rate_az_deg_s = 0.004;
   AstroError out = estimate(&in);
   near(out.az_deg - base, 1.9 * 0.004, 1e-12, "clock error times the azimuth rate");
-  near(out.el_deg, base, 1e-12, "azimuth rate does not touch elevation");
+  near(out.alt_deg, base, 1e-12, "azimuth rate does not touch altitude");
   in.rate_az_deg_s = 0;
-  in.rate_el_deg_s = 0.003;
+  in.rate_alt_deg_s = 0.003;
   out = estimate(&in);
-  near(out.el_deg - base, 1.9 * 0.003, 1e-12, "clock error times the elevation rate");
-  near(out.az_deg, base, 1e-12, "elevation rate does not touch azimuth");
+  near(out.alt_deg - base, 1.9 * 0.003, 1e-12, "clock error times the altitude rate");
+  near(out.az_deg, base, 1e-12, "altitude rate does not touch azimuth");
 }
 
 static void test_azimuth_scaling(void) {
@@ -144,17 +144,17 @@ static void test_azimuth_scaling(void) {
   in.location_accuracy_m = 1000;
   in.rate_az_deg_s = 0.002;  // The time term is per axis and is not scaled.
   double sky = astro_error_algorithm_deg(ASTRO_PATH_FIXED) + 1000.0 / 6371000.0 * 180.0 / ASTRO_PI;
-  in.elevation_deg = 60;
+  in.altitude_deg = 60;
   near(estimate(&in).az_deg, sky / 0.5 + 1.9 * 0.002, 1e-9, "azimuth is divided by cos(60)");
-  near(estimate(&in).el_deg, sky, 1e-12, "elevation is not scaled");
+  near(estimate(&in).alt_deg, sky, 1e-12, "altitude is not scaled");
   double capped = sky / cos(89.0 * ASTRO_PI / 180.0) + 1.9 * 0.002;
-  in.elevation_deg = 89;
+  in.altitude_deg = 89;
   near(estimate(&in).az_deg, capped, 1e-9, "scaling reaches the cap at 89 degrees");
-  in.elevation_deg = 89.9;
+  in.altitude_deg = 89.9;
   near(estimate(&in).az_deg, capped, 1e-9, "scaling is capped above 89 degrees");
-  in.elevation_deg = 90;
+  in.altitude_deg = 90;
   near(estimate(&in).az_deg, capped, 1e-9, "scaling is capped at the zenith");
-  in.elevation_deg = -90;
+  in.altitude_deg = -90;
   near(estimate(&in).az_deg, capped, 1e-9, "scaling is capped at the nadir");
 }
 
@@ -229,26 +229,26 @@ static Axis axis(double static_err, double rate, double res) {
 // deg/s, 10 m, refraction on, res 0.1: no label on either axis.
 static void test_default_outcomes(void) {
 #if defined(ASTRO_LOW_MEMORY)
-  static const int elevations[] = {20, 30, 45, 60};
+  static const int altitudes[] = {20, 30, 45, 60};
 #else
-  static const int elevations[] = {20, 30, 45, 60, 70};
+  static const int altitudes[] = {20, 30, 45, 60, 70};
 #endif
   for (int path = 0; path < 2; ++path) {
-    for (size_t i = 0; i < sizeof(elevations) / sizeof(elevations[0]); ++i) {
+    for (size_t i = 0; i < sizeof(altitudes) / sizeof(altitudes[0]); ++i) {
       AstroErrorInput in = input(path ? ASTRO_PATH_PLANET : ASTRO_PATH_FIXED);
       in.distance_au = path ? 5 : 0;
       in.location_accuracy_m = 10;
-      in.elevation_deg = elevations[i];
+      in.altitude_deg = altitudes[i];
       in.refraction = true;
-      in.rate_az_deg_s = in.rate_el_deg_s = 0.0045;
+      in.rate_az_deg_s = in.rate_alt_deg_s = 0.0045;
       AstroError out = estimate(&in);
       Axis az = axis(out.az_deg, 0.0045, 0.1);
-      Axis el = axis(out.el_deg, 0.0045, 0.1);
-      if (az.label || el.label) {
-        printf("  path %d el %d: az %.5f total %.5f, el %.5f total %.5f\n", path, elevations[i],
-               out.az_deg, az.total, out.el_deg, el.total);
+      Axis alt = axis(out.alt_deg, 0.0045, 0.1);
+      if (az.label || alt.label) {
+        printf("  path %d alt %d: az %.5f total %.5f, alt %.5f total %.5f\n", path, altitudes[i],
+               out.az_deg, az.total, out.alt_deg, alt.total);
       }
-      check(!az.label && !el.label, "default settings show no label");
+      check(!az.label && !alt.label, "default settings show no label");
     }
   }
 }
@@ -257,23 +257,23 @@ static void test_default_outcomes(void) {
 static void test_star_at_precise(void) {
   AstroErrorInput in = input(ASTRO_PATH_FIXED);
   in.location_accuracy_m = 30;
-  in.elevation_deg = 45;
+  in.altitude_deg = 45;
   in.refraction = true;
-  in.rate_az_deg_s = in.rate_el_deg_s = 0.0035;
+  in.rate_az_deg_s = in.rate_alt_deg_s = 0.0035;
   AstroError out = estimate(&in);
   Axis az = axis(out.az_deg, 0.0035, 0.01);
-  Axis el = axis(out.el_deg, 0.0035, 0.01);
-  printf("  star 45 deg res 0.01: az static %.5f T %u total %.5f %s, el static %.5f T %u total %.5f %s\n",
-         out.az_deg, (unsigned)az.ms, az.total, astro_error_text(az.total), out.el_deg,
-         (unsigned)el.ms, el.total, astro_error_text(el.total));
+  Axis alt = axis(out.alt_deg, 0.0035, 0.01);
+  printf("  star 45 deg res 0.01: az static %.5f T %u total %.5f %s, alt static %.5f T %u total %.5f %s\n",
+         out.az_deg, (unsigned)az.ms, az.total, astro_error_text(az.total), out.alt_deg,
+         (unsigned)alt.ms, alt.total, astro_error_text(alt.total));
 #if !defined(ASTRO_LOW_MEMORY)
-  check(az.label && el.label, "star at 45 deg and res 0.01 is labelled");
-  check(strcmp(astro_error_text(el.total), "0.025") == 0, "elevation label is 0.025");
+  check(az.label && alt.label, "star at 45 deg and res 0.01 is labelled");
+  check(strcmp(astro_error_text(alt.total), "0.025") == 0, "altitude label is 0.025");
   check(strcmp(astro_error_text(az.total), "0.025") == 0, "azimuth label is 0.025");
-  check(el.ms >= 1000 && el.ms <= 5000 && az.ms >= 1000 && az.ms <= 5000,
+  check(alt.ms >= 1000 && alt.ms <= 5000 && az.ms >= 1000 && az.ms <= 5000,
         "refresh interval is between 1 and 5 s");
 #else
-  check(az.label && el.label, "low-memory star at res 0.01 is labelled");
+  check(az.label && alt.label, "low-memory star at res 0.01 is labelled");
 #endif
 }
 
@@ -353,12 +353,12 @@ static void test_satellite(void) {
   AstroErrorInput in = input(ASTRO_PATH_SATELLITE);
   in.element_age_days = 2;
   in.distance_au = 500.0 / 149597870.7;
-  in.elevation_deg = 30;
+  in.altitude_deg = 30;
   AstroError out = estimate(&in);
   double sky = astro_error_algorithm_deg(ASTRO_PATH_SATELLITE) +
                astro_satellite_element_error_deg(2, 500) +
                ASTRO_DUT1_ERROR_S * ASTRO_EARTH_ROTATION_DEG_S;
-  near(out.el_deg, sky, 1e-12, "satellite estimate in elevation");
+  near(out.alt_deg, sky, 1e-12, "satellite estimate in altitude");
   near(out.az_deg, sky / cos(30 * ASTRO_PI / 180), 1e-9, "satellite estimate in azimuth");
 
   // Deep-space orbits use the deep envelope 2 + 4 age + 0.4 age^2 km (issue #125).
@@ -379,24 +379,24 @@ static void test_satellite(void) {
   AstroErrorInput deep = input(ASTRO_PATH_SATELLITE);
   deep.element_age_days = 6;
   deep.distance_au = 37000.0 / 149597870.7;
-  deep.elevation_deg = 30;
+  deep.altitude_deg = 30;
   AstroError deep_out;
   double deep_sky = astro_error_algorithm_deg(ASTRO_PATH_SATELLITE) +
                     astro_satellite_deep_element_error_deg(6, 37000) +
                     ASTRO_DUT1_ERROR_S * ASTRO_EARTH_ROTATION_DEG_S;
   deep.deep_space = true;
   deep_out = estimate(&deep);
-  near(deep_out.el_deg, deep_sky, 1e-12, "deep-space estimate uses the deep envelope");
+  near(deep_out.alt_deg, deep_sky, 1e-12, "deep-space estimate uses the deep envelope");
   deep.deep_space = false;
-  check(estimate(&deep).el_deg < deep_out.el_deg, "the same input without the flag has the LOW envelope");
+  check(estimate(&deep).alt_deg < deep_out.alt_deg, "the same input without the flag has the LOW envelope");
 
   // Clock term: 0.5 s times the axis rate for a satellite (and 1.9 s for any other path); DUT1
   // enters as Earth rotation only, so a moving satellite adds nothing for DUT1 beyond that.
-  in.rate_el_deg_s = 1.0;
+  in.rate_alt_deg_s = 1.0;
   in.rate_az_deg_s = 2.0;
   AstroError moving = estimate(&in);
-  near(moving.el_deg - out.el_deg, ASTRO_SAT_CLOCK_ERROR_S * 1.0, 1e-12,
-       "satellite clock term in elevation");
+  near(moving.alt_deg - out.alt_deg, ASTRO_SAT_CLOCK_ERROR_S * 1.0, 1e-12,
+       "satellite clock term in altitude");
   near(moving.az_deg - out.az_deg, ASTRO_SAT_CLOCK_ERROR_S * 2.0, 1e-12,
        "satellite clock term in azimuth");
   near(ASTRO_SAT_CLOCK_ERROR_S, 0.5, 0, "satellite watch clock offset");
@@ -404,15 +404,15 @@ static void test_satellite(void) {
   // A stationary satellite's time term is the DUT1 Earth-rotation bound alone (about 0.004 deg).
   AstroErrorInput still = input(ASTRO_PATH_SATELLITE);
   still.distance_au = 500.0 / 149597870.7;
-  still.elevation_deg = 0;
+  still.altitude_deg = 0;
   AstroError at_epoch = estimate(&still);
-  near(at_epoch.el_deg, astro_error_algorithm_deg(ASTRO_PATH_SATELLITE) +
+  near(at_epoch.alt_deg, astro_error_algorithm_deg(ASTRO_PATH_SATELLITE) +
        astro_satellite_element_error_deg(0, 500) + 0.00378, 1e-12, "stationary satellite");
   // The other paths keep the 1.9 s term.
   AstroErrorInput star = input(ASTRO_PATH_FIXED);
-  star.rate_el_deg_s = 0.001;
-  star.elevation_deg = 0;
-  near(estimate(&star).el_deg - astro_error_algorithm_deg(ASTRO_PATH_FIXED), 1.9 * 0.001, 1e-12, "other paths keep 1.9 s");
+  star.rate_alt_deg_s = 0.001;
+  star.altitude_deg = 0;
+  near(estimate(&star).alt_deg - astro_error_algorithm_deg(ASTRO_PATH_FIXED), 1.9 * 0.001, 1e-12, "other paths keep 1.9 s");
 }
 
 // Age limit: the |age| at which the element error seen at the perigee height reaches 1 degree.

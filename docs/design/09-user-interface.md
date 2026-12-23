@@ -4,7 +4,7 @@
 
 ## 9.1 Principles
 
-* Az/El dominates: the largest practical font, centered, **black on white** by default.
+* Az/Alt dominates: the largest practical font, centered, **black on white** by default.
 * Secondary information is small, sits at the edges, and can be turned off.
 * No menus on the watch. All configuration is done on the phone.
 * Layout metrics and drawing are in `src/c/ui/main_window.c`, selected per platform at compile time
@@ -20,7 +20,7 @@
 | Status bar (0–24) | Local time (left); temperature and status icons (right) | Gothic 18 Bold; icons 25 px |
 | Label | Type icon (25 px, emery and gabbro only), then catalog ID and common name on one line (the type label stands in for a missing name unless the catalog hides it); see below if too long | Gothic 24 Bold, 18 Bold |
 | Az row | `AZ` caption on the left; value right-aligned | Gothic 18 Bold; LECO 60 at 0.1°, LECO 42 at 0.01° |
-| El row | `EL` caption on the left; value right-aligned, sign only if negative | Gothic 18 Bold; same value font as Az |
+| Alt row | `ALT` caption on the left (`EL`, the satellite tracking term, while the target is a satellite); value right-aligned, sign only if negative | Gothic 18 Bold; same value font as Az |
 | Footer (200–228) | Next rise or set event (left); magnitude (right) | Gothic 18 |
 
 * The label depends on the label mode setting (0 ID only, 1 name only, 2 ID and name). The shown
@@ -57,7 +57,7 @@
 | Type | Type icon (25 px gabbro, 18 px others; not emery) and object type label (§8.3) centered as one group, or the icon alone if there is no label here. The label is empty if hidden or if the object has no common name (it is then in the name row). Above the ID; on emery below the name | Gothic 24 (emery, gabbro) or Gothic 18 |
 | ID | Catalog ID, or the common name if there is no ID | Largest fitted font, beginning with Bitham 42 Bold |
 | Name | Common name, or the type label if there is no name and the type is not hidden; up to two lines | Largest fitted Gothic 28, 24 or 18 Bold, then ellipsis |
-| Preview (emery and gabbro only) | Whole-degree azimuth and elevation, plus magnitude when enabled and known, e.g. `AZ 123°  EL -4°  MAG 5.2`, at the bottom edge; hidden when current coordinates are unavailable | Fitted Gothic 18 or 14 |
+| Preview (emery and gabbro only) | Whole-degree azimuth and altitude, plus magnitude when enabled and known, e.g. `AZ 123°  ALT -4°  MAG 5.2`, at the bottom edge; hidden when current coordinates are unavailable | Fitted Gothic 18 or 14 |
 
   For a satellite without usable elements (missing or too old) the coordinates are unavailable, so
   the preview row shows "Elements need refresh". The emulator tests read the row from the
@@ -81,7 +81,7 @@
   row empty. The type label comes from the object's type code through `l10n` (§11), not from the
   catalog data. In Brightest Stars, Sirius shows no type line and Rigel shows "Double star"; in
   Solar System, Mars shows none and Ceres shows "Dwarf planet".
-* The AZ/EL preview is centered at the bottom of the banner on emery and gabbro only; other
+* The AZ/ALT preview is centered at the bottom of the banner on emery and gabbro only; other
   devices omit it to preserve banner spacing. On emery it sits on the same row as the main
   screen's footer text, so the text does not move between the two; gabbro keeps its own bottom row.
   It rounds to whole degrees regardless of the precision setting and adds the magnitude (one
@@ -115,9 +115,9 @@
 `s_snapshots` so the outgoing screen can still be drawn while the next is built. A screen is
 drawn either as the main screen or as a banner, so the two share storage in a union:
 
-* The label, azimuth, elevation, error markers, rise/set and magnitude are valid only while
+* The label, azimuth, altitude, error markers, rise/set and magnitude are valid only while
   `banner` is false (`update_display` fills them only then).
-* The banner text (catalog title, short title, ID, name, AZ/EL preview) is valid only while
+* The banner text (catalog title, short title, ID, name, AZ/ALT preview) is valid only while
   `banner` is true. A banner's `banner_message` (128 B) shares storage with the object texts
   (`has_message` says which).
 
@@ -139,14 +139,14 @@ off.
 |---|---|---|
 | Status line | Time, temperature, icons (Gothic 18 Bold; icons 18 px) | Time, temperature, one icon, centered (Gothic 18 Bold) |
 | Label | ID and name, or type label (Gothic 18 Bold), no icon | 25 px type icon and ID and name, centered as one group (Gothic 24 Bold, then §9.2's shortening) |
-| Az/El captions | Top left of each row (Gothic 14 Bold), followed by the error label | Centered above each value (Gothic 14 Bold), centered together with the label |
-| Az/El values | Right-aligned (LECO 38 Bold) | Centered (LECO 60 at 0.1°, LECO 42 at 0.01°) |
+| Az/Alt captions | Top left of each row (Gothic 14 Bold), followed by the error label | Centered above each value (Gothic 14 Bold), centered together with the label |
+| Az/Alt values | Right-aligned (LECO 38 Bold) | Centered (LECO 60 at 0.1°, LECO 42 at 0.01°) |
 | Footer | Next event; `mag` (Gothic 18) | Next event and `Magnitude`, centered (Gothic 18) |
 
 * **Flint** shows the same information as emery, with the magnitude abbreviated to "mag". The
   temperature fits in the status bar in both time formats. Flint always shows 0.1°, as every
   64 KB platform does (§10.1).
-* **Gabbro** always shows Az/El, centered. The round layout centers the time (and temperature on
+* **Gabbro** always shows Az/Alt, centered. The round layout centers the time (and temperature on
   displays at least 200 px wide) above the object label. It displays the rise/set and magnitude
   footer only when they fit. One icon is shown: the highest-priority status icon, otherwise the
   flashlight icon.
@@ -159,11 +159,11 @@ off.
 
 ## 9.5 Font ladder (largest that fits)
 
-All platforms distribute the space around and between the AZ/EL captions and readings using
+All platforms distribute the space around and between the AZ/ALT captions and readings using
 the visible height of the label and numeric fonts, rather than fixed row positions. On emery the label row
 is as tall as its type icon (§9.12), which is taller than the label's text.
 Gabbro instead spaces its groups by visible ink: each caption is 4 px above its value, and the
-gaps from the clock to the label, the label to AZ, AZ to EL and EL to the footer are equal at about
+gaps from the clock to the label, the label to AZ, AZ to ALT and ALT to the footer are equal at about
 13 to 14 px. The footer's two lines are 8 px apart, and a one-line footer (no magnitude, a
 satellite's pass, a reason) is centered in the space of two, so the readings do not move. The label
 (`label_y` 40, 186 px wide from x = 37) stays at least 6 px inside the circle; it sets the top
@@ -175,7 +175,7 @@ present, is vertically centered; gabbro's is placed as described above.
 
 Emery and gabbro use LECO 60 Regular at 0.1° when the widest azimuth fits, and LECO 42 otherwise,
 including at 0.01°. On other platforms the app picks the first font in the ladder whose rendered width
-(`graphics_text_layout_get_content_size`) fits the Az/El row:
+(`graphics_text_layout_get_content_size`) fits the Az/Alt row:
 
 | Platform | Ladder (largest → smallest) |
 |---|---|
@@ -188,7 +188,7 @@ precision (`359.99°` or `359.9°`), so the digit size stays stable while values
 
 **Error label.** When the estimated total error of an axis (§7.9, §6.2) exceeds half of the last
 digit, its caption carries the error in parentheses after the label, in the caption font:
-`AZ (±0.025)`, `EL (±0.25)`, `AZ (>10)`. The error is rounded up to the series 0.0025, 0.005,
+`AZ (±0.025)`, `ALT (±0.25)`, `AZ (>10)`. The error is rounded up to the series 0.0025, 0.005,
 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10° (`(>10)` above), so it stays an upper bound and
 changes only at series boundaries (`astro_error_text`). It is shown when the total exceeds half
 the last digit or the static error exceeds a third of it, and stays until the static error falls
@@ -206,7 +206,7 @@ touch the right-aligned digits); round layouts center the caption and label toge
   and its siblings in `src/c/util/format.[ch]` (also the banner preview, magnitude, temperature
   and the `---.-` placeholder; `test/astro/test_format.c` tests them). The digits are independent
   of the estimated error; the error is shown separately as the caption label (§9.5).
-* Azimuth `0.0°…359.9°` (360.0 wraps to 0.0), not zero-padded. Elevation `-90.0°…90.0°`, with a
+* Azimuth `0.0°…359.9°` (360.0 wraps to 0.0), not zero-padded. Altitude `-90.0°…90.0°`, with a
   sign **only when negative** (`41.7°`, `-3.2°`). Both rows share the same right alignment, so the
   decimal points line up.
 * Magnitude: one decimal place (`3.4`, `−1.5`). The label is "Magnitude" if the whole footer fits in
@@ -236,7 +236,7 @@ touch the right-aligned digits); round layouts center the caption and label toge
     `format_pass_max`), for an `AOS` or `LOS` footer whose pass peak is not behind it, kept until
     the LOS. Satellites have no magnitude, so it takes that slot (`ScreenState.magnitude` with
     `magnitude_is_max`, so the window does not prepend "Magnitude") and its fit: the long form
-    `Peak elevation 67°`, else `Peak EL 67°` (EL as the screen's elevation label), else nothing,
+    `Peak elevation 67°`, else `Peak EL 67°` (EL as the screen's caption for a satellite), else nothing,
     in the room left by the event. The event is fitted first
     (its shorter forms, then clipped), so a countdown is never truncated for the maximum, which is
     dropped or shortened first. Not shown for `No pass`, `Never rises` or a pass whose peak was
@@ -246,7 +246,7 @@ touch the right-aligned digits); round layouts center the caption and label toge
 
 ## 9.7 Error and status presentation (DSP-4, LOC-3)
 
-* When the value is unknown, Az/El shows **`---.-°`**. It has the same width as a real value, so the
+* When the value is unknown, Az/Alt shows **`---.-°`**. It has the same width as a real value, so the
   layout does not jump.
 * The status icon slot shows the highest-priority condition:
   **Location missing/acquiring > Clock invalid > calculation/location warning**.

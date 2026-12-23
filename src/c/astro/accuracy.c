@@ -13,8 +13,8 @@
 
 /* Algorithm constants, degrees of sky angle.
  * Full build: 1.5 times the largest error measured against JPL Horizons. Sun, Moon, planets and
- * minor planets use the 66 vectors in test/astro/test_horizons.c (max of el error and az error *
- * cos(el)), which asserts them in both builds. Pluto uses the single Horizons vector in
+ * minor planets use the 66 vectors in test/astro/test_horizons.c (max of alt error and az error *
+ * cos(alt)), which asserts them in both builds. Pluto uses the single Horizons vector in
  * test_ephemeris.c (0.00046 deg); fixed objects use the 2" bound in docs/DESIGN.md section 7.9.
  * The measured errors include the truncated, compact ephemeris (issue #116), whose share is
  * at most 0.002 deg per body (sampled criterion with a 2x margin; test_vsop_truncation
@@ -62,8 +62,8 @@ double astro_error_algorithm_deg(AstroPath path) {
 
 /* Saemundsson refraction in degrees at 10 C and 1010 hPa, as astro_horizontal() applies it
  * (astro_refraction_deg, Meeus chapter 16, eq. 16.4). Below -1 degree the value at -1 is used. */
-static double prv_refraction_deg(double elevation_deg) {
-  return astro_refraction_deg(astro_fmin(astro_fmax(elevation_deg, -1.0), 90.0));
+static double prv_refraction_deg(double altitude_deg) {
+  return astro_refraction_deg(astro_fmin(astro_fmax(altitude_deg, -1.0), 90.0));
 }
 
 static double prv_nonnegative(double value) {
@@ -81,11 +81,11 @@ static double prv_nonnegative(double value) {
  *    the earlier 60-day fit (5.4e-7);
  *  - satellite element age: astro_satellite_element_error_deg(age, range) (below);
  *  - location: tilt of the local vertical, acc/R_earth rad, plus parallax acc/distance rad;
- *  - refraction (elevation only): 10% of the Saemundsson value plus 0.003 deg;
+ *  - refraction (altitude only): 10% of the Saemundsson value plus 0.003 deg;
  *  - time: ASTRO_CLOCK_ERROR_S times the axis rate. For a satellite the term is split:
  *    ASTRO_SAT_CLOCK_ERROR_S (the watch clock) times the axis rate, plus ASTRO_DUT1_ERROR_S times
  *    ASTRO_EARTH_ROTATION_DEG_S as a sky-angle term (DUT1 turns only the Earth-fixed frame).
- * Sky-angle terms go into elevation as they are and into azimuth divided by cos(El), with the
+ * Sky-angle terms go into altitude as they are and into azimuth divided by cos(Alt), with the
  * divisor floored at cos(89 deg) so the zenith stays finite. */
 void astro_error_estimate(const AstroErrorInput *in, AstroError *out) {
   double location_m = in->location_accuracy_m;
@@ -106,14 +106,14 @@ void astro_error_estimate(const AstroErrorInput *in, AstroError *out) {
     location_rad += location_m / (in->distance_au * AU_M);
   }
   sky += location_rad / ASTRO_DEG;
-  double cos_el = astro_fmax(astro_cos(in->elevation_deg * ASTRO_DEG),
+  double cos_alt = astro_fmax(astro_cos(in->altitude_deg * ASTRO_DEG),
                              astro_cos(ZENITH_LIMIT_DEG * ASTRO_DEG));
   double clock_s = in->path == ASTRO_PATH_SATELLITE ? ASTRO_SAT_CLOCK_ERROR_S : ASTRO_CLOCK_ERROR_S;
-  out->el_deg = sky + clock_s * prv_nonnegative(in->rate_el_deg_s);
+  out->alt_deg = sky + clock_s * prv_nonnegative(in->rate_alt_deg_s);
   if (in->refraction) {
-    out->el_deg += 0.1 * prv_refraction_deg(in->elevation_deg) + 0.003;
+    out->alt_deg += 0.1 * prv_refraction_deg(in->altitude_deg) + 0.003;
   }
-  out->az_deg = sky / cos_el + clock_s * prv_nonnegative(in->rate_az_deg_s);
+  out->az_deg = sky / cos_alt + clock_s * prv_nonnegative(in->rate_az_deg_s);
 }
 
 /* SGP4 element-age error (issue #106). Method: CelesTrak serves only current elements, so the

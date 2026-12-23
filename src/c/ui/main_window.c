@@ -32,7 +32,7 @@
 #endif
 
 // Gabbro's main screen, in visible ink: each caption is this far above its value, and the gaps
-// between the groups (clock, label, AZ, EL, footer) are equal at about 13 px.
+// between the groups (clock, label, AZ, ALT, footer) are equal at about 13 px.
 #define GABBRO_CAPTION_GAP 4
 // From the top of one footer line to the next on a round screen: 8 px between the lines.
 #define ROUND_FOOTER_LINE_H 19
@@ -245,7 +245,7 @@ static void draw_coordinates(GContext *context, GSize size, const Layout *item) 
   int digit_h = s_value_metrics->ink_h;
   int y = item->label_y - 2 + item->label_ink_bottom;
 #if defined(PBL_PLATFORM_GABBRO)
-  // Three equal gaps: label to AZ, AZ value to EL, and EL value to the footer.
+  // Three equal gaps: label to AZ, AZ value to ALT, and ALT value to the footer.
   int caption_gap = GABBRO_CAPTION_GAP;
   int spare = item->footer_y - y - 2 * (CAPTION_INK_H + caption_gap + digit_h);
 #else
@@ -255,9 +255,12 @@ static void draw_coordinates(GContext *context, GSize size, const Layout *item) 
 #endif
   GTextAlignment caption_align = item->round ? GTextAlignmentCenter : GTextAlignmentLeft;
   GTextAlignment value_align = item->round ? GTextAlignmentCenter : GTextAlignmentRight;
-  const StringId captions[] = {STR_AZ, STR_EL};
-  const char *values[] = {s_screen->azimuth, s_screen->elevation};
-  const char *markers[] = {s_screen->az_marker, s_screen->el_marker};
+  StringId captions[] = {STR_AZ, STR_ALT};
+#if defined(ASTRO_SATELLITES)
+  if (s_screen->satellite) captions[1] = STR_EL;  // The satellite tracking term.
+#endif
+  const char *values[] = {s_screen->azimuth, s_screen->altitude};
+  const char *markers[] = {s_screen->az_marker, s_screen->alt_marker};
 
   // Distribute spare pixels across the gaps, at most one pixel apart.
   for (int i = 0; i < 2; ++i) {
@@ -447,7 +450,7 @@ static void right_text(char *buffer, size_t size, bool long_form) {
 }
 
 /* The top of the footer text on a rectangular screen: centered under the separator. The
- * banner's AZ/EL preview uses the same row. */
+ * banner's AZ/ALT preview uses the same row. */
 static int footer_text_y(GRect bounds, const Layout *item) {
   int top = item->footer_y + 1;
   return top + (bounds.size.h - top - FOOTER_TEXT_INK_H) / 2 - GOTHIC_18_INK_TOP;
@@ -694,7 +697,7 @@ static void draw_banner(GContext *context, GRect bounds, const Layout *item) {
   static char index[24];  // Off the 2 KB stack; see draw_footer.
   snprintf(index, sizeof(index), "%u / %u", s_screen->banner_index, s_screen->banner_count);
   // Rows at fixed heights per screen: the title, then the object type, the ID,
-  // the common name (up to two lines) and, on emery and gabbro, the AZ/EL
+  // the common name (up to two lines) and, on emery and gabbro, the AZ/ALT
   // preview at the bottom edge. A missing line leaves its row empty.
   // Positions are the tops of the capitals. The type, ID and name form one
   // group with equal gaps between glyphs; the group is centered (allowing for
@@ -995,8 +998,8 @@ static void canvas_update(Layer *layer, GContext *context) {
     APP_LOG(APP_LOG_LEVEL_INFO, "TEST_SCREEN %lu %d %d %d %s|%s|%s |%s|%s",
       (unsigned long)s_capture, s_screen->banner, s_screen->inverted,
       s_screen->precise, main ? s_screen->label : "",
-      main ? s_screen->azimuth : "", main ? s_screen->elevation : "",
-      main ? s_screen->az_marker : "", main ? s_screen->el_marker : "");
+      main ? s_screen->azimuth : "", main ? s_screen->altitude : "",
+      main ? s_screen->az_marker : "", main ? s_screen->alt_marker : "");
     APP_LOG(APP_LOG_LEVEL_INFO, "TEST_DETAIL %lu %d %d %d %s|%s|%s|%s|%s",
       (unsigned long)s_capture, s_screen->flashlight, s_screen->filter_notice,
       s_screen->icon, s_screen->clock, s_screen->temperature,
@@ -1004,7 +1007,7 @@ static void canvas_update(Layer *layer, GContext *context) {
     if (s_screen->banner) {
       APP_LOG(APP_LOG_LEVEL_INFO, "TEST_BANNER %lu %s", (unsigned long)s_capture,
               s_screen->has_message ? s_screen->banner_message : "");
-      // The preview row of a selection banner: AZ/EL, or why there is none (satellites).
+      // The preview row of a selection banner: AZ/ALT, or why there is none (satellites).
       if (!s_screen->has_message) {
         APP_LOG(APP_LOG_LEVEL_INFO, "TEST_PREVIEW %lu %s", (unsigned long)s_capture,
                 s_screen->banner_coordinates);

@@ -86,8 +86,8 @@ typedef struct {
 } EventJob;
 
 typedef struct {
-  bool ignored_elevation;
-  bool skipped_elevation;
+  bool ignored_altitude;
+  bool skipped_altitude;
 } FilterNotices;
 
 typedef struct {
@@ -149,9 +149,9 @@ static AppTimer *s_prefetch_timer;
 static AppTimer *s_refresh_timer;
 // Per-axis static error, total error (static plus mean drift over the refresh interval) and rate of
 // the shown position, in degrees and degrees/s; whether the error is shown next to the caption.
-static double s_error_az_deg, s_error_el_deg, s_rate_az_deg_s, s_rate_el_deg_s;
-static double s_total_az_deg, s_total_el_deg;
-static bool s_label_az, s_label_el;
+static double s_error_az_deg, s_error_alt_deg, s_rate_az_deg_s, s_rate_alt_deg_s;
+static double s_total_az_deg, s_total_alt_deg;
+static bool s_label_az, s_label_alt;
 static bool s_error_valid;
 static uint32_t s_error_refresh_ms = 60000;
 static uint32_t s_refresh_interval_ms = 60000;
@@ -266,11 +266,11 @@ static void set_marker(char *buffer, size_t size, bool label, double total_deg) 
 
 static void format_banner_coordinates(char *buffer, size_t size,
                                       const AstroHorizontal *horizontal) {
-  char azimuth[8], elevation[8];
+  char azimuth[8], altitude[8];
   format_fixed_wrapped(azimuth, sizeof(azimuth), horizontal->azimuth_deg, 0, 360);
-  format_fixed(elevation, sizeof(elevation), horizontal->elevation_deg, 0);
+  format_fixed(altitude, sizeof(altitude), horizontal->altitude_deg, 0);
   snprintf(buffer, size, "%s %s" DEG "  %s %s" DEG,
-           l10n(STR_AZ), azimuth, l10n(STR_EL), elevation);
+           l10n(STR_AZ), azimuth, l10n(STR_ALT), altitude);
 }
 
 static void append_banner_magnitude(char *buffer, size_t size, double magnitude) {
@@ -382,7 +382,7 @@ static NOINLINE void calculate_satellite(time_t now) {
                        temperature_c(now), &later)) {
     double daz = astro_fabs(later.azimuth_deg - s_horizontal.azimuth_deg);
     s_rate_az_deg_s = daz > 180 ? 360 - daz : daz;
-    s_rate_el_deg_s = astro_fabs(later.elevation_deg - s_horizontal.elevation_deg);
+    s_rate_alt_deg_s = astro_fabs(later.altitude_deg - s_horizontal.altitude_deg);
   }
 }
 
@@ -390,7 +390,7 @@ static void calculate_position_now(bool force) {
   time_t now = time(NULL);
   s_horizontal_valid = false;
   s_rate_az_deg_s = 0;
-  s_rate_el_deg_s = 0;
+  s_rate_alt_deg_s = 0;
   s_satellite_state = CATALOG_SAT_OK;
   if (!s_object_valid || !clock_valid(now)) return;
   if (is_satellite(s_catalog.provider)) {
@@ -434,7 +434,7 @@ static NOINLINE void calculate_horizontal(time_t now) {
         double daz = astro_fabs(later.azimuth_deg - s_horizontal.azimuth_deg);
         if (daz > 180) daz = 360 - daz;
         s_rate_az_deg_s = daz;
-        s_rate_el_deg_s = astro_fabs(later.elevation_deg - s_horizontal.elevation_deg);
+        s_rate_alt_deg_s = astro_fabs(later.altitude_deg - s_horizontal.altitude_deg);
       }
     }
   }
@@ -443,7 +443,7 @@ static NOINLINE void calculate_horizontal(time_t now) {
 // Forgets the shown labels, so the next position decides them without hysteresis.
 static void reset_label_history(void) {
   s_label_az = false;
-  s_label_el = false;
+  s_label_alt = false;
   s_error_valid = false;
 }
 
@@ -451,10 +451,10 @@ static void reset_label_history(void) {
 static NOINLINE void calculate_error(void) {
   AstroErrorInput input = {
     .distance_au = s_current.position.equatorial.distance_au,
-    .elevation_deg = s_horizontal.elevation_deg,
+    .altitude_deg = s_horizontal.altitude_deg,
     .refraction = s_settings.refraction,
     .rate_az_deg_s = s_rate_az_deg_s,
-    .rate_el_deg_s = s_rate_el_deg_s,
+    .rate_alt_deg_s = s_rate_alt_deg_s,
   };
   if (s_object.provider == CATALOG_FIXED) {
     input.path = ASTRO_PATH_FIXED;
@@ -480,15 +480,15 @@ static NOINLINE void calculate_error(void) {
   AstroError error;
   astro_error_estimate(&input, &error);
   s_error_az_deg = error.az_deg;
-  s_error_el_deg = error.el_deg;
+  s_error_alt_deg = error.alt_deg;
   double res_deg = precise_display() ? 0.01 : 0.1;
   uint32_t az_ms = astro_refresh_ms(res_deg, error.az_deg, s_rate_az_deg_s);
-  uint32_t el_ms = astro_refresh_ms(res_deg, error.el_deg, s_rate_el_deg_s);
+  uint32_t alt_ms = astro_refresh_ms(res_deg, error.alt_deg, s_rate_alt_deg_s);
   s_total_az_deg = astro_total_error(error.az_deg, s_rate_az_deg_s, az_ms);
-  s_total_el_deg = astro_total_error(error.el_deg, s_rate_el_deg_s, el_ms);
+  s_total_alt_deg = astro_total_error(error.alt_deg, s_rate_alt_deg_s, alt_ms);
   s_label_az = astro_error_label(error.az_deg, s_total_az_deg, res_deg, s_label_az);
-  s_label_el = astro_error_label(error.el_deg, s_total_el_deg, res_deg, s_label_el);
-  s_error_refresh_ms = az_ms < el_ms ? az_ms : el_ms;
+  s_label_alt = astro_error_label(error.alt_deg, s_total_alt_deg, res_deg, s_label_alt);
+  s_error_refresh_ms = az_ms < alt_ms ? az_ms : alt_ms;
   s_error_valid = true;
 }
 
@@ -999,6 +999,9 @@ static void update_display(void) {
   }
   if (s_horizontal_valid && !s_horizontal.azimuth_defined) s_screen.icon = STATUS_ICON_WARNING;
   if (main_text) {
+#if defined(ASTRO_SATELLITES)
+    s_screen.satellite = s_object_valid && is_satellite(s_catalog.provider);
+#endif
     if (s_horizontal_valid && s_horizontal.azimuth_defined) {
       format_angle(s_screen.azimuth, sizeof(s_screen.azimuth), s_horizontal.azimuth_deg, true);
       if (s_error_valid) {
@@ -1008,13 +1011,13 @@ static void update_display(void) {
       format_angle_placeholder(s_screen.azimuth, sizeof(s_screen.azimuth));
     }
     if (s_horizontal_valid) {
-      format_angle(s_screen.elevation, sizeof(s_screen.elevation), s_horizontal.elevation_deg,
+      format_angle(s_screen.altitude, sizeof(s_screen.altitude), s_horizontal.altitude_deg,
                    false);
       if (s_error_valid) {
-        set_marker(s_screen.el_marker, sizeof(s_screen.el_marker), s_label_el, s_total_el_deg);
+        set_marker(s_screen.alt_marker, sizeof(s_screen.alt_marker), s_label_alt, s_total_alt_deg);
       }
     } else {
-      format_angle_placeholder(s_screen.elevation, sizeof(s_screen.elevation));
+      format_angle_placeholder(s_screen.altitude, sizeof(s_screen.altitude));
     }
   }
   if (main_text && s_object_valid && is_satellite(s_catalog.provider)) {
@@ -1173,15 +1176,15 @@ static void save_selection_later(void) {
 }
 
 /* Not inlined into the catalog search, which calculates positions deep in the stack. */
-static NOINLINE bool object_elevation(time_t now, const AstroObserver *observer,
+static NOINLINE bool object_altitude(time_t now, const AstroObserver *observer,
                                             const AstroEquatorial *position,
-                                            double *elevation_deg) {
+                                            double *altitude_deg) {
   AstroHorizontal horizontal;
   if (!astro_horizontal(astro_julian_day(now), observer, position, s_settings.refraction,
                         temperature_c(now), &horizontal)) {
     return false;
   }
-  *elevation_deg = horizontal.elevation_deg;
+  *altitude_deg = horizontal.altitude_deg;
   return true;
 }
 
@@ -1199,9 +1202,9 @@ static SearchStatus find_object(const Catalog *catalog, uint16_t start, int dire
   AstroObserver observer;
   bool has_location = location_observer(&observer) && clock_valid(now);
   // The bypass test is repeated where it is used: a local copy would enlarge this deep frame.
-  result->notices.ignored_elevation = !bypass_filters(catalog) &&
-                                      s_settings.min_elevation_enabled && !has_location;
-  result->notices.skipped_elevation = false;
+  result->notices.ignored_altitude = !bypass_filters(catalog) &&
+                                      s_settings.min_altitude_enabled && !has_location;
+  result->notices.skipped_altitude = false;
   bool failed = false;
   uint16_t searched = 0;
   SearchStatus status = SEARCH_NO_MATCH;
@@ -1245,16 +1248,16 @@ static SearchStatus find_object(const Catalog *catalog, uint16_t start, int dire
     if (!bypass_filters(catalog) && s_settings.max_magnitude_enabled &&
         result->position.magnitude_known &&
         result->position.magnitude > s_settings.max_magnitude) continue;
-    if (!bypass_filters(catalog) && s_settings.min_elevation_enabled &&
+    if (!bypass_filters(catalog) && s_settings.min_altitude_enabled &&
         has_location) {
-      double elevation_deg;
-      if (!object_elevation(now, &observer, &result->position.equatorial, &elevation_deg)) {
-        ASTRO_LOG(APP_LOG_LEVEL_WARNING, "Could not evaluate elevation for %s", result->object.id);
+      double altitude_deg;
+      if (!object_altitude(now, &observer, &result->position.equatorial, &altitude_deg)) {
+        ASTRO_LOG(APP_LOG_LEVEL_WARNING, "Could not evaluate altitude for %s", result->object.id);
         failed = true;
         continue;
       }
-      if (elevation_deg < s_settings.min_elevation) {
-        result->notices.skipped_elevation = true;
+      if (altitude_deg < s_settings.min_altitude) {
+        result->notices.skipped_altitude = true;
         continue;
       }
     }
@@ -1272,9 +1275,9 @@ static SearchStatus find_object(const Catalog *catalog, uint16_t start, int dire
 }
 
 static void show_filter_banner(FilterNotices notices) {
-  if (notices.ignored_elevation) {
+  if (notices.ignored_altitude) {
     start_banner(l10n(STR_FILTER_NEEDS_LOCATION), true);
-  } else if (notices.skipped_elevation && !s_filter_notice_acknowledged) {
+  } else if (notices.skipped_altitude && !s_filter_notice_acknowledged) {
     // Persist storage is written only when the value changes (DESIGN §10.3).
     if (!s_filter_notice_pending_saved) {
       if (persist_write_bool(FILTER_NOTICE_ACK_KEY, false) < 0) {
@@ -1365,7 +1368,7 @@ static NOINLINE void debug_log_satellite(void) {
       catalog_apparent(&s_catalog, &s_object, NULL, astro_julian_tt(jd_utc), &position) &&
       astro_horizontal(jd_utc, &observer, &position.equatorial, s_settings.refraction,
                        temperature_c(now), &horizontal)) {
-    format_centideg(elevation, sizeof(elevation), horizontal.elevation_deg);
+    format_centideg(elevation, sizeof(elevation), horizontal.altitude_deg);
     format_centideg(azimuth, sizeof(azimuth), horizontal.azimuth_deg);
   }
   APP_LOG(APP_LOG_LEVEL_INFO, "SAT %s age=%sh req=%d el=%s az=%s", s_object.id, age,
@@ -1561,7 +1564,7 @@ static bool cycle_object(int direction, bool animate) {
   save_selection_later();
   if (animate && moved) ui_slide_next_update(direction > 0 ? UI_SLIDE_UP : UI_SLIDE_DOWN);
   else if (animate) ui_bump_next_update(direction > 0 ? UI_SLIDE_UP : UI_SLIDE_DOWN);
-  if (s_banner_controls) s_search.notices.ignored_elevation = false;
+  if (s_banner_controls) s_search.notices.ignored_altitude = false;
   show_filter_banner(s_search.notices);
   return false;
 }
@@ -1867,7 +1870,7 @@ static NOINLINE bool step_may_be_slow(int direction) {
   }
   time_t now = time(NULL);
   bool filtered = !bypass_filters(&s_catalog) &&
-                  (s_settings.min_elevation_enabled || s_settings.max_magnitude_enabled);
+                  (s_settings.min_altitude_enabled || s_settings.max_magnitude_enabled);
   for (uint16_t step = 1; step <= (filtered ? s_catalog.count : 1); ++step) {
     uint16_t index = (s_object_index + direction * step + s_catalog.count * 2) % s_catalog.count;
     CatalogObject object;

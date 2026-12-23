@@ -38,7 +38,7 @@ int main(int argc, char **argv) {
       fclose(file);
       return 1;
     }
-    printf("%.9f %.9f\n", horizontal.azimuth_deg, horizontal.elevation_deg);
+    printf("%.9f %.9f\n", horizontal.azimuth_deg, horizontal.altitude_deg);
   }
   if (fields != EOF) {
     fprintf(stderr, "Invalid pointing reference input\n");
