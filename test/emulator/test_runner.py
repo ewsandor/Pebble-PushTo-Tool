@@ -10,7 +10,7 @@ import tempfile
 from types import ModuleType, SimpleNamespace
 import re
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import zipfile
 
 from PIL import Image, ImageDraw
@@ -584,6 +584,108 @@ class RunnerTests(unittest.TestCase):
             self.assertEqual(report["startup_retry"]["reset_reasons"],
                              ["Safely rebooted due to Event Queue Full"])
 
+    def test_flash_bug_reset_needs_a_matching_reboot_cause(self):
+        watchdog = b"\x01Dangerously rebooted due to Watchdog: Bits 0x81, Mask 0x83ZDx"
+        # Recorded on chalk: the assert's address and status, then the reboot message.
+        reboot = b"\x01Safely rebooted due to Assert: LR 0x8063609P"
+        flash = (b"\x14NL:52e2 8063609\\zQYUU\x03P!\x02\x03\x032" + b"\x01" * 16 +
+                 b"\t*S\x93\xd1\xe6\xa3\xa2\x01\x01\x01\x01\x16NL:182ba fffffff6\xdb")
+        for data, expected in (
+                (watchdog, (["Watchdog"], True)),
+                (flash + reboot, (["Assert"], True)),
+                (reboot, (["Assert"], False)),
+                (flash.replace(b"8063609", b"8011111") + reboot, (["Assert"], False)),
+                (flash.replace(b"fffffff6", b"1") + reboot, (["Assert"], False)),
+                (flash + reboot + watchdog, (["Assert", "Watchdog"], True)),
+                # An app stack overflow, alone or next to a real match, must fail.
+                (b"Dangerously rebooted due to HardFault: LR 0x0", (["HardFault"], False)),
+                (watchdog + b"rebooted due to HardFault: LR 0x0",
+                 (["Watchdog", "HardFault"], False)),
+                (b"Safely rebooted due to Event Queue Full", (["Event"], False)),
+                (b"Booting firmware", ([], False))):
+            with self.subTest(data=data), tempfile.TemporaryDirectory() as directory:
+                console = run.emulator_state.ConsoleCapture("chalk", Path(directory) / "console.log")
+                console.path.write_bytes(watchdog + data)
+                console.offset = len(watchdog)  # an earlier start()'s reset does not count
+                self.assertEqual(console.flash_bug_resets(), expected)
+
+    def test_flash_bug_reset_waits_for_the_late_reboot(self):
+        console = SimpleNamespace(connected=True)
+        emulator = SimpleNamespace(console=console)
+        # (firmware resets, console result) per poll: the case fails before the watchdog fires.
+        for polls, expected in (
+                ([(0, ([], False)), (1, ([], False)), (1, (["Watchdog"], True))], ["Watchdog"]),
+                ([(0, ([], False)), (1, (["HardFault"], False))], None),
+                ([(None, ([], False))], None),
+                ([(0, ([], False))] * 100, None)):
+            with self.subTest(polls=polls[:3]):
+                resets, results = iter([p[0] for p in polls]), iter([p[1] for p in polls])
+                emulator.firmware_resets = lambda: next(resets)
+                console.flash_bug_resets = lambda: next(results)
+                clock = itertools.count()
+                with patch.object(run.time, "sleep"), \
+                     patch.object(run.time, "monotonic", side_effect=lambda: next(clock)):
+                    self.assertEqual(run.flash_bug_reset(emulator), expected)
+
+    def test_case_is_retried_once_only_after_a_flash_bug_reset(self):
+        # Failures of successive attempts, the reset causes, and whether the case passes.
+        for errors, causes, attempts, passes in (
+                (["hang", None], ["Watchdog"], 2, True),
+                (["hang", "wrong result"], ["Watchdog"], 2, False),
+                (["wrong result", None], None, 1, False)):
+            with self.subTest(errors=errors, causes=causes):
+                emulator = Mock()
+                emulator.console.reset_reasons.return_value = ["rebooted due to Watchdog"]
+                report, calls = {"cases": []}, []
+
+                def check():
+                    calls.append(1)
+                    if errors[len(calls) - 1]:
+                        raise TimeoutError(errors[len(calls) - 1])
+                    return {"case": "ui-favorites"}
+
+                stdout = io.StringIO()
+                with patch.object(run, "flash_bug_reset", return_value=causes), \
+                     patch.dict(run.os.environ, {"GITHUB_ACTIONS": "true"}), \
+                     redirect_stdout(stdout):
+                    if passes:
+                        run.run_case(emulator, report, "debug/chalk", "ui-favorites", check)
+                    else:
+                        with self.assertRaisesRegex(TimeoutError, "wrong result"):
+                            run.run_case(emulator, report, "debug/chalk", "ui-favorites", check)
+                self.assertEqual(len(calls), attempts)
+                self.assertEqual(emulator.restart_after_reset.call_count, attempts - 1)
+                self.assertEqual(report["cases"], [{"case": "ui-favorites"}] if passes else [])
+                self.assertEqual("case_retry" in report, causes is not None)
+                self.assertEqual("::warning::debug/chalk: ui-favorites" in stdout.getvalue(),
+                                 causes is not None)
+                if causes and passes:
+                    # The retry is spent: a second reset in the same run fails.
+                    with patch.object(run, "flash_bug_reset", return_value=causes), \
+                         redirect_stdout(io.StringIO()), self.assertRaises(TimeoutError):
+                        run.run_case(emulator, report, "debug/chalk", "ui-banner",
+                                     Mock(side_effect=TimeoutError("hang")))
+                    self.assertEqual(report["case_retry"]["case"], "ui-favorites")
+
+    def test_restart_ignores_the_log_before_the_reset(self):
+        with tempfile.TemporaryDirectory() as directory:
+            emulator = run.Emulator("chalk", Path("x.pbw"), Path(directory),
+                                    {"appKeys": {}, "uuid": "test"})
+            emulator.log_path.write_text("App install succeeded\nERROR: connection closed\n")
+            emulator.reference_timestamp = 1
+            emulator.skip_install = True
+            with patch.object(run.warmup, "wait_until_ready"), patch.object(run.time, "sleep"), \
+                 patch.object(run.emulator_state, "ConsoleCapture"), \
+                 patch.object(run.subprocess, "Popen") as popen, \
+                 patch.object(emulator, "set_app_running"), patch.object(emulator, "configure"):
+                popen.return_value.poll.return_value = None
+                emulator.restart_after_reset("debug/chalk")
+            self.assertIsNone(emulator.reference_timestamp)
+            self.assertEqual(emulator.logs(), "")
+            self.assertIn("ERROR", emulator.log_path.read_text())
+            emulator.log_file.close()
+            emulator.commands.close()
+
     def test_emulator_does_not_count_the_initial_boot_as_a_reset(self):
         with tempfile.TemporaryDirectory() as directory:
             emulator = run.Emulator("diorite", Path("x.pbw"), Path(directory),
@@ -630,6 +732,9 @@ class RunnerTests(unittest.TestCase):
                         if failure and self.platform == "emery" and case.name == "second":
                             raise AssertionError("bad pointing")
                         return {"case": case.name, "live_clock": live_clock}
+
+                    def firmware_resets(self):
+                        return None
 
                     def screenshot(self, image):
                         image.write_bytes(b"failure screen")

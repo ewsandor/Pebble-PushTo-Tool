@@ -9,7 +9,7 @@
 * No menus on the watch. All configuration is done on the phone.
 * Layout metrics and drawing are in `src/c/ui/main_window.c`, selected per platform at compile time
   (`PBL_DISPLAY_WIDTH/HEIGHT`, `PBL_ROUND`). The main screen and banner share a custom canvas layer;
-  status icons are drawn as Pebble Draw Command (PDC) images.
+  status icons and object type icons (§9.12) are drawn as Pebble Draw Command (PDC) images.
 
 ## 9.2 Main screen — Pebble Time 2 (emery, 200×228)
 
@@ -18,7 +18,7 @@
 | Region (y, px) | Content | Font |
 |---|---|---|
 | Status bar (0–24) | Local time (left); temperature and status icons (right) | Gothic 18 Bold; icons 25 px |
-| Label | Catalog ID and common name on one line (the type label stands in for a missing name unless the catalog hides it); ellipsis if too long | Gothic 24 Bold |
+| Label | Type icon (25 px, emery and gabbro only), then catalog ID and common name on one line (the type label stands in for a missing name unless the catalog hides it); see below if too long | Gothic 24 Bold, 18 Bold |
 | Az row | `AZ` caption on the left; value right-aligned | Gothic 18 Bold; LECO 60 at 0.1°, LECO 42 at 0.01° |
 | El row | `EL` caption on the left; value right-aligned, sign only if negative | Gothic 18 Bold; same value font as Az |
 | Footer (200–228) | Next rise or set event (left); magnitude (right) | Gothic 18 |
@@ -29,6 +29,13 @@
   common name, else the ID (never the type label), else the shown name. "ID and name" (the
   default) shows the ID, a colon and the shown name, for example `M13: Hercules Cluster` or
   `M92: Globular cluster`.
+* On emery and gabbro the type icon (§9.12) is 4 px before the label, centered on its capitals, also
+  where the catalog hides the type words. Empty Favorites has no object and no icon. The 64 KB
+  platforms have no icon on the main screen, so that the label keeps the full width.
+* A label that does not fit beside the icon is shortened on emery and gabbro: in "ID and name"
+  mode, stand-in type words are dropped first (`NGC 6781: Planetary nebula` becomes `NGC 6781`;
+  `ScreenState.label_id_len`), then the font steps down to Gothic 18 Bold, then an ellipsis. The
+  64 KB platforms only use the ellipsis.
 * The status icons are the flashlight-on indicator (§6.8) and the status icon of §9.7. They appear
   only while their conditions are active.
 * At 0.01° precision, `"359.99°"` measures about 158 px in LECO 42, which still fits within 200 px.
@@ -46,7 +53,8 @@
 | Row | Content | Font |
 |---|---|---|
 | Title | Catalog title (left); position in the catalog, e.g. `31 / 110` (right). On round screens the title is centered with the position below it | Gothic 18 Bold, 14 Bold if needed |
-| Type | Object type label (§8.3); empty if hidden or if the object has no common name (the label is then in the name row) | Gothic 24 (emery, gabbro) or Gothic 18 |
+| Icon (emery) | 50 px type icon (§9.12), above the ID | |
+| Type | Type icon (25 px gabbro, 18 px others; not emery) and object type label (§8.3) centered as one group, or the icon alone if there is no label here. The label is empty if hidden or if the object has no common name (it is then in the name row). Above the ID; on emery below the name | Gothic 24 (emery, gabbro) or Gothic 18 |
 | ID | Catalog ID, or the common name if there is no ID | Largest fitted font, beginning with Bitham 42 Bold |
 | Name | Common name, or the type label if there is no name and the type is not hidden; up to two lines | Largest fitted Gothic 28, 24 or 18 Bold, then ellipsis |
 | Preview (emery and gabbro only) | Whole-degree azimuth and elevation, plus magnitude when enabled and known, e.g. `AZ 123°  EL -4°  MAG 5.2`, at the bottom edge; hidden when current coordinates are unavailable | Fitted Gothic 18 or 14 |
@@ -56,9 +64,15 @@
   `TEST_PREVIEW` log line.
 * The banner is shown for 1.5 s after the object or catalog changes, then dismissed by a timer.
 * Rows have fixed heights for each screen size, so a missing line (no type label, no common name, no
-  preview) leaves its row empty and the others do not move. The type, ID and name rows form one
-  group with equal gaps between glyphs, centered between the title and the preview (or the bottom
-  edge).
+  preview) leaves its row empty and the others do not move. Except on emery, the type, ID and name
+  rows form one group with equal gaps between glyphs, centered between the title and the preview
+  (or the bottom edge).
+* **Emery** has the large icon above the ID and the type words below the name. There are exactly
+  two positions, so that nothing moves while stepping through a catalog: one when a line follows
+  the ID (name or type words) and one 32 px lower for an ID alone (Sun, planets), which would look
+  top-heavy otherwise. The icon is never beside the ID and the group is not centered per object.
+  When type words follow the name, the name row is 60 px instead of 76 px (two lines of Gothic 28
+  or 24, three of 18), which keeps the type words clear of the preview.
 * On rectangular screens the title shares its row with the position: it steps down to Gothic 14
   Bold and then falls back to the catalog's short title (`# short_title:`) if it does not fit.
 * The type row is shown only when the name does not already say it. An object with a common name
@@ -124,7 +138,7 @@ off.
 | Region | flint | gabbro |
 |---|---|---|
 | Status line | Time, temperature, icons (Gothic 18 Bold; icons 18 px) | Time, temperature, one icon, centered (Gothic 18 Bold) |
-| Label | ID and name, or type label (Gothic 18 Bold) | ID and name, centered on one line with ellipsis (Gothic 24 Bold) |
+| Label | ID and name, or type label (Gothic 18 Bold), no icon | 25 px type icon and ID and name, centered as one group (Gothic 24 Bold, then §9.2's shortening) |
 | Az/El captions | Top left of each row (Gothic 14 Bold), followed by the error label | Centered above each value (Gothic 14 Bold), centered together with the label |
 | Az/El values | Right-aligned (LECO 38 Bold) | Centered (LECO 60 at 0.1°, LECO 42 at 0.01°) |
 | Footer | Next event; `mag` (Gothic 18) | Next event and `Magnitude`, centered (Gothic 18) |
@@ -146,10 +160,18 @@ off.
 ## 9.5 Font ladder (largest that fits)
 
 All platforms distribute the space around and between the AZ/EL captions and readings using
-the visible height of the label and numeric fonts, rather than fixed row positions. With no
+the visible height of the label and numeric fonts, rather than fixed row positions. On emery the label row
+is as tall as its type icon (§9.12), which is taller than the label's text.
+Gabbro instead spaces its groups by visible ink: each caption is 4 px above its value, and the
+gaps from the clock to the label, the label to AZ, AZ to EL and EL to the footer are equal at about
+13 to 14 px. The footer's two lines are 8 px apart, and a one-line footer (no magnitude, a
+satellite's pass, a reason) is centered in the space of two, so the readings do not move. The label
+(`label_y` 40, 186 px wide from x = 37) stays at least 6 px inside the circle; it sets the top
+margin (about 23 px above the clock, 19 px below the footer).
+With no
 footer, chalk uses an inset from the bottom to keep the readings inside the circular display.
 The clock, temperature and icons share a vertical center in the top status row. Footer text, where
-present, is vertically centered; gabbro centers the visible one- or two-line block.
+present, is vertically centered; gabbro's is placed as described above.
 
 Emery and gabbro use LECO 60 Regular at 0.1° when the widest azimuth fits, and LECO 42 otherwise,
 including at 0.01°. On other platforms the app picks the first font in the ladder whose rendered width
@@ -308,7 +330,7 @@ generated from CSV metadata, the personal/scientific-use notice (§13.2) and the
 
 ## 9.11 Design mockups
 
-These are design mockups (scale 2) with sample values, not captured runtime screenshots. The
+The sheets on this page predate the object type icons (§9.12). These are design mockups (scale 2) with sample values, not captured runtime screenshots. The
 location icon and banner content are illustrative. The emery and gabbro renderings are also shown
 in the [README](../../README.md#interface-mockups). All images use the same scale; the top row
 shows required platforms and the bottom row best-effort platforms. Chalk has no footer or
@@ -344,3 +366,34 @@ The 64 KB platforms cap displayed coordinates at 0.1° even when 0.01° is selec
 **12-hour clock, local weather on**
 
 ![12-hour clock and local weather enabled on all platforms](../images/sheets/weather12h.png)
+
+## 9.12 Object type icons
+
+25 icons: the 16 catalog types (§8.3), satellite, the Sun and the seven planets. The Sun and the
+planets are chosen by body, not by type; the generic "planet" (banded disc) is for any other
+planet. `update_display` puts the choice in `ScreenState.type_icon`.
+
+| Size | Stroke | Platforms | Used on |
+|---|---|---|---|
+| 18 px (own drawing) | 2 px (1 px constellation lines) | flint, basalt, chalk, diorite | banner |
+| 25 px | 2 px | emery, gabbro | main screen; gabbro banner |
+| 50 px | 3 px | emery | banner |
+
+* Black outline and white fill, only the angles of the Pebble style guide, and one PDC resource for
+  both themes (recolored like the status icons). A star is a four-point diffraction spike star (a
+  five-point star would read as "favorite"); double and multiple add companions; variable is half
+  filled; globular cluster and planetary nebula follow star-atlas symbols; only Saturn has large
+  tilted rings (Uranus has a steep ring); constellation is Cassiopeia's W, asterism the Big Dipper,
+  "other" an eyepiece view.
+* The builder cuts off the blank columns at each side, so an image is as wide as its drawing and
+  the 4 px gap to the text looks the same for every icon.
+* Draw 2 px dots as a 1 px stroked, filled square on pixel centers: a zero-length stroke is gray on
+  the antialiased platforms. Unstroked fills lose edge pixels, so stroke solid shapes.
+* The icons are loaded with the status icons (`update_icons`), never while drawing: at most one
+  image for the shown screen and one for the screen a transition replaces. A failed load logs
+  "Could not load icon" and leaves the space empty.
+* Sources are `assets/icons/types/<type>_<size>.svg`. `python3 tools/build_type_icons.py` lints
+  them (angles, half-pixel grid, bounds, stroke width) and writes the committed
+  `resources/icons/types/*.pdc`; `test/tools/test_type_icons.py` fails on a stale file. The
+  resources are registered in `package.json` per size in the order of the builder's `NAMES`
+  (type codes 0-16, Sun, Mercury to Neptune), which `main_window.c` checks at compile time.

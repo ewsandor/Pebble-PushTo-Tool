@@ -899,6 +899,18 @@ static const char *object_type_label(void) {
   return s_object.type_hidden ? "" : l10n_object_type(s_object.type);
 }
 
+// The current object's type icon (ScreenState.type_icon). The Sun and the planets have their own
+// icons after the object types; planet index 2 is the Earth.
+static uint8_t object_type_icon(void) {
+  if (s_object.provider == CATALOG_SOLAR_SYSTEM) {
+    if (s_object.body_kind == ASTRO_SUN) return L10N_OBJECT_TYPE_COUNT + 1;
+    if (s_object.body_kind == ASTRO_PLANET) {
+      return L10N_OBJECT_TYPE_COUNT + 2 + s_object.body_index - (s_object.body_index > 2);
+    }
+  }
+  return s_object.type < L10N_OBJECT_TYPE_COUNT ? s_object.type + 1 : 0;
+}
+
 /* Why the current satellite has no position (DESIGN §9.7), or NULL if that is not the reason.
  * "Elements need refresh" is narrower than the former "Orbital elements need refresh" (171 px) in Gothic 18, which fits the 192 px reason line of
  * the widest rectangular screen with satellites (emery); the round screens draw an icon only. */
@@ -923,6 +935,7 @@ static void update_display(void) {
   s_screen.flashlight = s_flashlight_on;
   s_screen.animate = s_settings.animations;
   s_screen.reason = "";
+  if (s_object_valid) s_screen.type_icon = object_type_icon();
   // The label, coordinates, error markers, rise/set and magnitude share storage with the banner
   // text in ScreenState.
   bool main_text = !s_banner_active;
@@ -948,6 +961,9 @@ static void update_display(void) {
     } else {
       snprintf(s_screen.label, sizeof(s_screen.label), "%s%s%s", s_object.id,
                s_object.id[0] && shown_name[0] ? ": " : "", shown_name);
+#if defined(LARGE_COORDINATE_LAYOUT)
+      if (!s_object.name[0] && shown_name[0]) s_screen.label_id_len = strlen(s_object.id);
+#endif
     }
   }
   AstroObserver observer;

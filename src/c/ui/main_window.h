@@ -2,6 +2,11 @@
 
 #include <pebble.h>
 
+// emery and gabbro: larger coordinate fonts, 25 px icons and a label that can be shortened.
+#if defined(PBL_PLATFORM_EMERY) || defined(PBL_PLATFORM_GABBRO)
+#define LARGE_COORDINATE_LAYOUT
+#endif
+
 typedef enum {
   STATUS_ICON_NONE,
   STATUS_ICON_LOCATION,
@@ -28,6 +33,13 @@ typedef struct {
   bool filter_notice;
   bool has_message;  // banner: the message below, else the object texts.
   StatusIcon icon;
+  // The object's type icon, 1-based in the order of tools/build_type_icons.py; 0 for none.
+  uint8_t type_icon;
+#if defined(LARGE_COORDINATE_LAYOUT)
+  // Length of the ID that may replace a `label` that does not fit (it is followed by stand-in
+  // type words only); 0 if the label must not be shortened.
+  uint8_t label_id_len;
+#endif
   char clock[20];
   char temperature[16];
   // A static l10n string, or "" for none.

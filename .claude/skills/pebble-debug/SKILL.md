@@ -62,7 +62,8 @@ wait; grep -v PHONESIM logs.txt
 ```
 
 - `ASTRO_LOG` (`src/c/logging.h`) prints only in debug builds, except errors,
-  which always print with the prefix `ASTRO_ERROR`.
+  which always print with the prefix `ASTRO_ERROR` (debug builds of the 64 KB platforms print it in
+  place of the file name: `ASTRO_ERROR:0> Text`).
 - Debug lines carry no file name or line (`[12:00:00] :0> Transition stop`). Each
   message text is unique in `src/c`, so grep the source for the text to find the
   call. To get `file.c:line` back for one module while debugging, put

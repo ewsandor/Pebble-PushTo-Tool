@@ -37,6 +37,8 @@ FATAL = re.compile(r"(?:ASTRO_ERROR|\bERROR\b|\bE\s+\d\d:\d\d:\d\d|"
 # Matched on the message text: debug builds log without file:line (src/c/logging.h).
 LOCATION_WARNING = re.compile(r"> Phone location error: [123]\b")
 CLOCK_CHANGE_QUARANTINE = {}
+# A hung firmware reboots about 6.5 s after it stops, then logs the cause: a case can fail first.
+RESET_CAUSE_WAIT = 20
 BASE_SETTINGS = {"CFG_LABEL_MODE": 0, "CFG_SHOW_TIME": 0, "CFG_SHOW_EVENT": 0,
                  "CFG_SHOW_MAG": 0, "CFG_USE_WEATHER": 0, "WX_CLEAR": 1,
                  "CFG_PRECISION": 0, "CFG_BANNER": 0, "CFG_INVERT": 0,
@@ -372,6 +374,8 @@ def validate_main_layout(path, platform, rows, inverted):
 
 
 class Emulator:
+    log_offset = 0  # logs() starts here: the end of app.log at the last start()
+
     def __init__(self, platform, pbw, output, appinfo):
         self.platform, self.pbw, self.output = platform, pbw, output
         self.keys, self.uuid = appinfo["appKeys"], appinfo["uuid"]
@@ -448,7 +452,7 @@ class Emulator:
                  *(["--bytes", *blobs] if blobs else []))
 
     def logs(self):
-        return self.log_path.read_text(errors="replace")
+        return self.log_path.read_bytes()[self.log_offset:].decode(errors="replace")
 
     def wait(self, pattern, timeout=30):
         deadline = time.monotonic() + timeout
@@ -472,6 +476,8 @@ class Emulator:
         self.boot_baseline = self.console.boots() if restart else 0
         self.console.start()
         self.log_file = self.log_path.open("a" if restart else "w")
+        # Old errors and responses must not decide a retry.
+        self.log_offset = self.log_path.stat().st_size
         if self.skip_install:
             # On diorite, an install with --logs right after the warm-up's install
             # resets the firmware far more often than a plain install, so attach
@@ -2161,6 +2167,14 @@ hold()
         # Without a running QEMU the install itself boots the watch: not a reset.
         return max(0, boots - (0 if self.qemu_was_running else 1))
 
+    def restart_after_reset(self, label):
+        """Reinstall (or reattach to) the app once the rebooted firmware is ready."""
+        self.stop_logs()
+        warmup.wait_until_ready(self.platform, label)
+        time.sleep(warmup.MIN_UPTIME)
+        self.reference_timestamp = self.reference_applied_at = None
+        self.start(restart=True)
+
     def diagnostics(self, stage):
         alive = emulator_state.qemu_alive(self.platform)
         resets = self.firmware_resets()
@@ -2270,11 +2284,45 @@ def start_with_retry(emulator, label):
           f"retrying startup once", flush=True)
     for reason in retry["reset_reasons"]:
         print(f"  reset reason: {reason}", flush=True)
-    emulator.stop_logs()
-    warmup.wait_until_ready(emulator.platform, label)
-    time.sleep(warmup.MIN_UPTIME)
-    emulator.start(restart=True)
+    emulator.restart_after_reset(label)
     return retry
+
+
+def flash_bug_reset(emulator):
+    """Reboot causes when the watch was reset by the QEMU flash bug (issue #142), else None."""
+    deadline = time.monotonic() + RESET_CAUSE_WAIT
+    while (resets := emulator.firmware_resets()) is not None:
+        causes, match = emulator.console.flash_bug_resets()
+        if resets and causes:
+            return causes if match else None
+        if time.monotonic() >= deadline:
+            break
+        time.sleep(0.5)
+    return None
+
+
+def run_case(emulator, report, label, name, check):
+    """Run a case, retrying once per run only when the QEMU flash bug reset the watch.
+
+    A wrong result, an app error or crash, and any other reboot still fail.
+    """
+    report["active_case"] = name
+    print(f"{label}: {name}", flush=True)
+    try:
+        result = check()
+    except Exception as error:
+        causes = None if "case_retry" in report else flash_bug_reset(emulator)
+        if not causes:
+            raise
+        report["case_retry"] = {"case": name, "error": str(error), "reset_causes": causes,
+                                "reset_reasons": emulator.console.reset_reasons()}
+        message = (f"{label}: {name}: emulator flash bug reset the watch "
+                   f"({', '.join(causes)}; issue #142); retrying the case once")
+        print(f"::warning::{message}" if os.environ.get("GITHUB_ACTIONS") else message, flush=True)
+        print(f"  failure: {error}", flush=True)
+        emulator.restart_after_reset(label)
+        result = check()
+    report["cases"].append(result)
 
 
 def collect_diagnostics(report, emulator):
@@ -2351,23 +2399,20 @@ def run_suite(args, project, platforms, output):
                     })
                     print(f"{mode}/{platform}: SKIPPED live-clock-change ({quarantine})", flush=True)
                 elif "live-clock-change" in selected_names:
-                    report["active_case"] = "live-clock-change"
-                    print(f"{mode}/{platform}: live-clock-change", flush=True)
-                    report["cases"].append(emulator.check_clock_change(cases, objects))
+                    run_case(emulator, report, f"{mode}/{platform}", "live-clock-change",
+                             lambda: emulator.check_clock_change(cases, objects))
                 for case in pointing:
                     if case.precise and not supports_precise_display(platform):
                         reason = "0.01-degree display is unavailable on 64 KB platforms"
                         report["skipped"].append({"case": case.name, "reason": reason})
                         print(f"{mode}/{platform}: SKIPPED {case.name} ({reason})", flush=True)
                         continue
-                    report["active_case"] = case.name
-                    print(f"{mode}/{platform}: {case.name}", flush=True)
-                    report["cases"].append(emulator.check(case, objects, live_clock=not quarantine))
+                    run_case(emulator, report, f"{mode}/{platform}", case.name,
+                             lambda: emulator.check(case, objects, live_clock=not quarantine))
                     (directory / f"{case.name}.png").unlink()
                 for name in interactions:
-                    report["active_case"] = name
-                    print(f"{mode}/{platform}: {name}", flush=True)
-                    report["cases"].append(emulator.check_interaction(name, cases[0], objects))
+                    run_case(emulator, report, f"{mode}/{platform}", name,
+                             lambda: emulator.check_interaction(name, cases[0], objects))
                 report["success"] = True
                 report.pop("active_case", None)
             except KeyboardInterrupt:
@@ -2397,7 +2442,8 @@ def run_suite(args, project, platforms, output):
                     emulator.close()
                 finally:
                     (directory / "report.json").write_text(json.dumps(report, indent=2) + "\n")
-                    if report.get("success"):
+                    # A retried run keeps its logs as evidence of the reset.
+                    if report.get("success") and "case_retry" not in report:
                         emulator.log_path.unlink()
                         (directory / "commands.log").unlink()
                         (directory / "console.log").unlink(missing_ok=True)

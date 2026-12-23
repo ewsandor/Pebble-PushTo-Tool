@@ -48,6 +48,8 @@ See [limitations](#limitations-and-open-issues) before using it.
   round-trips.
 - Configurable object name, local time, next rise or set time, magnitude and
   optional local weather temperature, subject to screen space.
+- An icon for the object's type beside its name, and on the selection banner (a
+  large one on Pebble Time 2). The Sun and each planet have their own.
 - High-contrast display with an invert option, a configurable red backlight on
   supported watches, and elevation and magnitude filters.
 - A timed flashlight, warning icons and a selection banner; credits remain in
@@ -114,7 +116,8 @@ if it no longer passes the filters.
 ## Interface mockups
 
 These design renderings show the main screen and the temporary object banner at
-the same scale. Live values and text vary with the selected object.
+the same scale. Live values and text vary with the selected object. They predate
+the object type icons.
 
 | | Pebble Time 2 (emery) | Pebble Round 2 (gabbro) |
 |---|---|---|
@@ -504,8 +507,21 @@ and the parallel workers therefore pass `--skip-install`: the runner attaches
 it. Use it only with the `--pbw` that `warmup.py` just installed. As a backstop,
 the runner retries `start()` once, only when the console shows a firmware reset
 and before any case runs; it prints the retry and records it as `startup_retry`
-in `report.json`. It never retries test cases, and app errors and crashes (which
-do not reboot the firmware) still fail.
+in `report.json`. App errors and crashes (which do not reboot the firmware)
+still fail.
+
+**Case retry (QEMU flash bug).** The SDK's QEMU can fail a flash status check
+([coredevices/qemu #26](https://github.com/coredevices/qemu/issues/26), issue
+#142), which reboots or hangs the watch in the middle of a case. The runner
+therefore retries a failed case, at most once per run, and only when the console
+shows that every reboot since the app started was a firmware `Watchdog` reset, or
+an `Assert` whose log record carries the flash driver's error status. The watchdog covers firmware
+tasks only, so an endless loop in the app does not trip it, and an app stack
+overflow reboots with `HardFault`. Those, any other reboot, and any failure
+without a reboot are not retried. The runner waits up to 20 s for a late reboot
+before it decides. A retry is printed (as a warning annotation in GitHub Actions),
+recorded as `case_retry` in `report.json`, and keeps the run's logs even when the
+retry passes. Remove it once the SDK ships a fixed QEMU.
 
 **Failure diagnostics.** When a runner case fails, `report.json` has a
 `diagnostics` object (`stage` `startup` or `case`, `qemu_alive`,
@@ -609,8 +625,9 @@ no event/magnitude footer or temperature text, although their screen state is
 still checked.
 
 The runner retries a screenshot once if the Pebble CLI reports a screenshot
-protocol timeout; both attempts are recorded in the command log. Other failures
-and failed image checks are not retried. Retries are also printed to the console,
+protocol timeout; both attempts are recorded in the command log. Apart from the
+startup and QEMU flash bug retries above, other failures and failed image checks
+are not retried. Retries are also printed to the console,
 since successful runs discard their command logs. The SDK's public app-run-state
 protocol confirms stopping through its noninteractive Python REPL; a renderer
 capture confirms startup. Fixture changes do not repeatedly reinstall the PBW.
@@ -623,8 +640,8 @@ and screen state for interaction checks. This adds one 32-bit capture flag, no
 persistent buffers or heap allocations, and no capture logging during normal
 operation. Errors keep an `ASTRO_ERROR` marker in both modes so the CLI cannot
 hide their severity. Code also occupies RAM on the smaller watches: release
-builds use about 59 KB of their 64 KB budget (roughly 5.8 KB heap available).
-Debug Flint has roughly 2.2 KB of heap available. Check the SDK's per-platform
+builds use about 59 KB of their 64 KB budget (roughly 6.5 KB heap available).
+Debug Flint has roughly 2.4 KB of heap available. Check the SDK's per-platform
 memory report when changing instrumentation.
 
 The runner fails on app errors, missing responses, wrong selections, malformed

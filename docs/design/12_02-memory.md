@@ -23,18 +23,22 @@ to the release build only; debug builds have none and only need to link.
 
 **Current footprint.**
 
-Release, LTO. Flint: `.text` 54,735 B, `.data` 400 B, `.bss` 3,460 B.
+Release, LTO. Flint: `.text` 55,151 B, `.data` 400 B, `.bss` 3,476 B.
 
 | Platform | RAM | Release free heap at load | Debug free heap at load |
 |---|---:|---:|---:|
-| flint | 64 KB | 6,941 B | 2,119 B |
-| basalt, diorite | 64 KB | 7,049 B | 2,227 B |
-| chalk | 64 KB | 7,366 B | 2,552 B |
-| emery | 128 KB | 31,357 B | 21,238 B |
-| gabbro | 128 KB | 31,282 B | 21,302 B |
+| flint | 64 KB | 6,493 B | 2,402 B |
+| basalt, diorite | 64 KB | 6,601 B | 2,510 B |
+| chalk | 64 KB | 6,918 B | 2,827 B |
+| emery | 128 KB | 30,645 B | 20,542 B |
+| gabbro | 128 KB | 30,554 B | 20,550 B |
 
 All six debug builds link. The release figures include every feature in the standing-cost table
-below; the margin over the 3,168 B gate on flint is 3,773 B.
+below; the margin over the 3,168 B gate on flint is 3,325 B.
+
+Keep flint debug at 2,000 B free or more: startup allocates about 1,120 B and the loaded icons
+come from the rest (two type icons, up to about 230 B each at 18 px), and a failed icon load leaves
+the screen without the icon.
 
 **Resources.**
 
@@ -42,7 +46,8 @@ below; the margin over the 3,168 B gate on flint is 3,773 B.
 |---|---|
 | `catalogs.bin` | 18,781 B |
 | `ephemeris.bin` (VSOP87D + Moon/Pluto coefficients + 4 × 46 minor-body records, version 3) | 28,700 B |
-| `app_resources.pbpack` (all registered app resources, including icons) | 52,571 B |
+| Object type icons (25 per size, up to about 300 B each; 18 px on the 64 KB platforms, 25 px on emery and gabbro, 50 px on emery) | 10,932 B for all three sizes |
+| `app_resources.pbpack` (all registered app resources, including icons) | 55,689 B (64 KB platforms), 60,385 B (emery), 56,578 B (gabbro) |
 | Pebble resource limit | 256 KB |
 
 The ephemeris is the same on every platform. What the watch receives on install (Pebble SDK 4.44,
@@ -50,12 +55,12 @@ release):
 
 | Platform | `app_resources.pbpack` | `pebble-app.bin` | Install total |
 |---|---:|---:|---:|
-| basalt | 52,571 B | 55,400 B | 107,971 B |
-| chalk | 52,571 B | 55,044 B | 107,615 B |
-| diorite | 52,571 B | 55,400 B | 107,971 B |
-| emery | 52,571 B | 95,172 B | 147,743 B |
-| flint | 52,571 B | 55,504 B | 108,075 B |
-| gabbro | 52,571 B | 95,208 B | 147,779 B |
+| basalt | 55,689 B | 55,816 B | 111,505 B |
+| chalk | 55,689 B | 55,484 B | 111,173 B |
+| diorite | 55,689 B | 55,816 B | 111,505 B |
+| emery | 60,385 B | 95,764 B | 156,149 B |
+| flint | 55,689 B | 55,920 B | 111,609 B |
+| gabbro | 56,578 B | 95,816 B | 152,394 B |
 
 The truncated, compact ephemeris is described in §8.3. Keeping the Moon and Pluto tables in
 `ephemeris.bin` instead of compiled C arrays frees about 2.9 KB of heap at load on flint. The
@@ -94,6 +99,7 @@ Emery and gabbro cost figures differ by under 60 B unless two values are given.
 |---|---:|---:|---|
 | Object types on the banner | 364 B | 348 B (emery) | 16 type label strings, their pointers and a larger `Catalog`; the catalog pack is 156 B smaller because type labels are not stored as names |
 | Display precision from an estimated error | 2,164 B | 2,092-2,220 B | `accuracy.c` (error estimate, refresh rule, label decision), per-axis error state and label text |
+| Object type icons (§9.12) | 432 B | 640 / 656 B | two image slots, loading, label and banner layout; the icon images are heap on top, only while shown |
 | Catalog IDs and flags | about 290 B | about 290 B | selection memory keyed by catalog ID, pack format 1 migration (about 180 B), `BYPASS_FILTERS` checks (56 B), `TEST_CATALOG_FLAGS` hook (36 B) |
 | Hidden catalogs | 1,000 B | 1,000 B | hidden-ID list (`visibility.c`), directory accessor, Select skipping |
 | Favorites | about 3.4 KB | about 3.4 KB | `favorites.c`, the per-object provider in `catalog.c`, long-press, empty state and message handling, settings key; 264 B of entries and a 64 B change buffer in `.bss`, plus the scratch `Catalog`; stored lists are compared by checksum, so no function holds a stored-list buffer on the stack |
@@ -114,7 +120,9 @@ The Solar System cache stays as is: lossy entries fail §7.9, and a flag repack 
 its cost. Release builds keep only error logs and do not store their text: an error prints
 `ASTRO_ERROR` (or `ASTRO_ERROR <code>`) after the SDK's `file.c:line` (§5.5), which removes about 50
 message strings. Debug builds pass an empty file name and line 0, which saves only 64-96 B of
-`.text` because each call still passes a file-name pointer and a line number. The label, azimuth and
+`.text` because each call still passes a file-name pointer and a line number; the 64 KB debug builds
+pass the `ASTRO_ERROR` marker as that file name instead of prefixing every error message (§5.5),
+which saves about 1 KB. The label, azimuth and
 elevation live in the main-screen side of the `ScreenState` union (§9.3), so each of the three
 snapshot buffers is 288 B and the status reason is a pointer. Shared helpers have one home each:
 `src/c/util/bytes.h` (little-endian readers), `util/timer.h` (`cancel_timer`), `util/format.[ch]`
@@ -149,9 +157,13 @@ depth shown in parentheses where it differs):
 
 The flint and basalt catalog read chain is `select_click`(0) > `cycle_catalog`(24) >
 `select_catalog`(32) > `find_object`(112) > `catalog_object`(48) > `catalog_open`(48) >
-`read_string`(72) > `catalog_resource_read`(24). Notable frames: `canvas_update` 272 B on 64 KB
-platforms, 312 B on emery and 296 B on gabbro (336 B, 376 B and 360 B with `draw_icon` and
-`draw_text` below it); `pass_footer` 328 B with its callees; `pass_alert_poll` 96 B. SDP4 frames (emery):
+`read_string`(72) > `catalog_resource_read`(24). Notable frames: `canvas_update` 272 B on flint,
+basalt and diorite, 264 B on chalk, 320 B on emery and 296 B on gabbro (336 B, 328 B, 384 B and
+360 B with `draw_icon` and `draw_text` below it). Text drawing under `canvas_update` is the deepest
+path on emery and gabbro (runtime peaks of about 1.8 KB in debug builds), so the type icon is drawn
+by the `noinline` `draw_type_icon` (32 B), which returns before the text is drawn, and
+`draw_label` and `draw_type_text` are forced inline: as ordinary functions they added 88 B under
+the label's text drawing; `pass_footer` 328 B with its callees; `pass_alert_poll` 96 B. SDP4 frames (emery):
 `astro_sgp4_propagate` 344 B, `prv_dspace` 240 B, `prv_dpper` 152 B, `prv_secular` 80 B, and at
 initialization `prv_init_near` and `prv_init_deep` 304 B each (never stacked), `prv_deep_body` 232 B
 and `prv_deep_half_day` 208 B. `prv_dspace` is called from `astro_sgp4_propagate` after
