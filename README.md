@@ -458,8 +458,9 @@ python3 test/emulator/run.py --tier comprehensive --mode release --platform chal
 ```
 
 `ui-ngc-list` (navigation, sanity) saves the settings page with the NGC/IC list
-`NGC7331, IC 434, 891`, then checks the catalog's three objects and that it
-survives an app restart (platforms without phone catalogs get nothing).
+`NGC7331, IC 434, 891`, then checks the catalog's three objects, that a
+long Up says they are not supported in Favorites, and that the catalog survives
+an app restart (platforms without phone catalogs get nothing).
 
 `ui-favorites` (navigation, sanity, every platform) covers the Favorites
 catalog: the empty state, adding and removing with a long Up, the phone's list

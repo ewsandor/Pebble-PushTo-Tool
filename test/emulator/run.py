@@ -1011,7 +1011,7 @@ inject()
                                       f"NGC/IC {enabled} {ids!r}")
 
     def check_ngc_list(self, objects):
-        """The NGC/IC list of the settings page (#6): its catalog, its objects, a restart.
+        """The NGC/IC list of the settings page (#6): its catalog, its objects, no Favorites, a restart.
 
         The platforms without phone catalogs must get nothing.
         """
@@ -1051,6 +1051,10 @@ inject()
             if obj != 0:
                 raise AssertionError(f"The NGC/IC catalog holds more than 3 objects: {obj}")
             self.screenshot(self.output / "ngc.png")
+            # Favorites holds built-in objects only: long-press Up on an NGC/IC object says so.
+            banner = self.long_up()
+            if banner != "Not supported in Favorites":
+                raise AssertionError(f"Expected the unsupported Favorites banner, got {banner!r}")
             self.set_app_running(False)
             self.set_app_running(True)
             time.sleep(1)

@@ -265,7 +265,8 @@ it on again is unreliable, so "phone out of reach" is a phone that ignores reque
 
 Emulator case `ui-ngc-list` (navigation, sanity) saves the settings page with the toggle on and
 the list `NGC7331, IC 434, 891`, then checks that the catalog opens with those three objects in
-that order and survives an app restart without a write; on the other platforms, that nothing
+that order, that a long Up shows "Not supported in Favorites", and that the catalog survives an
+app restart without a write; on the other platforms, that nothing
 appears.
 
 Emulator case `ui-satellite-elements` (group navigation, sanity tier; emery and gabbro in full,
