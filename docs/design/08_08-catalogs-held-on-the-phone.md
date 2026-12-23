@@ -98,7 +98,13 @@ later list after an earlier one that was added, so the lists keep slot order in 
 
 *Samples.* Until the user changes a list, the four slots hold the seasonal samples of
 `src/pkjs/sample_lists.js`, all off, and nothing is stored. The first change stores all four
-lists, so a deleted sample stays deleted.
+lists, so a deleted sample stays deleted. The objects were chosen for this app; no published seasonal
+list with terms that allow copying was found. The season is that of the best month or season
+to observe from the Northern Hemisphere on the object's page in NASA's
+[Hubble Messier](https://science.nasa.gov/mission/hubble/science/explore-the-night-sky/hubble-messier-catalog/)
+or [Caldwell](https://science.nasa.gov/mission/hubble/science/explore-the-night-sky/hubble-caldwell-catalog/)
+catalog (winter is December to February, and so on). Objects without one (stars, other NGC objects,
+and Messier objects without a page or a month, such as M57) are placed by right ascension.
 
 *Format* (`list_parser.js`, one self-contained function, also used by the settings page). One
 object per line; comma, tab or semicolon separated (per line), double-quoted fields; lines starting with `#`

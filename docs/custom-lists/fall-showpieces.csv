@@ -1,6 +1,12 @@
 # Fall showpieces for the evening sky, northern hemisphere
+# Chosen for this app; seasons follow the best month in NASA's Hubble Messier and Caldwell catalogs
 # Known objects need only an ID or a name; the name here is for reading.
 id,name,ra_deg,dec_deg,mag,type
+M27,Dumbbell Nebula
+M71,Angelfish Cluster
+NGC 6960,Veil Nebula (West)
+NGC 6992,Veil Nebula (East)
+NGC 7000,North America Nebula
 M31,Andromeda Galaxy
 M32
 M110
@@ -12,8 +18,6 @@ M52,Scorpion Cluster
 M103
 M34,Spiral Cluster
 M74,Phantom Galaxy
-M76,Little Dumbbell Nebula
-M77,Squid Galaxy
 NGC 457,ET Cluster
 NGC 663
 NGC 752

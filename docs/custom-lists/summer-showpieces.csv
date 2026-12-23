@@ -1,11 +1,13 @@
 # Summer showpieces for the evening sky, northern hemisphere
+# Chosen for this app; seasons follow the best month in NASA's Hubble Messier and Caldwell catalogs
 # Known objects need only an ID or a name; the name here is for reading.
 id,name,ra_deg,dec_deg,mag,type
+M3
+M101,Pinwheel Galaxy
 M13,Hercules Cluster
 M92
 M5
 M57,Ring Nebula
-M27,Dumbbell Nebula
 M4,Spider Globular Cluster
 M6,Butterfly Cluster
 M7,Ptolemy's Cluster
@@ -16,13 +18,9 @@ M16,Eagle Nebula
 M22,Great Sagittarius Cluster
 M24,Small Sagittarius Star Cloud
 M11,Wild Duck Cluster
-M71,Angelfish Cluster
 NGC 6572,Blue Racquetball Nebula
 NGC 6633,Tweedledum
 NGC 6543,Cat's Eye Nebula
 NGC 6826,Blinking Planetary
-NGC 6960,Veil Nebula (West)
-NGC 6992,Veil Nebula (East)
-NGC 7000,North America Nebula
 # An object of your own, with its position (Yale Bright Star Catalogue)
 bet Cyg,Albireo,292.68040,27.95970,3.08,double_star

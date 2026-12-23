@@ -1,6 +1,9 @@
 # Winter showpieces for the evening sky, northern hemisphere
+# Chosen for this app; seasons follow the best month in NASA's Hubble Messier and Caldwell catalogs
 # Known objects need only an ID or a name; the name here is for reading.
 id,name,ra_deg,dec_deg,mag,type
+M76,Little Dumbbell Nebula
+M77,Squid Galaxy
 Rigel
 M42,Orion Nebula
 M43,Mairan's Nebula

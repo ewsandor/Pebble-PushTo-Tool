@@ -254,6 +254,8 @@ function parseList(text, context) {
       } else if (key === 'EndObjectDec') {
         cell.dec = value;
       } else if (key === 'EndObject') {
+        // A Greek letter is written "$b2 Cyg": prefer a name that reads well.
+        ids.sort(function(a, b) { return /^[$]/.test(a) - /^[$]/.test(b); });
         cell.names = ids.concat(names);
         cell.id = ids[0] || '';
         cell.name = names[0] || '';

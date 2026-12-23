@@ -170,7 +170,7 @@ let list = parse('SkySafariObservingListVersion=3.0\r\nSortedBy=Default Order\r\
   ['CommonName=Jupiter'],
   ['CatalogNumber=PGC 1', 'CatalogNumber=NGC 1'],
   ['CommonName=McNaught', 'CommonName=220P', 'CatalogNumber=220'],
-  ['CommonName=My star', 'CatalogNumber=HD 1', 'EndObjectRA=5.5', 'EndObjectDec=-10.25']
+  ['CommonName=My star', 'CatalogNumber=$h Cas', 'CatalogNumber=HD 1', 'EndObjectRA=5.5', 'EndObjectDec=-10.25']
 ].map(skySafari).join(''));
 assert.deepEqual(list.status, ['4 objects (SkySafari list), 1 line skipped',
                                'line 19: unknown object "McNaught"']);
