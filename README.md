@@ -5,7 +5,8 @@ altitude and azimuth of a target so a Dobsonian or other manual alt-az telescope
 can be aimed with a setting circle and an angle gauge. No motors or encoders are
 required. On the watch, look for **PushTo Tool** beside the telescope icon.
 
-**Status:** Initial implementation; hardware validation remains outstanding.
+**Status:** Initial implementation. The Pebble Time 2 (emery) build has been used
+on a physical watch; the other platforms have been run only in the emulator.
 See [limitations](#limitations-and-open-issues) before using it.
 
 ## Features
@@ -133,9 +134,8 @@ the settings page links to.
 
 ## Interface mockups
 
-These design renderings show the main screen and the temporary object banner at
-the same scale. Live values and text vary with the selected object. They predate
-the object type icons.
+These emulator screenshots (M31, scaled 2×) show the main screen and the temporary
+object banner at the same scale. Live values and text vary with the selected object.
 
 | | Pebble Time 2 (emery) | Pebble Round 2 (gabbro) |
 |---|---|---|
@@ -727,19 +727,19 @@ not the generated credits document.
 
 ## Limitations and open issues
 
-- GPS fixes without altitude use sea level and show a warning. The weather
-  plugin's first saved location may differ from the observer's location
-  ([#111](https://github.com/ewsandor/Pebble-PushTo-Tool/issues/111)). Readings
+- GPS fixes without altitude use sea level and show a warning. Weather readings
   expire at the provider's `validUntilMs`, or after three hours when no expiry is
   supplied.
 - Minor-planet elements cover 2026–2036; accuracy degrades outside the table.
   The results are intended for visual pointing, not precision navigation.
   Reference-vector tests cover sampled dates and locations, not every possible
   observing condition.
-- The flint build is close to its 64 KB RAM limit, and resources are about
-  121 KB, larger than the design estimates. Emulator filter searches can take
-  about a second. Physical-watch performance, battery life, backlight color and
-  real Location-permission behavior still need verification.
+- The 64 KB platforms (flint, basalt, chalk and diorite) use about 59 KB of RAM and
+  keep about 6.5 KB of heap free; check `tools/check_heap.py` when adding code or
+  data. Emulator filter searches can take about a second. Only emery has been
+  checked on hardware. Battery life, backlight color and the Location permission
+  prompt are unverified on every platform, and performance on the other watches
+  is unverified.
 - English is the only supplied UI language. The SDK linker emits RWX-segment
   warnings for the watch binaries.
 
