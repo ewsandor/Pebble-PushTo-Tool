@@ -90,7 +90,8 @@ Favorites and lists** under **Advanced** turns them back on. Favorites refer to 
 the built-in catalogs only. The settings page has a **Favorites** section, after
 **Catalogs**:
 
-- **Show on watch**: whether Select reaches Favorites.
+- **Show on watch**: whether Select reaches Favorites. The rest of the section shows
+  while it is on; turning it off keeps your favorites.
 - **Sort by**: order added, catalog or name. The watch gets the list in that
   order.
 - The favorites to uncheck and remove.

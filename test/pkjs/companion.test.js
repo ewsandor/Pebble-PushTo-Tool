@@ -1094,6 +1094,10 @@ async function main() {
   const both = fakePage([true, false], false);
   both.items.FAVORITES_SHOWN = new both.Item(true);
   both.items['favorites-shown-note'] = new both.Item('');
+  const sectionClasses = new Set();
+  both.items.FAVORITES_SHOWN.$element = [{parentNode: {
+    classList: {add: name => sectionClasses.add(name), remove: name => sectionClasses.delete(name)},
+    ownerDocument: {createElement: () => ({}), head: {appendChild() {}}}}}];
   shown.customFn.call(both.config);
   both.build();
   const notes = () => [both.items['catalogs-note'].visible, both.items['favorites-shown-note'].visible];
@@ -1102,9 +1106,11 @@ async function main() {
   assert.deepEqual([both.items.CATALOGS.get(), notes()], [[false, false], [false, false]]);
   both.items.FAVORITES_SHOWN.set(false);
   assert.deepEqual([both.items.FAVORITES_SHOWN.get(), notes()], [true, [false, true]]);
+  assert.equal(sectionClasses.has('collapsed'), false, 'put back on, so still open');
   both.items.CATALOGS.toggleBox(1);
   both.items.FAVORITES_SHOWN.set(false);
   assert.deepEqual([both.items.FAVORITES_SHOWN.get(), notes()], [false, [false, false]]);
+  assert.equal(sectionClasses.has('collapsed'), true, 'the section collapses');
   both.items.CATALOGS.toggleBox(1);
   assert.deepEqual([both.items.CATALOGS.get(), notes()], [[false, true], [true, false]]);
 

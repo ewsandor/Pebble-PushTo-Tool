@@ -657,6 +657,21 @@ function settingsPageScript() {
     catalogs.on('change', function() { checkShown(catalogs); });
     if (favoritesShown) favoritesShown.on('change', function() { checkShown(favoritesShown); });
 
+    // The rest of the Favorites section shows only while its switch is on. A class on the section
+    // hides it, so the add controls below keep their own shown state.
+    if (favoritesShown && favoritesShown.$element) {
+      var section = favoritesShown.$element[0].parentNode;
+      var rule = section.ownerDocument.createElement('style');
+      rule.textContent = '.collapsed .component-toggle ~ .component{display:none !important}';
+      section.ownerDocument.head.appendChild(rule);
+      var collapse = function() {
+        if (favoritesShown.get()) section.classList.remove('collapsed');
+        else section.classList.add('collapsed');
+      };
+      favoritesShown.on('change', collapse);
+      collapse();
+    }
+
     // Add favorites: choose a catalog, choose an object, tap Add. Each addition is staged in the
     // hidden FAVORITES_ADD_LIST input ("catalogId:index,..."), which Save returns to the phone.
     var picker = clayConfig.getItemById('favorites-add-catalog');
