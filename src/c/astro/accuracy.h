@@ -6,7 +6,7 @@
 #include <stdint.h>
 
 /* Display precision from an estimated error (issue #103). The estimator sums independent error
- * terms linearly, so the result is an upper bound for the displayed azimuth and elevation, not a
+ * terms linearly, so the result is an upper bound for the displayed azimuth and altitude, not a
  * statistical confidence. The refresh rule and the label decision turn it into a refresh interval and a decision to show the
  * error next to the caption. No Pebble headers: all host-testable. */
 
@@ -25,14 +25,14 @@ typedef struct {
   double element_age_days;     // Minor planets, satellites: t - element epoch (sign ignored).
   double distance_au;          // 0 = effectively infinite (satellites: unknown range, see below).
   double location_accuracy_m;  // Clamped to [0, 100000]; the phone may send 2147483647 for unknown.
-  double elevation_deg;        // Apparent elevation.
+  double altitude_deg;         // Apparent altitude.
   bool refraction;             // Refraction correction on.
   bool deep_space;             // Satellites: period of 225 minutes or more (SDP4), the deep envelope.
-  double rate_az_deg_s, rate_el_deg_s;  // >= 0
+  double rate_az_deg_s, rate_alt_deg_s;  // >= 0
 } AstroErrorInput;
 
 typedef struct {
-  double az_deg, el_deg;  // Static error, excluding the refresh delay.
+  double az_deg, alt_deg;  // Static error, excluding the refresh delay.
 } AstroError;
 
 // Watch clock (1 s) plus neglected DUT1 (0.9 s): the time error of every path except satellites.
@@ -45,8 +45,8 @@ typedef struct {
 // the Earth's rotation rate, not at the satellite's.
 #define ASTRO_DUT1_ERROR_S 0.9
 // Earth rotation rate, 360 / 86164.1 = 0.004178 deg/s, rounded up to a simple bound. It is applied
-// to elevation as it is (a conservative bound: the true effect is that times cos(latitude) times
-// sin(azimuth)) and to azimuth divided by the floored cos(El), like every sky-angle term.
+// to altitude as it is (a conservative bound: the true effect is that times cos(latitude) times
+// sin(azimuth)) and to azimuth divided by the floored cos(Alt), like every sky-angle term.
 #define ASTRO_EARTH_ROTATION_DEG_S 0.0042
 // Minor-planet element drift: error_deg = ASTRO_ELEMENT_DRIFT_DEG_PER_DAY2 * age_days^2.
 #define ASTRO_ELEMENT_DRIFT_DEG_PER_DAY2 6.1e-7

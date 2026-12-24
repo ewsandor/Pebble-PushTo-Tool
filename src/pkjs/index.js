@@ -784,7 +784,7 @@ function settingsPageScript() {
 
     var fix = clayConfig.meta.userData.lastFix;
     var button = clayConfig.getItemById('last-fix');
-    // Shown only after copying a fix without altitude, until GPS is turned back on.
+    // Shown only after copying a fix without a height, until GPS is turned back on.
     var altitudeNote = clayConfig.getItemById('last-fix-note');
     altitudeNote.hide();
     clayConfig.getItemByMessageKey('USE_GPS').on('change', function() { altitudeNote.hide(); });

@@ -26,7 +26,7 @@ flowchart TB
         F4 --> F5["Equatorial to horizontal, Meeus 13"]
         F5 --> F6["Topocentric parallax, Meeus 40"]
         F6 --> F7["Refraction, Meeus 16"]
-        F7 --> F8["Az from North, El"]
+        F7 --> F8["Az from North, Alt"]
     end
     S2 -->|"cached RA, Dec, distance"| F4
 ```

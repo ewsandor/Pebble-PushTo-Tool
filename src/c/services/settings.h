@@ -13,8 +13,8 @@ typedef struct {
   uint8_t banner;
   uint8_t inverted;
   uint8_t reserved_refresh;
-  uint8_t min_elevation_enabled;
-  int8_t min_elevation;
+  uint8_t min_altitude_enabled;
+  int8_t min_altitude;
   uint8_t max_magnitude_enabled;
   int8_t max_magnitude;
   uint8_t refraction;

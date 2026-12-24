@@ -123,7 +123,7 @@ static void check_file(const char *dir, const char *name, int min_rows) {
       continue;
     }
     ++rows;
-    double d_el = horizontal.elevation_deg - alt;
+    double d_el = horizontal.altitude_deg - alt;
     double d_az = horizontal.azimuth_deg - az;
     d_az -= 360.0 * floor((d_az + 180.0) / 360.0);
     double cos_el = fmax(cos(alt * ASTRO_DEG), cos(89.0 * ASTRO_DEG));

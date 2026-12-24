@@ -4,21 +4,21 @@
 
 `src/c/astro/accuracy.c` turns the error sources below into an estimated error per axis. The app
 uses it to choose the refresh interval (§6.2) and to show the error next to the caption (§9.5). The
-terms are added linearly, so the result is an **upper-bound budget** for the displayed Az and El,
+terms are added linearly, so the result is an **upper-bound budget** for the displayed Az and Alt,
 not a statistical confidence interval: independent errors rarely all reach their bound together.
 Mount, setting-circle and leveling errors are excluded, although they often dominate in practice.
 
 The displayed digits always have the resolution the user chose (§9.6); the budget does not change
 them. It decides how often the position is recomputed (§6.2) and when the error is shown next to
-AZ or EL (§9.5): `total = static + rate·T/2` above half the last digit means that the last digit
+AZ or ALT (§9.5): `total = static + rate·T/2` above half the last digit means that the last digit
 can be off by more than one unit.
 
 Per axis, in degrees of sky angle:
 
 ```
 sky   = algorithm(path) + k·age² (minor planets) + atan(e_km(age) / range) (satellites) + location
-El    = sky + 1.9 s · rate_el + refraction
-Az    = sky / max(cos El, cos 89°) + 1.9 s · rate_az
+Alt   = sky + 1.9 s · rate_alt + refraction
+Az    = sky / max(cos Alt, cos 89°) + 1.9 s · rate_az
 satellites: the time term is 0.5 s · rate (watch clock) and sky gains 0.9 s · 0.0042 °/s (DUT1)
 ```
 
@@ -29,10 +29,10 @@ satellites: the time term is 0.5 s · rate (watch clock) and sky gains 0.9 s · 
 | Satellite element age | `atan(e_km / range)`, `e_km = 1 + 1·\|age\| + 0.3·age²` km | Age in days from the element epoch (either sign); range from the observer in km, at least 100 km (100 km if unknown). Envelope of SGP4 against JPL Horizons for the ISS and HST, 0.25–14 days (§7.11); every measured point is at most 0.67 of it. `astro_satellite_element_error_deg()`. Reaches 1° at 3.7 days for a satellite 500 km away and at 7.6 days at 1500 km |
 | Satellite element age, deep space | `atan(e_km / range)`, `e_km = 2 + 4·\|age\| + 0.4·age²` km | For orbits with a period of 225 minutes or more (SDP4, `AstroErrorInput.deep_space`, `astro_satellite_deep_element_error_deg()`). Envelope of SDP4 against JPL Horizons for GOES 18 and GOES 1, 0.25–14 days (§7.11.1): every measured point is at most 0.63 of it, including the GOES 18 maneuver at about 6.5 days of element age. `ASTRO_SAT_DEEP_ERROR_*` must match `DEEP_MODEL` in `tools/measure_satellite_age_error.py` |
 | Location | `acc/R_earth + acc/distance` (rad) | `acc` is the fix accuracy in meters (the phone sends 0 for a manual location, which counts as 30 m; clamped to 100 km): tilt of the local vertical plus topocentric parallax. The parallax term is zero for fixed objects |
-| Refraction (El only) | 10% of the Saemundsson value + 0.003° | Only with the refraction correction on |
+| Refraction (Alt only) | 10% of the Saemundsson value + 0.003° | Only with the refraction correction on |
 | Time (per axis) | 1.9 s × the axis rate | Watch clock 1 s plus DUT1 0.9 s (neglected) |
-| Time, satellites | 0.5 s × the axis rate, plus 0.9 s × 0.0042 °/s = 0.0038° in `sky` | DUT1 (UT1 − UTC, 0.9 s, neglected) turns only the Earth-fixed frame, at the Earth's rotation rate (360° / 86164.1 s = 0.004178 °/s, rounded up to 0.0042), so it does not scale with the satellite's own motion. As a `sky` term it goes into El as is (conservative: the true effect is that rate times cos(latitude) times the azimuth factor) and into Az divided by the floored cos(El). The watch clock term, `ASTRO_SAT_CLOCK_ERROR_S` = 0.5 s, is a starting value because the Pebble SDK does not document how accurately the watch clock follows the phone's. It multiplies the satellite's rate, measured as the change over the next second (§6.2), up to about 1°/s |
-| Azimuth scaling | ÷ cos(El), floored at cos 89° | Keeps the zenith finite |
+| Time, satellites | 0.5 s × the axis rate, plus 0.9 s × 0.0042 °/s = 0.0038° in `sky` | DUT1 (UT1 − UTC, 0.9 s, neglected) turns only the Earth-fixed frame, at the Earth's rotation rate (360° / 86164.1 s = 0.004178 °/s, rounded up to 0.0042), so it does not scale with the satellite's own motion. As a `sky` term it goes into Alt as is (conservative: the true effect is that rate times cos(latitude) times the azimuth factor) and into Az divided by the floored cos(Alt). The watch clock term, `ASTRO_SAT_CLOCK_ERROR_S` = 0.5 s, is a starting value because the Pebble SDK does not document how accurately the watch clock follows the phone's. It multiplies the satellite's rate, measured as the change over the next second (§6.2), up to about 1°/s |
+| Azimuth scaling | ÷ cos(Alt), floored at cos 89° | Keeps the zenith finite |
 
 Algorithm constants (degrees):
 
@@ -82,7 +82,7 @@ watch has no DUT1 and the estimator budgets it separately) for the ISS and HST a
 Greenwich: 257 samples over 4 passes per site (HST never rises at Greenwich). The data come from
 `tools/generate_satellite_reference.py` and are committed in
 `test/astro/data/satellites/skyfield_reference_2026-12-12.csv`, so CI does not need Skyfield.
-The tolerance is the algorithm constant above (0.003°, azimuth scaled by 1 / max(cos El,
+The tolerance is the algorithm constant above (0.003°, azimuth scaled by 1 / max(cos Alt,
 cos 89°) like the estimator) plus 0.001° for implementation differences. Both sides run the same
 Vallado code and the observed maximum is 0.0002° (with Skyfield's real DUT1, 0.09 s, a near-zenith
 pass would differ by 0.004°).
@@ -108,7 +108,7 @@ and no change to the digits. The algorithm constants are set from measured error
 them by at most 0.0004°, Pluto), so the refresh intervals of §6.2 are unchanged in practice (host
 check: planet path at 45°, 30 m location, rates 0.001–0.004°/s give the same intervals).
 
-Reference figures: the measured set is **max Az 0.00199°, max El 0.00140° across 66 cases**
+Reference figures: the measured set is **max Az 0.00199°, max Alt 0.00140° across 66 cases**
 (JPL Horizons test vectors, `test_horizons`); it is not a guarantee for every date or site, or for
 real atmospheric conditions. The sources behind the constants are a star apparent place under 2″,
 truncated VSOP87 planets under 5″ (truncation and storage under 0.002°), the Moon (Ch. 47) about
@@ -122,10 +122,10 @@ A/B comparison of host `libm` against `astro_math.c`, in both builds, covers 195
 dates 3.7 days apart; Sun, Moon, seven planets, Pluto, four minor planets and eleven fixed
 directions; eight observers including latitudes 78°, −77.85°, 89.9° and −89.99°, elevations up to
 11,999 m and temperatures −30 to 19 °C). The maximum differences are: RA·cos Dec and Dec
-7.6·10⁻¹³°, Az 2.8·10⁻¹¹° (largest near the zenith and the poles), El 1.1·10⁻¹¹° with refraction,
+7.6·10⁻¹³°, Az 2.8·10⁻¹¹° (largest near the zenith and the poles), Alt 1.1·10⁻¹¹° with refraction,
 magnitude 1.8·10⁻¹³, rise/set 0 s over 192,496 events, and SGP4 (Vallado's vectors) 3.6·10⁻¹² km
 in position and 3.6·10⁻¹⁵ km/s in velocity, 2·10⁻¹³° in a satellite's Az/El. No formatted value
-changes: Az and El at 0.1° and 0.01°, the banner's whole degrees, magnitudes at 0.1 and rise/set
+changes: Az and Alt at 0.1° and 0.01°, the banner's whole degrees, magnitudes at 0.1 and rise/set
 times to the minute. The term is negligible against the 0.002° ephemeris share and the constants
 above.
 
@@ -136,13 +136,13 @@ alternatives are rejected:
 * A float cache (RA, Dec, distance and magnitude as float32, 28 B entries) rounds RA by at most
   1.37·10⁻⁵° (ulp 2⁻²¹ rad for RA ≥ 4 rad), Dec by 3.4·10⁻⁶°, distance by 6·10⁻⁸ relative
   (6·10⁻⁸° of lunar parallax) and magnitude by 9.5·10⁻⁷, but azimuth divides the sky error by
-  cos El. Against double entries over 1950–2100 (14,857 dates, the 14 Solar System entries, 12
+  cos Alt. Against double entries over 1950–2100 (14,857 dates, the 14 Solar System entries, 12
   observers, refraction on and off; 5·10⁶ samples per build) it moves Az by up to 0.0088° (0.0032°
-  below El 89°) and El by 1.4·10⁻⁵° in the full build (0.033° and 0.64° in the low-memory build,
+  below Alt 89°) and Alt by 1.4·10⁻⁵° in the full build (0.033° and 0.64° in the low-memory build,
   where a perturbation crossed the refraction cut-off). In the full build it changes 1,776
-  azimuths and 1,034 elevations at 0.01°, 208 and 97 at 0.1°, 24 banner degrees and 4 refresh
+  azimuths and 1,034 altitudes at 0.01°, 208 and 97 at 0.1°, 24 banner degrees and 4 refresh
   intervals; the low-memory build is similar. A 32-bit fixed-point RA/Dec (float distance and
-  magnitude) stays below 7.5·10⁻⁵° in Az and 9.2·10⁻⁸° in El but still changes 19 (full) and 20
+  magnitude) stays below 7.5·10⁻⁵° in Az and 9.2·10⁻⁸° in Alt but still changes 19 (full) and 20
   (low-memory) values at 0.01° and one banner degree. Any lossy entry changes a displayed digit
   with a probability of about 2Δ/resolution per value.
 

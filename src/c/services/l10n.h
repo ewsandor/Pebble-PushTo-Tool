@@ -5,6 +5,7 @@
 typedef enum {
   STR_AZ,
   STR_EL,
+  STR_ALT,
   STR_RISE,
   STR_SET,
   STR_CIRCUMPOLAR,

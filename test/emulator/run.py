@@ -183,21 +183,21 @@ def reference_cases(tier, objects):
     cases = []
     for i, row in enumerate(csv.reader(io.StringIO(
             command([str(HOST / "test_horizons"), "--references"])))):
-        kind, index, jd, lat, lon, height, az, el, refracted = map(float, row)
+        kind, index, jd, lat, lon, height, az, alt, refracted = map(float, row)
         obj = next(j for j, obj in enumerate(objects[0])
                    if KINDS[obj["kind"]] == kind and int(obj["index"]) == index)
         cases.append(Case(f"horizons-{i:03}", 0, obj, jd, lat, lon, int(height),
-                          bool(refracted), (az, el), 0.17 if kind == 4 else 0.08))
+                          bool(refracted), (az, alt), 0.17 if kind == 4 else 0.08))
     stars = []
     for i, row in enumerate(csv.reader(io.StringIO(
             command([str(HOST / "test_core"), "--references"])))):
-        ra, dec, pm_ra, pm_dec, jd, lat, lon, height, az, el = map(float, row)
+        ra, dec, pm_ra, pm_dec, jd, lat, lon, height, az, alt = map(float, row)
         obj = next(j for j, obj in enumerate(objects[1])
                    if float(obj["ra_deg"]) == ra and float(obj["dec_deg"]) == dec
                    and float(obj["pm_ra_mas_yr"]) == pm_ra
                    and float(obj["pm_dec_mas_yr"]) == pm_dec)
         stars.append(Case(f"erfa-{i:03}", 1, obj, jd, lat, lon, int(height),
-                          False, (az, el)))
+                          False, (az, alt)))
     if tier == "sanity":
         # One of each moving-body category, both hemispheres, a star and a DSO.
         cases = [cases[i] for i in (0, 2, 6, 8, 11, 14)] + [stars[0]]
@@ -282,7 +282,7 @@ def parse_angles(values, precise):
 
 
 def screen_pattern(n):
-    """TEST_SCREEN: banner, inverted, precise, label|az|el |az_marker|el_marker."""
+    """TEST_SCREEN: banner, inverted, precise, label|az|alt |az_marker|alt_marker."""
     return (rf"TEST_SCREEN {n} (\d) (\d) (\d) ([^|\n]*)\|([^|\n]*)\|([^\r\n |]*) "
             rf"\|([^|\n]*)\|([^\r\n]*)")
 
@@ -723,15 +723,15 @@ print("TEST_INTERACTIONS_COMPLETE")
             raise AssertionError("Emulator did not apply reference UTC time")
         image = self.output / f"{case.name}.png"
         self.screenshot(image)
-        banner, inverted, precise, label, az, el, az_marker, el_marker = screen
+        banner, inverted, precise, label, az, alt, az_marker, alt_marker = screen
         check_marker(az_marker)
-        check_marker(el_marker)
+        check_marker(alt_marker)
         expected_label = objects[case.catalog][case.object]["id"] or objects[case.catalog][case.object]["name"]
         if (catalog, obj, banner, inverted, precise, label) != (
                 case.catalog, case.object, "0", str(int(case.inverted)),
                 str(int(case.precise)), expected_label):
             raise AssertionError(f"Wrong screen/selection: {screen}, {catalog}, {obj}")
-        displayed = parse_angles((az, el), case.precise)
+        displayed = parse_angles((az, alt), case.precise)
         # Correct the observed epoch offset using the host model; retain the independent
         # Horizons/ERFA error at the original reference epoch.
         now = replace(case, jd=2440587.5 + observed_time / 86400)
@@ -743,7 +743,7 @@ print("TEST_INTERACTIONS_COMPLETE")
         if fatal_error(self.logs()):
             raise AssertionError("App error detected after screenshot")
         return {"case": case.name, "displayed": displayed, "expected": expected,
-                "formatted": [az, el], "markers": [az_marker, el_marker], "label": label, "rows": rows,
+                "formatted": [az, alt], "markers": [az_marker, alt_marker], "label": label, "rows": rows,
                 "tolerance": case.tolerance, "timestamp": observed_time}
 
     def check_catalog_visibility(self, objects):
@@ -1653,7 +1653,7 @@ hold()
             # round screens, where the reason is not drawn but still in the screen state).
             self.check_no_position(screen, "Elements need refresh")
             self.run("screenshot", "--scale", 1, "--no-open", self.output / "satellite-needed.png")
-            # (a3) The selection banner says so in place of the AZ/EL preview.
+            # (a3) The selection banner says so in place of the AZ/ALT preview.
             self.capture({"CFG_BANNER": 1})
             captures = self.quick_interactions([("click", "down", 0.1), ("capture",)])
             preview = re.search(rf"TEST_PREVIEW {self.sequence} ([^\r\n]*)", self.logs())
@@ -2232,7 +2232,7 @@ hold()
             ])[0]
             catalog, obj, _ = capture[1]
             if catalog != 1 or obj != 33:
-                raise AssertionError("Elevation filter did not skip lower stars")
+                raise AssertionError("Altitude filter did not skip lower stars")
             if capture[3][1] == "1":
                 self.quick_interactions([("click", "down", 0.1), ("capture",)])
         elif name == "ui-filter-no-match":

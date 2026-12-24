@@ -63,7 +63,7 @@ a decision, its rationale (with the alternatives considered) and its consequence
 * Consequence: the icons are third-party assets that need attribution (§13).
 
 **D-11: LECO with a per-platform font ladder (UX-3).**
-* Decision: show Az/El in the LECO system fonts, sized per platform.
+* Decision: show Az/Alt in the LECO system fonts, sized per platform.
 * Rationale: only LECO has monospaced digits (§3.6), so values do not shift as they change, and no
   font resource is added.
 * Consequence: the font choice per platform is in §9.5.

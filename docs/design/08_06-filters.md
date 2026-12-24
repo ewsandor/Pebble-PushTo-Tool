@@ -2,11 +2,11 @@
 
 # 8.6 Filters (UX-8)
 
-* **Minimum elevation** (default **On, 0° = the horizon**, range −10°…+60°) and **minimum
+* **Minimum altitude** (default **On, 0° = the horizon**, range −10°…+60°) and **minimum
   brightness, i.e. limiting magnitude** (default **Off**, range −2…+15).
-* The elevation filter is on by default, so it is the first item on the settings page.
-  At any configured elevation threshold, the first successful search after installation that
-  skips an object for elevation shows "Some catalog objects were filtered. Adjust filters in the
+* The altitude filter is on by default, so it is the first item on the settings page.
+  At any configured altitude threshold, the first successful search after installation that
+  skips an object for altitude shows "Some catalog objects were filtered. Adjust filters in the
   Pebble app." followed by "Scroll to continue."
   The notice stays until the user scrolls up or down, which reveals the selected object without
   advancing again. Acknowledgement is saved across launches; if the app exits first, the notice
@@ -22,7 +22,7 @@
   apply there as in any other catalog. Satellites and the NGC/IC list keep skipping the filters. The
   emulator case `ui-filter-bypass` sets the flag on a loaded catalog through the
   `TEST_CATALOG_FLAGS` test message (§10.2).
-* If the location is unknown, the elevation filter cannot be evaluated, so it is ignored and a
+* If the location is unknown, the altitude filter cannot be evaluated, so it is ignored and a
   banner says so.
 * The search wraps around the catalog at most once. If nothing matches, the app shows a "No objects
   match filters" banner and keeps the current selection.

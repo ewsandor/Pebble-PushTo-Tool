@@ -31,7 +31,7 @@ footprint is in §12.2.
 |---|---|
 | `sin_lookup` / `cos_lookup` | ≈ 0.0014° |
 | `atan2_lookup` | **0.22°** |
-| Equatorial → horizontal using lookups | **El 0.23°, Az·cos(El) 0.22°** |
+| Equatorial → horizontal using lookups | **Alt 0.23°, Az·cos(Alt) 0.22°** |
 
 **Rationale.** A 0.1° display needs a computational error below 0.05° (D-1), which the lookups do not
 meet. They would not save meaningful power either: about 17 µs per tick with `libm`.
@@ -70,7 +70,7 @@ disabled by default there. The flashlight is turned off (`light_enable(false)`) 
 * The time source is the **watch clock** (`time()`, UTC), which the Pebble mobile app keeps synced
   with the phone.
 * A typical clock error of ≤ 1 s is ≤ 0.004° of sky rotation (§7.9).
-* A clock earlier than 2000-01-01 is treated as unset: Az/El shows `---.-°` and the Alarm clock icon
+* A clock earlier than 2000-01-01 is treated as unset: Az/Alt shows `---.-°` and the Alarm clock icon
   is displayed.
 
 ## 3.5 PebbleKit JS, permissions and settings page (LOC-1, LOC-2, LOC-4, LOC-5, UX-9)

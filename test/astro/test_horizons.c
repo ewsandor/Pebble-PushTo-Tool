@@ -105,9 +105,9 @@ int main(int argc, char **argv) {
   assert(file);
   AstroEphemeris ephemeris;
   assert(astro_ephemeris_init(&ephemeris, read_file, file));
-  double max_az = 0, max_el = 0;
+  double max_az = 0, max_alt = 0;
   bool failed = false;
-  // Largest sky-angle error per path: max(el error, az error * cos(el)). The accuracy budget's
+  // Largest sky-angle error per path: max(alt error, az error * cos(alt)). The accuracy budget's
   // algorithm constants (accuracy.c) must cover it.
   static const AstroPath paths[] = {ASTRO_PATH_SUN, ASTRO_PATH_MOON, ASTRO_PATH_PLANET,
                                     ASTRO_PATH_PLUTO, ASTRO_PATH_MINOR};
@@ -123,12 +123,12 @@ int main(int argc, char **argv) {
                             reference->refraction, 10, &horizontal));
     assert(horizontal.azimuth_defined);
     double az_error = fabs(remainder(horizontal.azimuth_deg - reference->azimuth, 360));
-    double el_error = fabs(horizontal.elevation_deg - reference->altitude);
+    double alt_error = fabs(horizontal.altitude_deg - reference->altitude);
 #if !defined(ASTRO_LOW_MEMORY)
     double tolerance = reference->kind == ASTRO_MINOR ? 0.1 : 0.01;
-    if (az_error > tolerance || el_error > tolerance) {
-      fprintf(stderr, "Horizons case %zu: az error %.6f, el error %.6f (limit %.3f)\n",
-              i, az_error, el_error, tolerance);
+    if (az_error > tolerance || alt_error > tolerance) {
+      fprintf(stderr, "Horizons case %zu: az error %.6f, alt error %.6f (limit %.3f)\n",
+              i, az_error, alt_error, tolerance);
       return 1;
     }
 #endif
@@ -136,10 +136,10 @@ int main(int argc, char **argv) {
                      reference->kind == ASTRO_MOON ? ASTRO_PATH_MOON :
                      reference->kind == ASTRO_PLANET ? ASTRO_PATH_PLANET :
                      reference->kind == ASTRO_PLUTO ? ASTRO_PATH_PLUTO : ASTRO_PATH_MINOR;
-    double sky = fmax(el_error, az_error * cos(reference->altitude * ASTRO_DEG));
+    double sky = fmax(alt_error, az_error * cos(reference->altitude * ASTRO_DEG));
     max_sky[path] = fmax(max_sky[path], sky);
     max_az = fmax(max_az, az_error);
-    max_el = fmax(max_el, el_error);
+    max_alt = fmax(max_alt, alt_error);
   }
   {
     // Pluto has no observer vector here; use the geocentric Horizons place from test_ephemeris.c
@@ -152,8 +152,8 @@ int main(int argc, char **argv) {
     double ddec = pluto.equatorial.dec / ASTRO_DEG + 23.21992;
     max_sky[ASTRO_PATH_PLUTO] = hypot(dra, ddec);
   }
-  printf("Horizons pointing tests passed: %zu cases; max az %.5f, el %.5f degrees\n",
-         sizeof(REFERENCES) / sizeof(REFERENCES[0]), max_az, max_el);
+  printf("Horizons pointing tests passed: %zu cases; max az %.5f, alt %.5f degrees\n",
+         sizeof(REFERENCES) / sizeof(REFERENCES[0]), max_az, max_alt);
   for (size_t i = 0; i < sizeof(paths) / sizeof(paths[0]); ++i) {
     double limit = astro_error_algorithm_deg(paths[i]);
     printf("  path %d: max sky error %.6f, budget constant %.6f degrees\n",

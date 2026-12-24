@@ -20,8 +20,8 @@ static Settings defaults(void) {
     .banner = true,
     .inverted = false,
     .reserved_refresh = 0,
-    .min_elevation_enabled = true,
-    .min_elevation = 0,
+    .min_altitude_enabled = true,
+    .min_altitude = 0,
     .max_magnitude_enabled = false,
     .max_magnitude = 8,
     .refraction = true,
@@ -44,8 +44,8 @@ static bool valid(const Settings *settings) {
     settings->show_time <= 1 && settings->show_event <= 1 &&
     settings->show_magnitude <= 1 && settings->use_weather <= 1 &&
     settings->precise <= 1 && settings->banner <= 1 && settings->inverted <= 1 &&
-    settings->min_elevation_enabled <= 1 && settings->min_elevation >= -10 &&
-    settings->min_elevation <= 60 && settings->max_magnitude_enabled <= 1 &&
+    settings->min_altitude_enabled <= 1 && settings->min_altitude >= -10 &&
+    settings->min_altitude <= 60 && settings->max_magnitude_enabled <= 1 &&
     settings->max_magnitude >= -2 && settings->max_magnitude <= 15 &&
     settings->refraction <= 1 && settings->red_tint <= 1 &&
     settings->flashlight_enabled <= 1 && settings->animations <= 1 && settings->filter_lists <= 1 &&
@@ -99,8 +99,8 @@ bool settings_apply(Settings *settings, DictionaryIterator *iterator) {
   APPLY(CFG_PRECISION, precise, 0, 1);
   APPLY(CFG_BANNER, banner, 0, 1);
   APPLY(CFG_INVERT, inverted, 0, 1);
-  APPLY(CFG_MIN_ELEV_ENABLED, min_elevation_enabled, 0, 1);
-  APPLY(CFG_MIN_ELEV, min_elevation, -10, 60);
+  APPLY(CFG_MIN_ELEV_ENABLED, min_altitude_enabled, 0, 1);
+  APPLY(CFG_MIN_ELEV, min_altitude, -10, 60);
   APPLY(CFG_MAX_MAG_ENABLED, max_magnitude_enabled, 0, 1);
   APPLY(CFG_MAX_MAG, max_magnitude, -2, 15);
   APPLY(CFG_REFRACTION, refraction, 0, 1);
