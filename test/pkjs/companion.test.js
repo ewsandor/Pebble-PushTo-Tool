@@ -104,7 +104,7 @@ function startCompanion(storage, credits, withPlugins, platform = 'emery', extra
   };
   const latest = (category, item) => fakes.subscriptions.filter(sub =>
     sub.options.category === category && sub.options.item === item && !sub.unsubscribed).at(-1);
-  return {listeners, sent, fakes, storage, page, open, latest};
+  return {listeners, sent, fakes, storage, page, open, latest, pebble: context.Pebble};
 }
 
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
@@ -609,6 +609,10 @@ async function listTests() {
       scriptPage.items['list-shown-' + (i + 1)] = toggle;
       scriptPage.items['list-text-' + (i + 1)] = box;
     });
+  // The guide link leaves the page through Pebble.openUrl; a failure shows the address.
+  const guide = {href: 'https://example.com/guide', textContent: 'Guide',
+                 addEventListener(name, handler) { this[name] = handler; }};
+  scriptPage.items['lists-note'] = {$element: element(guide)};
   scriptPage.config.meta.userData = {lastFix: null, lists: {
     count: 4, parse: parseList, context: page.meta.userData.lists.context,
     reports: [[], [], [encodeText('1 object')], []]}};
@@ -616,6 +620,19 @@ async function listTests() {
   scriptPage.build();
   const part = (name, n) => scriptPage.items[`list-${name}-${n}`];
   const shown = name => [1, 2, 3, 4].map(n => part(name, n).visible);
+  let prevented = 0;
+  const click = () => guide.click({preventDefault() { ++prevented; }});
+  click();
+  assert.equal(prevented, 0, 'an older Pebble app follows the link');
+  const opened = [];
+  c.pebble.openUrl = url => { opened.push(url); return Promise.resolve(true); };
+  click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual([opened, prevented, guide.textContent], [[guide.href], 1, 'Guide']);
+  c.pebble.openUrl = () => Promise.reject(new Error('no'));
+  click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(guide.textContent, guide.href);
   assert.deepEqual([1, 2, 3, 4].map(n => part('shown', n).label.textContent),
                    ['Winter', 'List 2', 'Mine', 'List 4']);
   assert.deepEqual(shown('shown'), [true, true, true, true]);

@@ -581,6 +581,19 @@ function settingsPageScript() {
     };
     for (var slot = 1; listData && slot <= listData.count; ++slot) setUpList(slot);
 
+    // The page can only load the domains of the app's Internet permission. Pebble.openUrl shows the
+    // user the address and opens it in their browser instead; an older Pebble app follows the link.
+    var guide = listData && clayConfig.getItemById('lists-note').$element[0].querySelector('a');
+    if (guide) {
+      guide.addEventListener('click', function(event) {
+        if (typeof Pebble === 'undefined' || typeof Pebble.openUrl !== 'function') return;
+        event.preventDefault();
+        Promise.resolve(Pebble.openUrl(guide.href)).catch(function() {
+          guide.textContent = guide.href;   // to copy or type
+        });
+      });
+    }
+
     // Items that belong to the control above them: no separator line between (Clay draws one above
     // each item). The Advanced items are unrelated settings, so they keep theirs.
     var joined = ['last-fix-note', 'favorites-add-button', 'favorites-added', 'favorites-add-undo',
