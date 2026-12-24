@@ -292,6 +292,8 @@ Store installs use the listing name in the watch launcher; sideloads use
 After a successful tag run, open it under **Actions**, scroll to **Artifacts**,
 and download the `store-screenshots-<platform>` ZIPs. Screenshots are not
 uploaded to the App Store automatically.
+Each file name starts with its listing position (0-4), so an alphabetical upload
+keeps the order.
 
 The captures use 2026-01-01 12:00 AM UTC, 51.4779° N / 0° E, 45 m and 51°F
 weather. Each model gets Jupiter on the main screen, Sirius on the banner, M31 on

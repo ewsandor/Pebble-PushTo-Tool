@@ -14,6 +14,7 @@ import run
 
 TIMESTAMP = 1767225600
 LATITUDE, LONGITUDE, HEIGHT = 51.4779, 0.0, 45
+# In store listing order: the developer portal uploads files alphabetically.
 SCENES = (
     ("main", 0, "Jupiter", False, False),
     ("banner", 1, "Sirius", True, False),
@@ -29,6 +30,11 @@ def object_index(objects, catalog, name):
     if len(matches) != 1:
         raise ValueError(f"Expected exactly one catalog entry for {name}")
     return matches[0]
+
+
+def screenshot_name(platform, position, scene):
+    """The leading position keeps the listing order when files are sorted by name."""
+    return f"{position}-{platform}-{scene}.png"
 
 
 def validate_capture(screen, target, details, banner_message, catalog, index, label,
@@ -175,7 +181,7 @@ def generate(platform, pbw, output):
         wait_for_watch(emulator)
         run.start_with_retry(emulator, platform)
         emulator.run("emu-time-format", "--format", "12h")
-        for name, catalog, obj_name, banner, inverted in SCENES:
+        for position, (name, catalog, obj_name, banner, inverted) in enumerate(SCENES):
             if name == "red-backlight" and platform != "emery":
                 continue
             print(f"{platform}: {name} ({obj_name})", flush=True)
@@ -201,7 +207,7 @@ def generate(platform, pbw, output):
                 emulator.navigate(catalog, (index - 1) % len(objects[catalog]), objects)
                 emulator.capture({"CFG_BANNER": 1})
             wait_for_scene(emulator, settings, require_event=not banner)
-            path = images / f"{platform}-{name}.png"
+            path = images / screenshot_name(platform, position, name)
             path.unlink(missing_ok=True)
             fixture = {key: value for key, value in settings.items()
                        if key.startswith("WX_")}
