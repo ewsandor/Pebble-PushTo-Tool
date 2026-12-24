@@ -265,12 +265,13 @@ static void set_marker(char *buffer, size_t size, bool label, double total_deg) 
 }
 
 static void format_banner_coordinates(char *buffer, size_t size,
-                                      const AstroHorizontal *horizontal) {
+                                      const AstroHorizontal *horizontal, bool satellite) {
   char azimuth[8], altitude[8];
   format_fixed_wrapped(azimuth, sizeof(azimuth), horizontal->azimuth_deg, 0, 360);
   format_fixed(altitude, sizeof(altitude), horizontal->altitude_deg, 0);
   snprintf(buffer, size, "%s %s" DEG "  %s %s" DEG,
-           l10n(STR_AZ), azimuth, l10n(STR_ALT), altitude);
+           l10n(STR_AZ), azimuth,
+           l10n(satellite ? STR_EL : STR_ALT), altitude);
 }
 
 static void append_banner_magnitude(char *buffer, size_t size, double magnitude) {
@@ -1067,7 +1068,8 @@ static void update_display(void) {
                  l10n(STR_ELEMENTS_NEED_REFRESH) : sat_reason);
       } else if (!s_screen.no_coordinates && !s_working) {
         format_banner_coordinates(s_screen.banner_coordinates,
-                                  sizeof(s_screen.banner_coordinates), &s_horizontal);
+                                  sizeof(s_screen.banner_coordinates), &s_horizontal,
+                                  is_satellite(s_catalog.provider));
         if (s_settings.show_magnitude && s_current.valid &&
             s_current.position.magnitude_known) {
           append_banner_magnitude(s_screen.banner_coordinates,

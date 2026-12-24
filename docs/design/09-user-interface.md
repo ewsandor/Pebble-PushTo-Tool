@@ -57,7 +57,7 @@
 | Type | Type icon (25 px gabbro, 18 px others; not emery) and object type label (§8.3) centered as one group, or the icon alone if there is no label here. The label is empty if hidden or if the object has no common name (it is then in the name row). Above the ID; on emery below the name | Gothic 24 (emery, gabbro) or Gothic 18 |
 | ID | Catalog ID, or the common name if there is no ID | Largest fitted font, beginning with Bitham 42 Bold |
 | Name | Common name, or the type label if there is no name and the type is not hidden; up to two lines | Largest fitted Gothic 28, 24 or 18 Bold, then ellipsis |
-| Preview (emery and gabbro only) | Whole-degree azimuth and altitude, plus magnitude when enabled and known, e.g. `AZ 123°  ALT -4°  MAG 5.2`, at the bottom edge; hidden when current coordinates are unavailable | Fitted Gothic 18 or 14 |
+| Preview (emery and gabbro only) | Whole-degree azimuth and altitude, plus magnitude when enabled and known, e.g. `AZ 123°  ALT -4°  MAG 5.2` (`EL` for `ALT` on a satellite), at the bottom edge; hidden when current coordinates are unavailable | Fitted Gothic 18 or 14 |
 
   For a satellite without usable elements (missing or too old) the coordinates are unavailable, so
   the preview row shows "Elements need refresh". The emulator tests read the row from the
