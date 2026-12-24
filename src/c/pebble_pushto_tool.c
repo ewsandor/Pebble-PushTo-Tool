@@ -1186,10 +1186,11 @@ static NOINLINE bool object_elevation(time_t now, const AstroObserver *observer,
 }
 
 // Objects in a bypass catalog were chosen on purpose: the filters do not apply to them, except
-// Favorites when the phone's "Apply filters to Favorites" setting is on.
+// Favorites and custom lists when the phone's "Apply filters to Favorites and lists" setting is on.
 static bool bypass_filters(const Catalog *catalog) {
   return (catalog->flags & CATALOG_FLAG_BYPASS_FILTERS) &&
-         !(catalog->provider == CATALOG_FAVORITES && s_settings.filter_lists);
+         !((catalog->provider == CATALOG_FAVORITES || catalog_is_list(catalog)) &&
+           s_settings.filter_lists);
 }
 
 static SearchStatus find_object(const Catalog *catalog, uint16_t start, int direction,
@@ -1214,6 +1215,8 @@ static SearchStatus find_object(const Catalog *catalog, uint16_t start, int dire
     if (!catalog_object(catalog, candidate_index, &result->object)) {
       ASTRO_LOG(APP_LOG_LEVEL_ERROR, "Could not read catalog entry %ld", (long)candidate_index);
       failed = true;
+      // A list's reference may be out of date after an app update; its other objects still work.
+      if (catalog_is_list(catalog)) continue;
       break;
     }
     result->position = (AstroBodyPosition){
@@ -1221,7 +1224,7 @@ static SearchStatus find_object(const Catalog *catalog, uint16_t start, int dire
       .magnitude_known = result->object.magnitude_known,
     };
     // Only the Solar System catalog itself has the position cache; a Solar System object read
-    // through Favorites is always calculated.
+    // through Favorites or a list is always calculated.
     const PositionCache *slot = solar_cache_slot(catalog, (uint32_t)candidate_index);
     if (s_search_yield && result->object.provider == CATALOG_SOLAR_SYSTEM &&
         !(slot && solar_cached(slot, &result->object, now))) {
@@ -1862,7 +1865,8 @@ static void deferred_step(void *context) {
 
 static NOINLINE bool step_may_be_slow(int direction) {
   if (!s_slow_positions || !s_object_valid || !s_catalog.count ||
-      (s_catalog.provider != CATALOG_SOLAR_SYSTEM && s_catalog.provider != CATALOG_FAVORITES)) {
+      (s_catalog.provider != CATALOG_SOLAR_SYSTEM && s_catalog.provider != CATALOG_FAVORITES &&
+       !catalog_is_list(&s_catalog))) {
     return false;
   }
   time_t now = time(NULL);

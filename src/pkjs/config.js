@@ -2,6 +2,7 @@
 'use strict';
 
 var appMetadata = require('../../package.json');
+var favoritesModule = require('./favorites');
 var appVersion = appMetadata.version;
 var appName = appMetadata.pebble.displayName;
 
@@ -15,6 +16,9 @@ function escapeHtml(text) {
 
 /* Help text that is not tied to one control, styled like a control's description. Help is one short
  * phrase without a full stop; messages that answer an action are sentences. */
+/* docs/custom-lists/index.html, served by GitHub Pages from docs/ on main. */
+var LISTS_GUIDE = 'https://ewsandor.github.io/Pebble-PushTo-Tool/custom-lists/';
+
 function note(id, text) {
   return {type: 'text', id: id,
           defaultValue: '<span class="description" style="padding:0">' + text + '</span>'};
@@ -29,7 +33,7 @@ function toggle(key, label, description) {
  * catalogs to add from; satellites is {status: [text per satellite]} on the watches that have
  * satellites and null elsewhere; ngc is true on the watches that hold phone catalogs. Items that
  * depend on a toggle carry an id and are shown only while it allows them (REVEALED_BY in
- * index.js). */
+ * index.js). lists is the number of custom lists on the watches that hold them. */
 function buildConfig(page) {
   var credits = (page.catalogCredits || []).map(function(credit) {
     return '<strong>' + escapeHtml(credit.title) + '</strong><br>Source: ' +
@@ -72,8 +76,8 @@ function buildConfig(page) {
   });
   advancedItems.push({
     type: 'toggle', id: 'advanced-filter-lists', messageKey: 'CFG_FILTER_LISTS',
-    label: 'Apply filters to Favorites',
-    description: 'Elevation and magnitude filters also apply to Favorites'
+    label: 'Apply filters to Favorites and lists',
+    description: 'Elevation and magnitude filters also apply to Favorites and custom lists'
   });
   displayItems.push(
     toggle('CFG_BANNER', 'Object banner'),
@@ -84,7 +88,13 @@ function buildConfig(page) {
   );
   var config = [{type: 'heading', defaultValue: appName}];
   if (page.notice) config.push({type: 'text', defaultValue: page.notice});
-  var catalogs = page.catalogCredits || [];
+  var favoritesCredit = null;
+  // Favorites has its own switch, in its section.
+  var catalogs = (page.catalogCredits || []).filter(function(credit) {
+    if (credit.id !== favoritesModule.CATALOG_ID) return true;
+    favoritesCredit = credit;
+    return false;
+  });
   var catalogItems = [
     {type: 'heading', defaultValue: 'Catalogs'},
     {type: 'checkboxgroup', messageKey: 'CATALOGS', label: 'Enabled catalogs',
@@ -118,10 +128,17 @@ function buildConfig(page) {
   }
   var favorites = page.favorites || [];
   var favoritesItems = [
-    {type: 'heading', defaultValue: 'Favorites'},
-    {type: 'select', messageKey: 'FAVORITES_SORT', label: 'Sort by',
-     options: options([[0, 'Order added'], [1, 'Catalog'], [2, 'Name']])}
+    {type: 'heading', defaultValue: 'Favorites'}
   ];
+  if (favoritesCredit) {
+    favoritesItems.push(
+      {type: 'toggle', messageKey: 'FAVORITES_SHOWN', label: 'Show on watch',
+       defaultValue: favoritesCredit.default_shown !== false},
+      note('favorites-shown-note', 'At least one catalog must stay on.')
+    );
+  }
+  favoritesItems.push({type: 'select', messageKey: 'FAVORITES_SORT', label: 'Sort by',
+                       options: options([[0, 'Order added'], [1, 'Catalog'], [2, 'Name']])});
   if (favorites.length) {
     favoritesItems.push({
       type: 'checkboxgroup', messageKey: 'FAVORITES', label: 'Uncheck to remove',
@@ -164,9 +181,25 @@ function buildConfig(page) {
     favoritesItems.push(note('favorites-limit-note',
                              'This watch shows only the first ' + page.favoritesLimit + ' favorites.'));
   }
+  var listItems = [
+    {type: 'heading', defaultValue: 'Custom lists'},
+    note('lists-note', 'Turn a list on to edit it and show it on the watch. ' +
+                       '<a href="' + LISTS_GUIDE + '" style="color:inherit">Guide and samples</a>')
+  ];
+  for (var list = 1; list <= (page.lists || 0); ++list) {
+    listItems.push(
+      {type: 'toggle', id: 'list-shown-' + list, messageKey: 'LIST_SHOWN_' + list,
+       label: 'List ' + list},   // the page script shows the list's name here
+      {type: 'listname', id: 'list-name-' + list, messageKey: 'LIST_NAME_' + list,
+       label: 'Name'},
+      {type: 'listbox', id: 'list-text-' + list, messageKey: 'LIST_TEXT_' + list,
+       label: 'Objects'}
+    );
+  }
   return config.concat([
     {type: 'section', items: catalogItems},
-    {type: 'section', items: favoritesItems},
+    {type: 'section', items: favoritesItems}
+  ], page.lists ? [{type: 'section', items: listItems}] : [], [
     {type: 'section', items: [
       {type: 'heading', defaultValue: 'Filters'},
       toggle('CFG_MIN_ELEV_ENABLED', 'Filter by elevation'),

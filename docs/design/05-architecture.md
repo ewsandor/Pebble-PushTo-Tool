@@ -143,6 +143,8 @@ Pebble-PushTo-Tool/
 │   ├── config.js                       ← Clay settings layout and help text
 │   ├── catalog_phone.js, catalog_blob.js ← phone-held catalogs and their transfer (§8.8)
 │   ├── favorites.js                    ← favorites master list (§8.9)
+│   ├── ngc.js                          ← NGC/IC list (§8.8)
+│   ├── lists.js, list_parser.js, list_fields.js ← custom lists and their page controls (§8.8)
 │   └── satellites.js                   ← orbital-element fetch (§8.8)
 └── test/
     ├── astro/                          ← host C tests, including JPL Horizons and SGP4 vectors (data/)

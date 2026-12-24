@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Custom lists for PushTo Tool</title>
+<meta name="description" content="Make your own observing lists for PushTo Tool on Pebble, or start from a seasonal sample.">
+<meta name="color-scheme" content="dark">
+<style>
+/* Dark only: the page is read at the telescope. */
+:root{--bg:#12100f;--panel:#1c1918;--line:#38312e;--text:#ece5df;--soft:#b3a8a0;--accent:#ff7a45}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--text);font:1.0625rem/1.6 system-ui,sans-serif}
+main,footer{max-width:46rem;margin:0 auto;padding:0 1.25rem}
+a{color:var(--accent)}
+header{display:flex;gap:2rem;align-items:center;justify-content:space-between;padding:3rem 0 2rem}
+header img{width:150px;flex:none;border-radius:10px;border:1px solid var(--line)}
+h1{font-size:clamp(2rem,7vw,2.9rem);line-height:1.1;margin:0 0 .8rem;text-wrap:balance}
+h2{font-size:1.45rem;line-height:1.25;margin:3rem 0 .6rem}
+h3{font-size:1.1rem;margin:0}
+p{margin:0 0 1rem}
+.soft{color:var(--soft)}
+.list{border-top:1px solid var(--line);padding:1.1rem 0}
+.list:last-of-type{border-bottom:1px solid var(--line)}
+.list p{margin:.15rem 0 .8rem;color:var(--soft)}
+.actions{display:flex;flex-wrap:wrap;gap:.6rem}
+button,.button{font:inherit;font-weight:600;line-height:1.2;min-height:44px;padding:.65rem 1.1rem;border-radius:8px;
+border:1px solid var(--accent);background:var(--accent);color:#1a0d07;cursor:pointer;text-decoration:none}
+.button{background:none;color:var(--accent)}
+:focus-visible{outline:3px solid var(--text);outline-offset:2px}
+details{margin-top:.8rem}
+summary{cursor:pointer;color:var(--soft);padding:.3rem 0}
+pre{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:.9rem 1rem;margin:.6rem 0 1rem;
+overflow-x:auto;font:.875rem/1.55 ui-monospace,Menlo,Consolas,monospace}
+code{font:.9em ui-monospace,Menlo,Consolas,monospace;overflow-wrap:anywhere}
+ol,ul{padding-left:1.3rem;margin:0 0 1rem}
+li{margin-bottom:.5rem}
+.table{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:1rem}
+th,td{text-align:left;vertical-align:top;padding:.6rem .8rem .6rem 0;border-bottom:1px solid var(--line)}
+td:first-child{white-space:nowrap}
+footer{margin-top:3rem;padding-top:1.2rem;padding-bottom:3rem;color:var(--soft);font-size:.95rem}
+@media(max-width:34rem){header{padding-top:2rem;gap:1.2rem}header img{width:104px}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <div>
+    <h1>Custom lists for PushTo Tool</h1>
+    <p class="soft">Put your own observing list on your watch, next to the built-in catalogs. For
+      Pebble Time 2 and Pebble Round 2.</p>
+  </div>
+  <img src="../images/readme/emery_main.png" alt="PushTo Tool on a Pebble Time 2, showing the azimuth and elevation of M31">
+</header>
+
+<h2 id="samples">Sample lists</h2>
+<p>Showpieces for the evening sky of each season, for the northern hemisphere. The app starts with
+  these four, turned off. Copy or download one here to restore it or to base your own on.</p>
+<p>The objects were chosen for this app. Their seasons follow the best month to observe in NASA's
+  <a href="https://science.nasa.gov/mission/hubble/science/explore-the-night-sky/hubble-messier-catalog/">Hubble Messier</a> and
+  <a href="https://science.nasa.gov/mission/hubble/science/explore-the-night-sky/hubble-caldwell-catalog/">Caldwell</a> catalogs, where those give one.</p>
+
+<section class="list" data-file="winter-showpieces.csv">
+  <h3>Winter</h3>
+  <p>Orion Nebula, Pleiades, Crab Nebula, Rosette Cluster</p>
+</section>
+<section class="list" data-file="spring-showpieces.csv">
+  <h3>Spring</h3>
+  <p>Beehive Cluster, Leo Triplet, Whirlpool Galaxy, Sombrero Galaxy</p>
+</section>
+<section class="list" data-file="summer-showpieces.csv">
+  <h3>Summer</h3>
+  <p>Hercules Cluster, Ring Nebula, Lagoon Nebula, Albireo</p>
+</section>
+<section class="list" data-file="fall-showpieces.csv">
+  <h3>Fall</h3>
+  <p>Andromeda Galaxy, Double Cluster, Blue Snowball Nebula, Helix Nebula</p>
+</section>
+<noscript><p>The files: <a href="winter-showpieces.csv">winter</a>, <a href="spring-showpieces.csv">spring</a>,
+  <a href="summer-showpieces.csv">summer</a>, <a href="fall-showpieces.csv">fall</a>.</p></noscript>
+
+<h2 id="add">Add a list to the watch</h2>
+<ol>
+  <li>In the Pebble app, open the settings of PushTo Tool and find <strong>Custom lists</strong>.</li>
+  <li>Turn on one of the four lists. To make it your own, change its name and paste your text into the
+    box, or load a file with <strong>Choose file</strong>.</li>
+  <li>Check the status line below the box. It counts the objects and names every line it skipped.</li>
+  <li>Tap <strong>Save</strong> with the watch connected. On the watch, press Select until your list opens.</li>
+</ol>
+<p>Turn a list off to take it off the watch and keep its text. Clear the
+  text to delete the list. Lists are kept only on the phone, so keep a copy of a long one.</p>
+
+<h2 id="import">Use a list from another program</h2>
+<p>Paste or load an observing list exported from <strong>SkySafari</strong> (<code>.skylist</code>),
+  <strong>Telescopius</strong> (CSV) or <strong>Stellarium</strong> (JSON). The app recognizes the format.
+  A plain column of names or a table copied from a spreadsheet works too: include the header row, with
+  columns such as Name, Right Ascension and Declination.</p>
+<p>An object the app does not know needs a position in the file. SkySafari and Stellarium often leave
+  positions out, so comets and faint stars may be skipped. The status line names them.</p>
+
+<h2 id="write">Write your own</h2>
+<p>Put one object on each line. A known object needs only its name or ID. Your own object needs a position.</p>
+<pre># Known objects, by name or ID
+Jupiter
+M31
+C14
+NGC 7331
+Betelgeuse
+# Your own: id,name,ra,dec,mag,type
+NGC 869,h Persei Cluster,34.744,57.117,3.7,open_cluster
+T CrB,Blaze Star,15h59m30s,+25°55'13",10.0,variable_star</pre>
+
+<h3>Known objects</h3>
+<p>Anything in the built-in catalogs works (<code>M31</code>, <code>Caldwell 14</code>, <code>Jupiter</code>,
+  <code>Vega</code>), and so does any NGC or IC number. Case, spaces and leading zeros do not matter.
+  If several objects share a name, such as “Spindle Galaxy”, use the ID.</p>
+
+<h3>Your own objects</h3>
+<div class="table"><table>
+  <tr><th scope="col">Column</th><th scope="col">What to write</th></tr>
+  <tr><td><code>id</code>, <code>name</code></td><td>At least one of them</td></tr>
+  <tr><td><code>ra</code></td><td>Right ascension, J2000. A decimal number is degrees; <code>5h35m17s</code>,
+    <code>5:35:17</code> or <code>5 35 17</code> is hours. For decimal hours, name the column <code>ra_hours</code></td></tr>
+  <tr><td><code>dec</code></td><td>Declination, J2000, in degrees: <code>-5.39</code> or <code>-5°23'28"</code></td></tr>
+  <tr><td><code>mag</code></td><td>Magnitude (optional)</td></tr>
+  <tr><td><code>type</code></td><td>Optional, one of: <code>star</code>, <code>double_star</code>, <code>multiple_star</code>,
+    <code>variable_star</code>, <code>galaxy</code>, <code>open_cluster</code>, <code>globular_cluster</code>,
+    <code>nebula</code>, <code>planetary_nebula</code>, <code>asterism</code>, <code>constellation</code>,
+    <code>planet</code>, <code>dwarf_planet</code>, <code>asteroid</code>, <code>moon</code>, <code>other</code></td></tr>
+</table></div>
+<p style="margin-top:1rem">Separate the columns with commas, tabs or semicolons. A header row is optional; with one, the columns can be in any
+  order. It can also name <code>pm_ra_mas_yr</code>, <code>pm_dec_mas_yr</code> (proper motion) and
+  <code>hide_type</code>. Lines that start with <code>#</code> are ignored.</p>
+
+<h3>Limits</h3>
+<p>4 lists, each with up to 250 objects and 16 KB on the watch. A list name can be up to 23 bytes long.</p>
+</main>
+<footer>
+  <a href="https://github.com/ewsandor/Pebble-PushTo-Tool">PushTo Tool on GitHub</a>
+</footer>
+<script>
+document.querySelectorAll('.list').forEach(function (section) {
+  var file = section.dataset.file, title = section.querySelector('h3');
+  var actions = document.createElement('div');
+  actions.className = 'actions';
+  var copy = document.createElement('button');
+  copy.type = 'button';
+  copy.textContent = 'Copy list';
+  copy.disabled = true;
+  var download = document.createElement('a');
+  download.className = 'button';
+  download.href = file;
+  download.setAttribute('download', '');
+  download.textContent = 'Download';
+  actions.append(copy, download);
+  section.append(actions);
+  copy.setAttribute('aria-label', 'Copy the ' + title.textContent + ' list');
+  download.setAttribute('aria-label', 'Download the ' + title.textContent + ' list');
+  fetch(file).then(function (response) {
+    if (!response.ok) throw new Error(response.status);
+    return response.text();
+  }).then(function (text) {
+    var count = text.split('\n').filter(function (l) { return l && l[0] !== '#'; }).length - 1;
+    title.textContent += ', ' + count + ' objects';
+    var details = document.createElement('details');
+    var summary = document.createElement('summary');
+    var pre = document.createElement('pre');
+    summary.textContent = 'See the list';
+    pre.textContent = text;
+    details.append(summary, pre);
+    section.append(details);
+    copy.disabled = false;
+    copy.addEventListener('click', function () {
+      var done = function (label) {
+        copy.textContent = label;
+        setTimeout(function () { copy.textContent = 'Copy list'; }, 2500);
+      };
+      var select = function () {  // no clipboard access: select the text for a manual copy
+        details.open = true;
+        getSelection().selectAllChildren(pre);
+        done('Selected: copy it');
+      };
+      if (!navigator.clipboard) return select();
+      navigator.clipboard.writeText(text).then(function () { done('Copied'); }, select);
+    });
+  }).catch(function () { copy.remove(); });
+});
+</script>
+</body>
+</html>

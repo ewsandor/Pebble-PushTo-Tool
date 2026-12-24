@@ -1,0 +1,32 @@
+# Winter showpieces for the evening sky, northern hemisphere
+# Chosen for this app; seasons follow the best month in NASA's Hubble Messier and Caldwell catalogs
+# Known objects need only an ID or a name; the name here is for reading.
+id,name,ra_deg,dec_deg,mag,type
+M76,Little Dumbbell Nebula
+M77,Squid Galaxy
+Rigel
+M42,Orion Nebula
+M43,Mairan's Nebula
+NGC 1977,the Running Man Nebula
+M78
+NGC 2024,Flame Nebula
+M79
+M45,Pleiades
+M1,Crab Nebula
+M35,Shoe-Buckle Cluster
+M36,Pinwheel Cluster
+M37,Salt and Pepper Cluster
+M38,Starfish Cluster
+NGC 2169
+NGC 2244,Rosette Cluster
+NGC 2264,Christmas Tree Cluster
+NGC 2392,Clown Face
+Castor
+M41,Little Beehive Cluster
+NGC 2362,Tau Canis Majoris Cluster
+M46
+M47
+M50,Heart-shaped Cluster
+NGC 1502
+# An object of your own, with its position (Yale Bright Star Catalogue)
+R Lep,Hind's Crimson Star,74.90210,-14.80580,7.71,variable_star

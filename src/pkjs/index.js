@@ -7,6 +7,9 @@ var catalogCredits = require('../../resources/generated/catalog_credits.json');
 var catalogIndex = require('../../resources/generated/catalog_index.json');
 var createPhoneCatalogs = require('./catalog_phone').createPhoneCatalogs;
 var favoritesModule = require('./favorites');
+var listFields = require('./list_fields');
+var listParser = require('./list_parser');
+var listsModule = require('./lists');
 var ngcData = require('../../resources/generated/ngc.json');
 var ngcModule = require('./ngc');
 var satelliteModule = require('./satellites');
@@ -71,6 +74,7 @@ var phoneMuted = false;
 var favorites = null;
 var satellites = null;
 var ngc = null;
+var lists = null;
 
 function defaults() {
   return {
@@ -535,10 +539,66 @@ function settingsPageScript() {
       update();
     });
 
+    // Custom lists: each is one toggle labelled with its name; the fields and the live status show
+    // while it is on.
+    var listData = clayConfig.meta.userData.lists;
+    var listJoined = [];
+    var setUpList = function(slot) {
+      var toggle = clayConfig.getItemById('list-shown-' + slot);
+      var name = clayConfig.getItemById('list-name-' + slot);
+      var box = clayConfig.getItemById('list-text-' + slot);
+      var label = toggle.$element[0].querySelector('.label');
+      var line = box.$element[0].querySelector('.list-status');
+      var initial = box.get();
+      var updateName = function() {
+        label.textContent = decodeURIComponent(name.get()).trim() || 'List ' + slot;
+      };
+      var updateShown = function() {
+        [name, box].forEach(function(item) {
+          if (toggle.get()) item.show();
+          else item.hide();
+        });
+      };
+      var updateStatus = function() {
+        var value = box.get();
+        var text = decodeURIComponent(value);
+        var status = [];
+        // Unchanged text: the phone's report from the last start or Save, which knows which
+        // NGC/IC numbers exist and how large the list is.
+        if (value === initial) status = listData.reports[slot - 1].map(decodeURIComponent);
+        if (!status.length && text.trim()) status = listData.parse(text, listData.context).status;
+        line.textContent = status.join('\n');
+      };
+      listJoined.push('list-name-' + slot, 'list-text-' + slot);
+      name.on('change', updateName);
+      name.on('input', updateName);
+      toggle.on('change', updateShown);
+      box.on('change', updateStatus);
+      box.on('input', updateStatus);
+      updateName();
+      updateShown();
+      updateStatus();
+    };
+    for (var slot = 1; listData && slot <= listData.count; ++slot) setUpList(slot);
+
+    // The page can only load the domains of the app's Internet permission. Pebble.openUrl shows the
+    // user the address and opens it in their browser instead; an older Pebble app follows the link.
+    var guide = listData && clayConfig.getItemById('lists-note').$element[0].querySelector('a');
+    if (guide) {
+      guide.addEventListener('click', function(event) {
+        if (typeof Pebble === 'undefined' || typeof Pebble.openUrl !== 'function') return;
+        event.preventDefault();
+        Promise.resolve(Pebble.openUrl(guide.href)).catch(function() {
+          guide.textContent = guide.href;   // to copy or type
+        });
+      });
+    }
+
     // Items that belong to the control above them: no separator line between (Clay draws one above
     // each item). The Advanced items are unrelated settings, so they keep theirs.
-    var joined = ['last-fix-note', 'favorites-add-button', 'favorites-added', 'favorites-add-undo',
-                  'favorites-add-note'].concat(clayConfig.meta.userData.favoritesAddIds || []);
+    var joined = ['last-fix-note', 'favorites-shown-note', 'favorites-add-button', 'favorites-added', 'favorites-add-undo',
+                  'favorites-add-note'].concat(clayConfig.meta.userData.favoritesAddIds || [],
+                                               listJoined);
     REVEALED_BY.forEach(function(rule) {
       if (rule.toggle !== 'ADVANCED') joined = joined.concat(rule.ids);
     });
@@ -565,25 +625,52 @@ function settingsPageScript() {
       update();
     });
 
-    // At least one catalog stays on: put back the box that was just cleared.
+    // At least one catalog, Favorites included, stays on: put back the one just turned off.
     var catalogs = clayConfig.getItemByMessageKey('CATALOGS');
     var note = clayConfig.getItemById('catalogs-note');
+    var favoritesShown = clayConfig.getItemByMessageKey('FAVORITES_SHOWN');
+    var favoritesNote = clayConfig.getItemById('favorites-shown-note');
     var last = catalogs.get().slice();
     var restoring = false;
-    note.hide();
-    catalogs.on('change', function() {
+    var checkShown = function(changed) {
       if (restoring) return;
       var current = catalogs.get();
-      if (current.some(function(on) { return on; })) {
+      var listed = current.some(function(on) { return on; });
+      note.hide();
+      if (favoritesNote) favoritesNote.hide();
+      if (listed || (favoritesShown && favoritesShown.get())) {
         last = current.slice();
-        note.hide();
         return;
       }
       restoring = true;
-      catalogs.set(last.some(function(on) { return on; }) ? last : [true]);
+      if (changed === favoritesShown) {
+        favoritesShown.set(true);
+        favoritesNote.show();
+      } else {
+        catalogs.set(last.some(function(on) { return on; }) ? last : [true]);
+        note.show();
+      }
       restoring = false;
-      note.show();
-    });
+    };
+    note.hide();
+    if (favoritesNote) favoritesNote.hide();
+    catalogs.on('change', function() { checkShown(catalogs); });
+    if (favoritesShown) favoritesShown.on('change', function() { checkShown(favoritesShown); });
+
+    // The rest of the Favorites section shows only while its switch is on. A class on the section
+    // hides it, so the add controls below keep their own shown state.
+    if (favoritesShown && favoritesShown.$element) {
+      var section = favoritesShown.$element[0].parentNode;
+      var rule = section.ownerDocument.createElement('style');
+      rule.textContent = '.collapsed .component-toggle ~ .component{display:none !important}';
+      section.ownerDocument.head.appendChild(rule);
+      var collapse = function() {
+        if (favoritesShown.get()) section.classList.remove('collapsed');
+        else section.classList.add('collapsed');
+      };
+      favoritesShown.on('change', collapse);
+      collapse();
+    }
 
     // Add favorites: choose a catalog, choose an object, tap Add. Each addition is staged in the
     // hidden FAVORITES_ADD_LIST input ("catalogId:index,..."), which Save returns to the phone.
@@ -743,6 +830,7 @@ function satelliteRequest(url, timeoutMs, done) {
 
 var clay = new Clay(buildConfig({catalogCredits: catalogCredits}), settingsPageScript,
                     {autoHandleEvents: false});
+listFields.components.forEach(function(component) { clay.registerComponent(component); });
 
 function permissionNotice(state) {
   if (state === 'denied') {
@@ -776,14 +864,29 @@ function showSettings() {
       favoritesLimit: favoritesModule.limitFor(platform),
       favoritesAdd: addCatalogs,
       satellites: satellites ? {status: satellites.statusLines()} : null,
-      ngc: !!ngc
+      ngc: !!ngc,
+      lists: lists ? listsModule.LIST_COUNT : 0
     });
-    stored.CATALOGS = catalogCredits.map(function(credit) { return catalogShown(credit.id); });
+    stored.CATALOGS = listedCredits().map(function(credit) { return catalogShown(credit.id); });
+    stored.FAVORITES_SHOWN = catalogShown(favoritesModule.CATALOG_ID);
     // The page keeps no memory of what was ticked or chosen: Clay saves every value it gets back
     // and would restore it, so the list is all ticked and the add pickers are back on "None".
     stored.FAVORITES = favorites.pageItems().map(function() { return true; });
     stored.FAVORITES_ADD_LIST = '';
+    var listView = lists ? lists.view() : [];
+    listView.forEach(function(list, i) {
+      stored['LIST_NAME_' + (i + 1)] = listFields.encodeText(list.name);
+      stored['LIST_SHOWN_' + (i + 1)] = list.shown === 1;
+      stored['LIST_TEXT_' + (i + 1)] = listFields.encodeText(list.text);
+    });
     clay.meta.userData = {
+      lists: lists ? {
+        count: listView.length,
+        // The status texts quote the list, so they are encoded like the text.
+        reports: listView.map(function(list) { return list.status.map(listFields.encodeText); }),
+        parse: listParser,
+        context: listsModule.parserContext(catalogIndex)
+      } : null,
       lastFix: lastFix,
       favoritesLimit: favoritesModule.limitFor(platform),
       favoritesKeys: favorites.view().map(function(item) { return item.catalogId + ':' + item.index; }),
@@ -824,16 +927,27 @@ function applyChanges(changes) {
   }
 }
 
-/* New choices for every catalog, or null if the page value is unusable, unchanged, or would
- * hide every catalog. */
-function catalogChoicesFromPage(entry) {
+/* The catalogs of the checkbox list: all but Favorites, which has a switch in its own section. */
+function listedCredits() {
+  return catalogCredits.filter(function(credit) { return credit.id !== favoritesModule.CATALOG_ID; });
+}
+
+/* New choices for every catalog from the checkbox list and the Favorites switch, or null if the
+ * page value is unusable, unchanged, or would hide every catalog. */
+function catalogChoicesFromPage(entry, favoritesEntry) {
   if (!entry || !Array.isArray(entry.value)) return null;
-  var shown = entry.value;
-  if (shown.length !== catalogCredits.length ||
-      !shown.every(function(on) { return typeof on === 'boolean'; })) {
+  var listed = listedCredits();
+  if (entry.value.length !== listed.length ||
+      !entry.value.every(function(on) { return typeof on === 'boolean'; })) {
     console.log('Ignoring invalid setting: catalogs');
     return null;
   }
+  var shown = catalogCredits.map(function(credit) {
+    var at = listed.indexOf(credit);
+    if (at !== -1) return entry.value[at];
+    return favoritesEntry && typeof favoritesEntry.value === 'boolean' ? favoritesEntry.value :
+      catalogShown(credit.id);
+  });
   if (!shown.some(function(on) { return on; })) {
     console.log('Ignoring catalog choices that would hide every catalog');
     return null;
@@ -859,6 +973,22 @@ function stagedFavorites(value, limit) {
   return found;
 }
 
+/* The custom lists as the page returns them. A field that is missing or unreadable is left out,
+ * which keeps what is stored. */
+function listUpdates(values) {
+  var updates = [];
+  for (var list = 1; list <= listsModule.LIST_COUNT; ++list) {
+    var update = {};
+    var name = values['LIST_NAME_' + list], text = values['LIST_TEXT_' + list];
+    var shown = values['LIST_SHOWN_' + list];
+    if (name && listFields.decodeText(name.value) !== null) update.name = listFields.decodeText(name.value);
+    if (text && listFields.decodeText(text.value) !== null) update.text = listFields.decodeText(text.value);
+    if (shown && typeof shown.value === 'boolean') update.shown = shown.value ? 1 : 0;
+    updates.push(update);
+  }
+  return updates;
+}
+
 function saveSettingsPage(response) {
   var values;
   try {
@@ -881,7 +1011,7 @@ function saveSettingsPage(response) {
     if (!validSetting(name, value)) console.log('Ignoring invalid setting: ' + name);
     else if (JSON.stringify(value) !== JSON.stringify(settings[name])) changes[name] = value;
   });
-  var catalogChange = catalogChoicesFromPage(values.CATALOGS);
+  var catalogChange = catalogChoicesFromPage(values.CATALOGS, values.FAVORITES_SHOWN);
   if (catalogChange) changes.catalogs = catalogChange;
   // The checkbox list follows the sort order the page was opened with, so it is applied before
   // the new order takes effect (applyChanges). The watch gets a list only if its view changed.
@@ -893,6 +1023,7 @@ function saveSettingsPage(response) {
   stagedFavorites(values.FAVORITES_ADD_LIST && values.FAVORITES_ADD_LIST.value, limit)
     .forEach(function(entry) { favorites.add(entry[0], entry[1], limit); });
   applyChanges(changes);
+  if (lists) lists.save(listUpdates(values));
   if (favorites.snapshot(limit) !== before) favorites.onRequest(limit);
 }
 
@@ -929,6 +1060,14 @@ Pebble.addEventListener('ready', function() {
   });
   // Installs or removes the catalog quietly: the directory goes out once, below.
   if (ngc) ngc.configure(settings.ngc === 1, settings.ngcIds, true);
+  lists = phoneCatalogs && listsModule.createLists({
+    storage: localStorage,
+    catalogs: phoneCatalogs,
+    index: catalogIndex,
+    ngcData: ngcData,
+    log: function(text) { console.log(text); }
+  });
+  var listsChanged = !!lists && lists.apply(true);
   if (phoneCatalogs && SATELLITE_PLATFORMS.indexOf(platform) !== -1) {
     satellites = satelliteModule.createSatellites({
       storage: localStorage,
@@ -943,7 +1082,7 @@ Pebble.addEventListener('ready', function() {
     // Installs the catalog quietly (the directory goes out once, below), then fetches if due.
     satellites.configure(settings.satellites === 1, settings.satelliteIds, true);
   }
-  if (phoneCatalogs && phoneCatalogs.count()) phoneCatalogs.sendDirectory();
+  if (phoneCatalogs && (phoneCatalogs.count() || listsChanged)) phoneCatalogs.sendDirectory();
   if (settings.useWeather) subscribeWeather();
   console.log('Pebble PushTo Tool phone companion ready');
 });
@@ -965,8 +1104,10 @@ Pebble.addEventListener('appmessage', function(event) {
 
 /* Test hook: a settings-page response that holds {"phoneCatalogs": [{"id", "csv"}]} replaces the
  * stored phone catalogs with those and sends the directory; "mute": true also makes the phone
- * ignore catalog requests, as if it were out of reach. It lets the emulator tests place a catalog on the phone
- * (test/emulator/run.py); the settings page never produces such a response. */
+ * ignore catalog requests, as if it were out of reach. It lets the emulator tests place a catalog
+ * on the phone (test/emulator/run.py); the settings page never produces such a response. A custom
+ * list takes its ID (0x8001 to 0x8004) back at the next start or list change; the IDs of unused
+ * lists are left to the hook. */
 function phoneCatalogsFromResponse(response) {
   var parsed;
   try {

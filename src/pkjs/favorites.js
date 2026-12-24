@@ -277,5 +277,8 @@ function createFavorites(services) {
           view: view};
 }
 
-module.exports = {createFavorites: createFavorites, limitFor: limitFor, encodeRef: encodeRef,
+/* The permanent ID of the Favorites catalog (catalogs/favorites.csv). */
+var CATALOG_ID = 26006;
+
+module.exports = {createFavorites: createFavorites, CATALOG_ID: CATALOG_ID, limitFor: limitFor, encodeRef: encodeRef,
                   decodeRef: decodeRef, SORT_ADDED: SORT_ADDED, FULL_LIST_PLATFORMS: FULL_LIST_PLATFORMS};

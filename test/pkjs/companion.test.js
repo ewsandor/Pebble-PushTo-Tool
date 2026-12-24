@@ -52,6 +52,7 @@ function startCompanion(storage, credits, withPlugins, platform = 'emery', extra
     }
     setSettings(settings) { this.settings = settings; }
     generateUrl() { return 'data:clay'; }
+    registerComponent(component) { (this.components = this.components || []).push(component); }
     getSettings(response) { return JSON.parse(response); }
   }
   const context = {
@@ -103,7 +104,7 @@ function startCompanion(storage, credits, withPlugins, platform = 'emery', extra
   };
   const latest = (category, item) => fakes.subscriptions.filter(sub =>
     sub.options.category === category && sub.options.item === item && !sub.unsubscribed).at(-1);
-  return {listeners, sent, fakes, storage, page, open, latest};
+  return {listeners, sent, fakes, storage, page, open, latest, pebble: context.Pebble};
 }
 
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
@@ -485,6 +486,171 @@ async function ngcTests() {
   }
 }
 
+/* Custom lists (#8): the settings page, the save flow and hostile text. */
+async function listTests() {
+  const {encodeText, decodeText, components} = require('../../src/pkjs/list_fields.js');
+  const parseList = require('../../src/pkjs/list_parser.js');
+  const KEY = 'pebble-pushto-tool.lists.v1';
+  const start = (storage, platform = 'emery') =>
+    startCompanion(storage, TEST_CREDITS, false, platform);
+  const saved = c => JSON.parse(c.storage[KEY]);
+  const directories = c => c.sent.filter(m => m.CAT_DIRECTORY);
+  const listIds = c => {
+    const bytes = directories(c).at(-1).CAT_DIRECTORY;
+    return Array.from({length: bytes[0]}, (unused, i) => bytes[1 + 44 * i] + 256 * bytes[2 + 44 * i]);
+  };
+  const hostile = 'x</script><script>alert(1)</script>,$& $\' $` $$ %41 \\ "q",1,2\n' +
+    'a\u2028b\u2029c \'d\' <b>bold</b> \ud800\nA';
+  const save = (c, text, more = {}) => c.page(Object.assign(
+    {LIST_NAME_1: encodeText('$& </script>'), LIST_SHOWN_1: true,
+     LIST_TEXT_1: encodeText(text)}, more));
+
+  // Encoding leaves nothing that could end the script or act in Clay's String.replace.
+  assert.match(encodeText(hostile), /^[A-Za-z0-9%!()*._~-]*$/);
+  assert.equal(decodeText(encodeText(hostile)), hostile.replace('\ud800', '\ufffd'));
+  assert.equal(decodeText('%E0%A4%A'), null);
+  assert.equal(decodeText(3), null);
+  // The components and functions Clay copies into the page hold nothing String.replace acts on.
+  const functions = [parseList];
+  components.forEach(component => {
+    functions.push(component.manipulator.get, component.manipulator.set, component.initialize || '');
+    assert.doesNotMatch(component.template + (component.style || ''), /\$[$&'`]|<\/script/);
+  });
+  functions.forEach(fn => assert.doesNotMatch(String(fn), /\$[$&'`]|<\/script/));
+  // The page's manipulators encode as the phone does.
+  const item = {$manipulatorTarget: [{value: hostile}], triggered: 0,
+                trigger() { this.triggered += 1; return this; }};
+  assert.equal(components[1].manipulator.get.call(item), encodeText(hostile));
+  components[1].manipulator.set.call(item, encodeText('new $& text'));
+  assert.equal(item.$manipulatorTarget[0].value, 'new $& text');
+  assert.equal(item.triggered, 1);
+
+  // The page: the section after Favorites with four lists, on emery and gabbro only.
+  const buildConfig = require('../../src/pkjs/config.js');
+  const headings = buildConfig({platform: 'emery', catalogCredits: [], lists: 4})
+    .filter(entry => entry.type === 'section').map(section => section.items[0].defaultValue);
+  assert.deepEqual(headings.slice(0, 4), ['Catalogs', 'Favorites', 'Custom lists', 'Filters']);
+  let c = start({});
+  let page = await c.open();
+  assert.deepEqual(page.components.map(component => component.name), ['listname', 'listbox']);
+  assert.equal(JSON.stringify(page.config).match(/"type":"listbox"/g).length, 4);
+  assert.equal(decodeText(page.settings.LIST_NAME_4), 'Example: Fall');
+  assert.match(decodeText(page.settings.LIST_TEXT_4), /M31/);
+  assert.equal(page.settings.LIST_SHOWN_1, false);
+  assert.equal(directories(c).length, 0);
+
+  // Save: stored, sent, and returned to the reopened page with the phone's report, all encoded.
+  save(c, hostile);
+  assert.equal(saved(c)[0].text, hostile.replace('\ud800', '\ufffd'));
+  assert.equal(saved(c)[0].name, '$& </script>');
+  assert.deepEqual(listIds(c), [0x8001]);
+  page = await start(c.storage).open();
+  assert.equal(decodeText(page.settings.LIST_TEXT_1), saved(c)[0].text);
+  assert.equal(decodeText(page.settings.LIST_NAME_1), '$& </script>');
+  const reports = page.meta.userData.lists.reports;
+  assert.match(decodeText(reports[0][0]), /object/);
+  assert.doesNotMatch(JSON.stringify([page.settings.LIST_TEXT_1, page.settings.LIST_NAME_1, reports]),
+                      /[<$']/);
+  assert.equal(page.meta.userData.lists.parse, parseList);
+  // A response that cannot be read, a bad value or a missing field keeps what is stored.
+  const before = c.storage[KEY];
+  c.listeners.webviewclosed({response: '{nonsense'});
+  c.page({LIST_TEXT_1: '%E0%A4%A', LIST_NAME_1: 7, LIST_SHOWN_1: 'no'});
+  c.page({CFG_SHOW_TIME: false});
+  assert.equal(c.storage[KEY], before);
+
+  // Ambiguous names are reported; the other rows are used.
+  save(c, 'B\nAlpha\nBeta', {LIST_NAME_1: encodeText('')});
+  assert.deepEqual(saved(c)[0].status, ['2 objects, 1 line skipped', 'line 3: duplicate of line 1']);
+  // Turning the list off removes it and keeps the text; clearing the text deletes it.
+  c.page({LIST_SHOWN_1: false});
+  assert.deepEqual(listIds(c), []);
+  assert.equal((await c.open()).settings.LIST_SHOWN_1, false);
+  c.page({LIST_SHOWN_1: true});
+  assert.deepEqual(listIds(c), [0x8001]);
+  c.page({LIST_TEXT_1: ''});
+  assert.deepEqual(listIds(c), []);
+  assert.equal(saved(c)[0].text, '');
+
+  // At ready the list is encoded from its text again, with one directory send.
+  save(c, 'Alpha\nNGC 1');
+  const again = start(c.storage);
+  assert.equal(directories(again).length, 1);
+  assert.deepEqual(listIds(again), [0x8001]);
+
+  // The other platforms get no section, no components' data and no catalog.
+  for (const platform of ['flint', 'basalt', 'chalk', 'diorite', 'gabbro']) {
+    const other = start({...c.storage}, platform);
+    const supported = platform === 'gabbro';
+    assert.equal(directories(other).length, supported ? 1 : 0, platform);
+    const shown = await other.open();
+    assert.equal(JSON.stringify(shown.config).includes('Custom lists'), supported, platform);
+    assert.equal(shown.meta.userData.lists === null, !supported, platform);
+    const stored = other.storage[KEY];
+    other.page({LIST_TEXT_1: encodeText('Beta'), LIST_SHOWN_1: true});
+    assert.equal(other.storage[KEY] !== stored, supported, platform);
+  }
+
+  // The page script: a toggle labelled with the list's name shows its fields; the live status.
+  c = start({});
+  page = await c.open();
+  const scriptPage = fakePage([true, true, true], false);
+  const element = child => [{querySelector: () => child, classList: {add() {}}, ownerDocument: {
+    createElement: () => ({}), head: {appendChild() {}}}}];
+  [['Winter', '', false], ['', '', false], ['Mine', 'M31', true], ['', '', false]]
+    .forEach(([name, text, on], i) => {
+      const line = {textContent: ''}, label = {textContent: ''};
+      const box = new scriptPage.Item(encodeText(text)), toggle = new scriptPage.Item(on);
+      box.$element = element(line);
+      box.line = line;
+      toggle.$element = element(label);
+      toggle.label = label;
+      scriptPage.items['list-name-' + (i + 1)] = new scriptPage.Item(encodeText(name));
+      scriptPage.items['list-shown-' + (i + 1)] = toggle;
+      scriptPage.items['list-text-' + (i + 1)] = box;
+    });
+  // The guide link leaves the page through Pebble.openUrl; a failure shows the address.
+  const guide = {href: 'https://example.com/guide', textContent: 'Guide',
+                 addEventListener(name, handler) { this[name] = handler; }};
+  scriptPage.items['lists-note'] = {$element: element(guide)};
+  scriptPage.config.meta.userData = {lastFix: null, lists: {
+    count: 4, parse: parseList, context: page.meta.userData.lists.context,
+    reports: [[], [], [encodeText('1 object')], []]}};
+  page.customFn.call(scriptPage.config);
+  scriptPage.build();
+  const part = (name, n) => scriptPage.items[`list-${name}-${n}`];
+  const shown = name => [1, 2, 3, 4].map(n => part(name, n).visible);
+  let prevented = 0;
+  const click = () => guide.click({preventDefault() { ++prevented; }});
+  click();
+  assert.equal(prevented, 0, 'an older Pebble app follows the link');
+  const opened = [];
+  c.pebble.openUrl = url => { opened.push(url); return Promise.resolve(true); };
+  click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual([opened, prevented, guide.textContent], [[guide.href], 1, 'Guide']);
+  c.pebble.openUrl = () => Promise.reject(new Error('no'));
+  click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(guide.textContent, guide.href);
+  assert.deepEqual([1, 2, 3, 4].map(n => part('shown', n).label.textContent),
+                   ['Winter', 'List 2', 'Mine', 'List 4']);
+  assert.deepEqual(shown('shown'), [true, true, true, true]);
+  assert.deepEqual(shown('name'), [false, false, true, false]);
+  assert.deepEqual(shown('text'), [false, false, true, false]);
+  part('shown', 1).set(true);
+  part('shown', 3).set(false);
+  assert.deepEqual(shown('text'), [true, false, false, false]);
+  part('name', 1).set(encodeText('<b>A</b>'));
+  assert.equal(part('shown', 1).label.textContent, '<b>A</b>');
+  assert.equal(part('text', 3).line.textContent, '1 object', 'the stored report');
+  part('text', 1).set(encodeText('A\n<b>nope</b>'));
+  assert.equal(part('text', 1).line.textContent,
+               '1 object, 1 line skipped\nline 2: unknown object "<b>nope</b>"');
+  part('text', 1).set('');
+  assert.equal(part('text', 1).line.textContent, '');
+}
+
 async function main() {
   const listeners = {};
   const sent = [];
@@ -507,6 +673,7 @@ async function main() {
     }
     setSettings(settings) { this.settings = settings; }
     generateUrl() { return 'data:clay'; }
+    registerComponent() {}
     getSettings(response, convert) {
       assert.equal(convert, false);
       return JSON.parse(response);
@@ -825,6 +992,13 @@ async function main() {
   assert.match(list, /"label":"Enabled catalogs"/);
   assert.match(list, /"options":\["Test catalog","Hidden by default","Another"\]/);
   assert.match(list, /"defaultValue":\[true,false,true\]/);
+  // Favorites is a switch in its own section, not a checkbox.
+  const favoritesCredit = {id: require('../../src/pkjs/favorites').CATALOG_ID, title: 'Favorites'};
+  const switched = buildConfig({platform: 'emery', catalogCredits: TEST_CREDITS.concat([favoritesCredit])})
+    .filter(item => item.type === 'section').map(section => section.items);
+  assert.equal(switched[0][1].options.length, 3);
+  assert.deepEqual([switched[1][1].type, switched[1][1].messageKey, switched[1][1].defaultValue],
+                   ['toggle', 'FAVORITES_SHOWN', true]);
   const sections = layout.filter(item => item.type === 'section');
   const keysIn = name => JSON.stringify(sections.find(section =>
     section.items[0].defaultValue === name).items);
@@ -915,6 +1089,48 @@ async function main() {
   assert.deepEqual(boxes.get(), [false, true, true]);
   assert.equal(note.visible, false);
 
+  // Favorites counts as a catalog: with it on every box can be cleared, and with every box clear
+  // its switch goes back on.
+  const both = fakePage([true, false], false);
+  both.items.FAVORITES_SHOWN = new both.Item(true);
+  both.items['favorites-shown-note'] = new both.Item('');
+  const sectionClasses = new Set();
+  both.items.FAVORITES_SHOWN.$element = [{parentNode: {
+    classList: {add: name => sectionClasses.add(name), remove: name => sectionClasses.delete(name)},
+    ownerDocument: {createElement: () => ({}), head: {appendChild() {}}}}}];
+  shown.customFn.call(both.config);
+  both.build();
+  const notes = () => [both.items['catalogs-note'].visible, both.items['favorites-shown-note'].visible];
+  assert.deepEqual(notes(), [false, false]);
+  both.items.CATALOGS.toggleBox(0);
+  assert.deepEqual([both.items.CATALOGS.get(), notes()], [[false, false], [false, false]]);
+  both.items.FAVORITES_SHOWN.set(false);
+  assert.deepEqual([both.items.FAVORITES_SHOWN.get(), notes()], [true, [false, true]]);
+  assert.equal(sectionClasses.has('collapsed'), false, 'put back on, so still open');
+  both.items.CATALOGS.toggleBox(1);
+  both.items.FAVORITES_SHOWN.set(false);
+  assert.deepEqual([both.items.FAVORITES_SHOWN.get(), notes()], [false, [false, false]]);
+  assert.equal(sectionClasses.has('collapsed'), true, 'the section collapses');
+  both.items.CATALOGS.toggleBox(1);
+  assert.deepEqual([both.items.CATALOGS.get(), notes()], [[false, true], [true, false]]);
+
+  // The Favorites switch: its own page key, the same hidden list and storage as the checkboxes.
+  const favoritesId = require('../../src/pkjs/favorites').CATALOG_ID;
+  const withFavorites = startCompanion({}, TEST_CREDITS.concat(
+    [{id: favoritesId, title: 'Favorites', short_title: 'Favorites', default_shown: true}]));
+  const favoritesPage = await withFavorites.open();
+  assert.deepEqual(Array.from(favoritesPage.settings.CATALOGS), [true, false, true]);
+  assert.equal(favoritesPage.settings.FAVORITES_SHOWN, true);
+  const hiddenIds16 = () => Array.from(withFavorites.sent.at(-1).CFG_HIDDEN_CATALOGS);
+  withFavorites.page({CATALOGS: [true, false, true], FAVORITES_SHOWN: false});
+  assert.deepEqual(hiddenIds16(), [0x34, 0x12, favoritesId & 0xFF, favoritesId >> 8]);
+  assert.equal((await withFavorites.open()).settings.FAVORITES_SHOWN, false);
+  withFavorites.page({CATALOGS: [false, false, false], FAVORITES_SHOWN: true});
+  assert.deepEqual(hiddenIds16(), [100, 0, 0x34, 0x12, 0x2c, 0x01]);
+  const sentCount = withFavorites.sent.length;
+  withFavorites.page({CATALOGS: [false, false, false], FAVORITES_SHOWN: false});
+  assert.equal(withFavorites.sent.length, sentCount, 'something stays on');
+
   // Test hook: a page response with phone catalogs stores them and sends the directory; the
   // watch's request then starts a transfer.
   const phone = startCompanion({}, TEST_CREDITS);
@@ -948,6 +1164,7 @@ async function main() {
   await require('./favorites.test.js').run();
   await satelliteTests();
   await ngcTests();
+  await listTests();
   console.log('PebbleKit JS companion tests passed');
 }
 

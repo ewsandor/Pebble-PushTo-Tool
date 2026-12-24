@@ -17,6 +17,9 @@ var OBJECT_TYPE_LABELS = [
 ];
 var CATALOG_HEADER_SIZE = 20;
 var TYPE_HIDDEN = 1;
+var REFERENCE = 2;
+var MAX_BUILTIN_ID = 0x7FFF;
+var MAX_REFERENCE_INDEX = 511;
 var BODY_KINDS = {sun: 0, moon: 1, planet: 2, pluto: 3, minor: 4};
 var PROVIDERS = {fixed: 0, solar_system: 1};
 var CATALOG_FLAGS = {bypass_filters: 1, fast_mover: 2};
@@ -73,7 +76,7 @@ function parseCsv(text) {
 
 function readCatalog(text) {
   var metadata = {}, data = [];
-  text.replace(/^﻿/, '').split(/(?<=\n)/).forEach(function(line) {
+  (text.replace(/^﻿/, '').match(/[^\n]*\n|[^\n]+/g) || []).forEach(function(line) {
     if (line[0] === '#') {
       var at = line.indexOf(':');
       var key = line.slice(1, at < 0 ? 0 : at).trim();
@@ -125,7 +128,20 @@ function pack(parts) {
   return out;
 }
 
-/* Returns {provider, flags, title, shortTitle, blob (byte array), checksum}. */
+/* A reference record: `ref` is "catalogId:index" of an object of a built-in catalog. The number is
+ * the one of a favorite (favorites.js encodeRef); the watch reads everything else from there. */
+function referenceRecord(ref, n) {
+  var match = /^([0-9]{1,5}):([0-9]{1,3})$/.exec(ref);
+  var catalogId = match ? Number(match[1]) : 0, index = match ? Number(match[2]) : 0;
+  if (!catalogId || catalogId > MAX_BUILTIN_ID || index > MAX_REFERENCE_INDEX) {
+    throw new Error('invalid reference ' + ref + ' in row ' + (n + 1));
+  }
+  return pack([[4, catalogId + index * 0x8000], [4, 0], [4, 0], [2, 0], [1, 0], [1, REFERENCE], [4, 0]]);
+}
+
+/* A fixed catalog may have a `ref` column, which tools/build_catalogs.py does not know (phone lists
+ * only): a row with a value there is a reference and its other columns are ignored.
+ * Returns {provider, flags, title, shortTitle, blob (byte array), checksum}. */
 function encodeCatalog(text) {
   var parsed = readCatalog(text), metadata = parsed.metadata, rows = parsed.rows;
   var strings = [0], offsets = {'': 0};
@@ -157,6 +173,14 @@ function encodeCatalog(text) {
   var fixed = metadata.provider === 'fixed';
   var records = [], seen = {};
   rows.forEach(function(row, n) {
+    var ref = (row.ref || '').trim();
+    if (ref) {
+      if (!fixed) throw new Error('only a fixed catalog can hold references');
+      if (seen['ref ' + ref]) throw new Error('duplicate reference ' + ref);
+      seen['ref ' + ref] = true;
+      records = records.concat(referenceRecord(ref, n));
+      return;
+    }
     var id = (row.id || '').trim(), name = (row.name || '').trim();
     if (utf8(id).length > 31 || utf8(name).length > 63) throw new Error('ID or name too long in row ' + (n + 1));
     if (OBJECT_TYPE_LABELS.indexOf(name.toLowerCase()) !== -1) {
@@ -205,4 +229,5 @@ function encodeCatalog(text) {
           shortTitle: metadata.short_title, blob: blob, checksum: fnv1a(blob)};
 }
 
-module.exports = {encodeCatalog: encodeCatalog, fnv1a: fnv1a, utf8: utf8};
+module.exports = {encodeCatalog: encodeCatalog, fnv1a: fnv1a, utf8: utf8,
+                  OBJECT_TYPES: OBJECT_TYPES, OBJECT_TYPE_LABELS: OBJECT_TYPE_LABELS};

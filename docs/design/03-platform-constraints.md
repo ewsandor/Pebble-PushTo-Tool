@@ -135,6 +135,17 @@ disabled by default there. The flashlight is turned off (`light_enable(false)`) 
     coordinates (shown when GPS is off) and the GPS refresh note (shown when it is on), the NGC/IC
     list and the satellite items. The Satellites help text also shows only while its toggle is on.
     Clay still saves hidden items, so their values return with the toggle.
+  * **Links.** The settings page can load only the declared `Internet` domains, so a plain link to
+    another site does not open. The custom lists guide link calls `Pebble.openUrl` on the page
+    instead: the Pebble app shows the address and opens it in the phone's browser, with no permission.
+    A Pebble app without that function follows the link. Unverified on a phone.
+  * **User text on the page.** `Clay.generateUrl()` writes settings, config, components and
+    `userData` unescaped into the page script with `String.replace`, so `</script>` or `$&` in a
+    value breaks the page. The custom-list name and text are percent-encoded in both directions
+    (custom components, `list_fields.js`), and user text is shown with `textContent` only. The
+    page needs no permission for **Choose file** (a file input and `FileReader`); whether the
+    Pebble app's web view opens a file chooser is unverified on a phone. The page is a data URI
+    and its answer a URL; four full lists make both large, which is unverified on a phone too.
 
 ## 3.6 Fonts (UX-3)
 

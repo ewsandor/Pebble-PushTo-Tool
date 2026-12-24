@@ -43,6 +43,22 @@ function parity() {
     /dec_deg/);
 }
 
+function references() {
+  const head = '# title: T\n# short_title: T\n# provider: fixed\nid,ra_deg,dec_deg,type,ref\n';
+  const made = encodeCatalog(head + ',,,,9925:30\nX1,10,20,star,\n,,,,32767:511\n');
+  const record = n => hex(made.blob.slice(20 + n * 20, 40 + n * 20));
+  // 9925 + 30 * 0x8000 = 0x0F26C5, then the reference flag in byte 15; no strings.
+  assert.equal(record(0), 'c5260f00' + '00'.repeat(11) + '02' + '00000000');
+  assert.equal(record(2), 'ffffff00' + '00'.repeat(11) + '02' + '00000000');
+  assert.equal(made.blob[20 + 20 + 15], 0, 'a row without a reference is a normal record');
+  for (const bad of ['0:1', '32768:1', '9925:512', '9925', 'M31', '9925:-1']) {
+    assert.throws(() => encodeCatalog(head + ',,,,' + bad + '\n'), /invalid reference/, bad);
+  }
+  assert.throws(() => encodeCatalog(head + ',,,,9925:30\n,,,,9925:30\n'), /duplicate reference/);
+  assert.throws(() => encodeCatalog('# title: T\n# short_title: T\n# provider: solar_system\n' +
+    'id,kind,index,type,ref\n,,,,9925:30\n'), /only a fixed catalog/);
+}
+
 function harness() {
   const storage = {};
   const sent = [];
@@ -162,6 +178,7 @@ function secondBlob() {
 }
 
 parity();
+references();
 protocol();
 secondBlob();
 console.log('Phone catalog tests passed');
