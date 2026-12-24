@@ -596,7 +596,7 @@ function settingsPageScript() {
 
     // Items that belong to the control above them: no separator line between (Clay draws one above
     // each item). The Advanced items are unrelated settings, so they keep theirs.
-    var joined = ['last-fix-note', 'favorites-add-button', 'favorites-added', 'favorites-add-undo',
+    var joined = ['last-fix-note', 'favorites-shown-note', 'favorites-add-button', 'favorites-added', 'favorites-add-undo',
                   'favorites-add-note'].concat(clayConfig.meta.userData.favoritesAddIds || [],
                                                listJoined);
     REVEALED_BY.forEach(function(rule) {
@@ -625,25 +625,37 @@ function settingsPageScript() {
       update();
     });
 
-    // At least one catalog stays on: put back the box that was just cleared.
+    // At least one catalog, Favorites included, stays on: put back the one just turned off.
     var catalogs = clayConfig.getItemByMessageKey('CATALOGS');
     var note = clayConfig.getItemById('catalogs-note');
+    var favoritesShown = clayConfig.getItemByMessageKey('FAVORITES_SHOWN');
+    var favoritesNote = clayConfig.getItemById('favorites-shown-note');
     var last = catalogs.get().slice();
     var restoring = false;
-    note.hide();
-    catalogs.on('change', function() {
+    var checkShown = function(changed) {
       if (restoring) return;
       var current = catalogs.get();
-      if (current.some(function(on) { return on; })) {
+      var listed = current.some(function(on) { return on; });
+      note.hide();
+      if (favoritesNote) favoritesNote.hide();
+      if (listed || (favoritesShown && favoritesShown.get())) {
         last = current.slice();
-        note.hide();
         return;
       }
       restoring = true;
-      catalogs.set(last.some(function(on) { return on; }) ? last : [true]);
+      if (changed === favoritesShown) {
+        favoritesShown.set(true);
+        favoritesNote.show();
+      } else {
+        catalogs.set(last.some(function(on) { return on; }) ? last : [true]);
+        note.show();
+      }
       restoring = false;
-      note.show();
-    });
+    };
+    note.hide();
+    if (favoritesNote) favoritesNote.hide();
+    catalogs.on('change', function() { checkShown(catalogs); });
+    if (favoritesShown) favoritesShown.on('change', function() { checkShown(favoritesShown); });
 
     // Add favorites: choose a catalog, choose an object, tap Add. Each addition is staged in the
     // hidden FAVORITES_ADD_LIST input ("catalogId:index,..."), which Save returns to the phone.
@@ -840,7 +852,8 @@ function showSettings() {
       ngc: !!ngc,
       lists: lists ? listsModule.LIST_COUNT : 0
     });
-    stored.CATALOGS = catalogCredits.map(function(credit) { return catalogShown(credit.id); });
+    stored.CATALOGS = listedCredits().map(function(credit) { return catalogShown(credit.id); });
+    stored.FAVORITES_SHOWN = catalogShown(favoritesModule.CATALOG_ID);
     // The page keeps no memory of what was ticked or chosen: Clay saves every value it gets back
     // and would restore it, so the list is all ticked and the add pickers are back on "None".
     stored.FAVORITES = favorites.pageItems().map(function() { return true; });
@@ -899,16 +912,27 @@ function applyChanges(changes) {
   }
 }
 
-/* New choices for every catalog, or null if the page value is unusable, unchanged, or would
- * hide every catalog. */
-function catalogChoicesFromPage(entry) {
+/* The catalogs of the checkbox list: all but Favorites, which has a switch in its own section. */
+function listedCredits() {
+  return catalogCredits.filter(function(credit) { return credit.id !== favoritesModule.CATALOG_ID; });
+}
+
+/* New choices for every catalog from the checkbox list and the Favorites switch, or null if the
+ * page value is unusable, unchanged, or would hide every catalog. */
+function catalogChoicesFromPage(entry, favoritesEntry) {
   if (!entry || !Array.isArray(entry.value)) return null;
-  var shown = entry.value;
-  if (shown.length !== catalogCredits.length ||
-      !shown.every(function(on) { return typeof on === 'boolean'; })) {
+  var listed = listedCredits();
+  if (entry.value.length !== listed.length ||
+      !entry.value.every(function(on) { return typeof on === 'boolean'; })) {
     console.log('Ignoring invalid setting: catalogs');
     return null;
   }
+  var shown = catalogCredits.map(function(credit) {
+    var at = listed.indexOf(credit);
+    if (at !== -1) return entry.value[at];
+    return favoritesEntry && typeof favoritesEntry.value === 'boolean' ? favoritesEntry.value :
+      catalogShown(credit.id);
+  });
   if (!shown.some(function(on) { return on; })) {
     console.log('Ignoring catalog choices that would hide every catalog');
     return null;
@@ -972,7 +996,7 @@ function saveSettingsPage(response) {
     if (!validSetting(name, value)) console.log('Ignoring invalid setting: ' + name);
     else if (JSON.stringify(value) !== JSON.stringify(settings[name])) changes[name] = value;
   });
-  var catalogChange = catalogChoicesFromPage(values.CATALOGS);
+  var catalogChange = catalogChoicesFromPage(values.CATALOGS, values.FAVORITES_SHOWN);
   if (catalogChange) changes.catalogs = catalogChange;
   // The checkbox list follows the sort order the page was opened with, so it is applied before
   // the new order takes effect (applyChanges). The watch gets a list only if its view changed.

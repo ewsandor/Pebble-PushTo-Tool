@@ -159,7 +159,7 @@ in `wscript`).
   separately.
 * `FAV_REQUEST`: `FAV_LIST` with the first `limit` entries, as references from the current index;
   an empty list is the single byte `[0]`.
-* Clay (§10.1): a Favorites section, in this order: **Sort by**, the entries with checkboxes
+* Clay (§10.1): a Favorites section, in this order: **Show on watch**, **Sort by**, the entries with checkboxes
   (unchecking and saving removes them) or an empty note, the add controls, and a note when the list
   is longer than the watch's limit.
   * **Sort by** (`FAVORITES_SORT`, phone-only setting `favoritesSort`, not sent to the watch as a

@@ -2,6 +2,7 @@
 'use strict';
 
 var appMetadata = require('../../package.json');
+var favoritesModule = require('./favorites');
 var appVersion = appMetadata.version;
 var appName = appMetadata.pebble.displayName;
 
@@ -87,7 +88,13 @@ function buildConfig(page) {
   );
   var config = [{type: 'heading', defaultValue: appName}];
   if (page.notice) config.push({type: 'text', defaultValue: page.notice});
-  var catalogs = page.catalogCredits || [];
+  var favoritesCredit = null;
+  // Favorites has its own switch, in its section.
+  var catalogs = (page.catalogCredits || []).filter(function(credit) {
+    if (credit.id !== favoritesModule.CATALOG_ID) return true;
+    favoritesCredit = credit;
+    return false;
+  });
   var catalogItems = [
     {type: 'heading', defaultValue: 'Catalogs'},
     {type: 'checkboxgroup', messageKey: 'CATALOGS', label: 'Enabled catalogs',
@@ -121,10 +128,17 @@ function buildConfig(page) {
   }
   var favorites = page.favorites || [];
   var favoritesItems = [
-    {type: 'heading', defaultValue: 'Favorites'},
-    {type: 'select', messageKey: 'FAVORITES_SORT', label: 'Sort by',
-     options: options([[0, 'Order added'], [1, 'Catalog'], [2, 'Name']])}
+    {type: 'heading', defaultValue: 'Favorites'}
   ];
+  if (favoritesCredit) {
+    favoritesItems.push(
+      {type: 'toggle', messageKey: 'FAVORITES_SHOWN', label: 'Show on watch',
+       defaultValue: favoritesCredit.default_shown !== false},
+      note('favorites-shown-note', 'At least one catalog must stay on.')
+    );
+  }
+  favoritesItems.push({type: 'select', messageKey: 'FAVORITES_SORT', label: 'Sort by',
+                       options: options([[0, 'Order added'], [1, 'Catalog'], [2, 'Name']])});
   if (favorites.length) {
     favoritesItems.push({
       type: 'checkboxgroup', messageKey: 'FAVORITES', label: 'Uncheck to remove',

@@ -992,6 +992,13 @@ async function main() {
   assert.match(list, /"label":"Enabled catalogs"/);
   assert.match(list, /"options":\["Test catalog","Hidden by default","Another"\]/);
   assert.match(list, /"defaultValue":\[true,false,true\]/);
+  // Favorites is a switch in its own section, not a checkbox.
+  const favoritesCredit = {id: require('../../src/pkjs/favorites').CATALOG_ID, title: 'Favorites'};
+  const switched = buildConfig({platform: 'emery', catalogCredits: TEST_CREDITS.concat([favoritesCredit])})
+    .filter(item => item.type === 'section').map(section => section.items);
+  assert.equal(switched[0][1].options.length, 3);
+  assert.deepEqual([switched[1][1].type, switched[1][1].messageKey, switched[1][1].defaultValue],
+                   ['toggle', 'FAVORITES_SHOWN', true]);
   const sections = layout.filter(item => item.type === 'section');
   const keysIn = name => JSON.stringify(sections.find(section =>
     section.items[0].defaultValue === name).items);
@@ -1081,6 +1088,42 @@ async function main() {
   boxes.toggleBox(1);
   assert.deepEqual(boxes.get(), [false, true, true]);
   assert.equal(note.visible, false);
+
+  // Favorites counts as a catalog: with it on every box can be cleared, and with every box clear
+  // its switch goes back on.
+  const both = fakePage([true, false], false);
+  both.items.FAVORITES_SHOWN = new both.Item(true);
+  both.items['favorites-shown-note'] = new both.Item('');
+  shown.customFn.call(both.config);
+  both.build();
+  const notes = () => [both.items['catalogs-note'].visible, both.items['favorites-shown-note'].visible];
+  assert.deepEqual(notes(), [false, false]);
+  both.items.CATALOGS.toggleBox(0);
+  assert.deepEqual([both.items.CATALOGS.get(), notes()], [[false, false], [false, false]]);
+  both.items.FAVORITES_SHOWN.set(false);
+  assert.deepEqual([both.items.FAVORITES_SHOWN.get(), notes()], [true, [false, true]]);
+  both.items.CATALOGS.toggleBox(1);
+  both.items.FAVORITES_SHOWN.set(false);
+  assert.deepEqual([both.items.FAVORITES_SHOWN.get(), notes()], [false, [false, false]]);
+  both.items.CATALOGS.toggleBox(1);
+  assert.deepEqual([both.items.CATALOGS.get(), notes()], [[false, true], [true, false]]);
+
+  // The Favorites switch: its own page key, the same hidden list and storage as the checkboxes.
+  const favoritesId = require('../../src/pkjs/favorites').CATALOG_ID;
+  const withFavorites = startCompanion({}, TEST_CREDITS.concat(
+    [{id: favoritesId, title: 'Favorites', short_title: 'Favorites', default_shown: true}]));
+  const favoritesPage = await withFavorites.open();
+  assert.deepEqual(Array.from(favoritesPage.settings.CATALOGS), [true, false, true]);
+  assert.equal(favoritesPage.settings.FAVORITES_SHOWN, true);
+  const hiddenIds16 = () => Array.from(withFavorites.sent.at(-1).CFG_HIDDEN_CATALOGS);
+  withFavorites.page({CATALOGS: [true, false, true], FAVORITES_SHOWN: false});
+  assert.deepEqual(hiddenIds16(), [0x34, 0x12, favoritesId & 0xFF, favoritesId >> 8]);
+  assert.equal((await withFavorites.open()).settings.FAVORITES_SHOWN, false);
+  withFavorites.page({CATALOGS: [false, false, false], FAVORITES_SHOWN: true});
+  assert.deepEqual(hiddenIds16(), [100, 0, 0x34, 0x12, 0x2c, 0x01]);
+  const sentCount = withFavorites.sent.length;
+  withFavorites.page({CATALOGS: [false, false, false], FAVORITES_SHOWN: false});
+  assert.equal(withFavorites.sent.length, sentCount, 'something stays on');
 
   // Test hook: a page response with phone catalogs stores them and sends the directory; the
   // watch's request then starts a transfer.
