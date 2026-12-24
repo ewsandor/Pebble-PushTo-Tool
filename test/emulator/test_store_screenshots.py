@@ -29,6 +29,12 @@ class StoreScreenshotTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "exactly one"):
             store.object_index(objects, 0, "not an object")
 
+    def test_screenshot_names_sort_in_listing_order(self):
+        names = [store.screenshot_name("emery", position, scene[0])
+                 for position, scene in enumerate(store.SCENES)]
+        self.assertEqual(names[0], "0-emery-main.png")
+        self.assertEqual(sorted(names), names)
+
     def test_capture_validation_rejects_bad_state_and_weather(self):
         screen = ("0", "0", "0", "Jupiter", "157.2\u00b0", "59.0\u00b0")
         target = (0, 5, store.TIMESTAMP + 5)
