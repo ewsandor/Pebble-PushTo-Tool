@@ -54,6 +54,9 @@ typedef struct {
 
 // FixedRecord.flags bit 0: do not print this object's type label (DESIGN §8.3).
 #define CATALOG_RECORD_TYPE_HIDDEN 0x01
+// Bit 1, phone catalogs only: the record's first 4 bytes are a reference (favorites.h) to an object
+// of a built-in catalog, which is read instead.
+#define CATALOG_RECORD_REFERENCE 0x02
 
 typedef struct {
   char id[32];
@@ -74,7 +77,7 @@ typedef struct {
   // The record's flag, or the source catalog's hidden_types mask.
   bool type_hidden;
   // The source catalog's provider, ID and the object's index there. For an object read through
-  // Favorites these name the source, not Favorites.
+  // Favorites or a reference in a list these name the source.
   uint8_t provider;
   uint16_t source_id;
   uint16_t source_index;
@@ -93,6 +96,13 @@ static inline bool catalog_phone_supported(void) {
 #else
   return false;
 #endif
+}
+
+/* Whether the catalog is a custom list: a fixed one from the phone, not one of the app's own
+ * (NGC/IC). Only lists can hold references. */
+static inline bool catalog_is_list(const Catalog *catalog) {
+  return catalog_phone_supported() && catalog->source == CATALOG_SOURCE_PHONE &&
+         catalog->provider == CATALOG_FIXED && catalog->id < CATALOG_PHONE_ID_RESERVED;
 }
 
 bool catalog_init(void);

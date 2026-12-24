@@ -359,6 +359,9 @@ class CatalogIdTests(unittest.TestCase):
         self.assertEqual([slug for _, slug in entries], legacy)
         self.assertEqual([int(value, 16) for value, _ in entries],
                          [builder.catalog_id(slug) for slug in legacy])
+        script = (ROOT / "src/pkjs/favorites.js").read_text(encoding="utf-8")
+        self.assertEqual(int(re.search(r"var CATALOG_ID = (\d+);", script).group(1)),
+                         builder.catalog_id("favorites"))
 
 
 if __name__ == "__main__":

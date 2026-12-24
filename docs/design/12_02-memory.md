@@ -152,7 +152,7 @@ depth shown in parentheses where it differs):
 | Ephemeris read: `select_click` to `__indirect_call` (from `main`) | 832 B (936 B); 888 B (944 B) | flint; emery |
 | Pass search: `pass_callback` > `prv_bisect` > `prv_sample` > `astro_sgp4_propagate` (top phase `prv_golden` > `prv_sample` is the same depth) | 956 B | emery, gabbro |
 | `pass_start` | 816 B | emery, gabbro |
-| Catalog read: `select_click` to `resource_load_byte_range` (from `main`) | 360 B (464 B); 456 B (512 B) | flint and basalt; emery and gabbro |
+| Catalog read: `select_click` to `resource_load_byte_range` (from `main`) | 360 B (464 B); 480 B (536 B) | flint and basalt; emery and gabbro |
 | Satellite element read: `select_click` to `catalog_extra_read` (from `main`) | 664 B (720 B) | emery, gabbro |
 
 The flint and basalt catalog read chain is `select_click`(0) > `cycle_catalog`(24) >
@@ -183,7 +183,8 @@ Measures that keep frames small on paths under or near the resource reads:
 - Catalog navigation uses shared scratch storage for its candidate and search result.
 - `calculate_error` (80 B) is a separate `noinline` function that runs after the position
   calculation. `favorites.c` has no stack buffer over 4 bytes (entries and changes are static);
-  reading an object through Favorites adds 72-80 B to the catalog read chain. The phone catalog
+  reading an object through Favorites adds 72-80 B to the catalog read chain. A reference record of
+  a phone list (§8.8) uses the same reader, 24 B deeper on emery and gabbro. The phone catalog
   cache reads use one static 128-byte buffer.
 - The satellite path is in `noinline` `calculate_satellite` and `catalog_satellite_position`, so it
   does not add to the ephemeris chain. The `TEST_SGP4` hook is `noinline`: inlined into `tick`, its

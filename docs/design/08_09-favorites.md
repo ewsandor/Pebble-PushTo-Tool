@@ -50,7 +50,8 @@ the source catalog's `hidden_types` (§8.2), as in the source. The Solar System 
 (§7.5) belongs to the Solar System catalog only: a planet read through Favorites is calculated
 each time. A reference to an unknown catalog, to an index past the end, or to Favorites itself
 fails to read (the last would recurse). The source catalog may be hidden: hiding affects Select
-only, and a favorite from a hidden catalog still works.
+only, and a favorite from a hidden catalog still works. `favorites_reference_object()` does the
+reading; custom lists use it for their reference records (§8.8).
 
 **Long-press Up** (§9.9) on the main screen, with an object shown (an empty Favorites only
 shows the hint banner, see Empty state below): a short vibration. An object that cannot be referenced
@@ -86,7 +87,7 @@ from the phone that has entries selects the first favorite.
 
 **Filters.** The catalog has `BYPASS_FILTERS`, so cycling Favorites shows every favorite whatever
 its altitude or magnitude; an object below the horizon shows its (negative) altitude and next
-rise as usual. The Advanced setting "Apply filters to Favorites" (`CFG_FILTER_LISTS`,
+rise as usual. The Advanced setting "Apply filters to Favorites and lists" (`CFG_FILTER_LISTS`,
 default off, §8.6) restores the filters for Favorites. The filter notice (§8.6) and banner are
 not shown in a bypass catalog.
 
@@ -158,7 +159,7 @@ in `wscript`).
   separately.
 * `FAV_REQUEST`: `FAV_LIST` with the first `limit` entries, as references from the current index;
   an empty list is the single byte `[0]`.
-* Clay (§10.1): a Favorites section, in this order: **Sort by**, the entries with checkboxes
+* Clay (§10.1): a Favorites section, in this order: **Show on watch**, **Sort by**, the entries with checkboxes
   (unchecking and saving removes them) or an empty note, the add controls, and a note when the list
   is longer than the watch's limit.
   * **Sort by** (`FAVORITES_SORT`, phone-only setting `favoritesSort`, not sent to the watch as a

@@ -8,6 +8,8 @@
 
 // Catalog IDs from the phone; 1..0x7FFF belong to the built-in pack (§8.3).
 #define CATALOG_PHONE_ID_MIN 0x8000u
+// From here on: the app's own phone catalogs (satellites 0xFFF0, NGC/IC 0xFFF1), not custom lists.
+#define CATALOG_PHONE_ID_RESERVED 0xFFF0u
 #define CATALOG_CHUNK_BYTES 128u
 // A catalog is one blob of records and strings, plus an optional second blob (satellite elements).
 #define CATALOG_BLOBS 2u
@@ -16,9 +18,10 @@
 #define CATALOG_TITLE_BYTES 24u
 
 /* Cache size: phone catalogs exist only on emery and gabbro (1 MB of persist storage, DESIGN
- * §3.8, §8.8). Slot chunks are counted over both blobs of a catalog. */
+ * §3.8, §8.8): four custom lists, the NGC/IC list and the satellites stay cached
+ * together. Slot chunks are counted over both blobs of a catalog. */
 #if !defined(CATALOG_CACHE_SLOTS)
-#define CATALOG_CACHE_SLOTS 4u
+#define CATALOG_CACHE_SLOTS 6u
 #endif
 #if !defined(CATALOG_CACHE_CHUNKS)
 #define CATALOG_CACHE_CHUNKS 128u

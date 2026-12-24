@@ -22,16 +22,30 @@ function csvField(text) {
   return '"' + String(text).replace(/"/g, '""') + '"';
 }
 
+/* The record of NGC or IC `number` in ngc.json, or null. */
+function record(data, prefix, number) {
+  var text = data[prefix.toLowerCase()];
+  if (number < 1 || number * RECORD_SIZE > text.length) return null;
+  var found = text.substr((number - 1) * RECORD_SIZE, RECORD_SIZE);
+  return found.charAt(0) === '-' ? null : found;
+}
+
+/* The object `prefix` ("NGC" or "IC") `number`: {id, name, ra, dec (degrees), mag (undefined if
+ * unknown), type, hide ('1' to hide the type, else '')}, or null if there is none. */
+function lookup(data, prefix, number) {
+  var found = record(data, prefix, number);
+  if (!found) return null;
+  var value = function(at, size) { return parseInt(found.substr(at, size), 36); };
+  var id = prefix + ' ' + number, kind = value(11, 1);
+  return {id: id, name: data.names[id] || '', ra: value(0, 4) / 1000,
+          dec: (value(4, 4) - 90000) / 1000,
+          mag: found.substr(8, 3) === 'zzz' ? undefined : (value(8, 3) - MAGNITUDE_OFFSET) / 100,
+          type: data.types[kind % TYPE_HIDDEN_BIT], hide: kind >= TYPE_HIDDEN_BIT ? '1' : ''};
+}
+
 /* services: {data: ngc.json, catalogs: createPhoneCatalogs(), log(text)} */
 function createNgc(services) {
   var data = services.data;
-
-  function record(prefix, number) {
-    var text = data[prefix.toLowerCase()];
-    if (number < 1 || number * RECORD_SIZE > text.length) return null;
-    var found = text.substr((number - 1) * RECORD_SIZE, RECORD_SIZE);
-    return found.charAt(0) === '-' ? null : found;
-  }
 
   /* "ngc7331, IC 434, 891" to ["NGC 7331", "IC 434", "NGC 891"]: a bare number is NGC. Entries
    * that are invalid, unknown or repeated are dropped, and the first MAX_OBJECTS are kept. */
@@ -42,7 +56,7 @@ function createNgc(services) {
       if (!match || ids.length >= MAX_OBJECTS) return;
       var prefix = (match[1] || 'NGC').toUpperCase(), number = Number(match[2]);
       var id = prefix + ' ' + number;
-      if (record(prefix, number) && ids.indexOf(id) === -1) ids.push(id);
+      if (record(data, prefix, number) && ids.indexOf(id) === -1) ids.push(id);
     });
     return ids;
   }
@@ -52,14 +66,10 @@ function createNgc(services) {
     var rows = [];
     ids.forEach(function(id) {
       var parts = id.split(' ');
-      var found = record(parts[0], Number(parts[1]));
+      var found = lookup(data, parts[0], Number(parts[1]));
       if (!found) return;
-      var number = function(at, size) { return parseInt(found.substr(at, size), 36); };
-      var magnitude = found.substr(8, 3), kind = number(11, 1);
-      rows.push([id, csvField(data.names[id] || ''), number(0, 4) / 1000,
-                 (number(4, 4) - 90000) / 1000,
-                 magnitude === 'zzz' ? '' : (number(8, 3) - MAGNITUDE_OFFSET) / 100,
-                 data.types[kind % TYPE_HIDDEN_BIT], kind >= TYPE_HIDDEN_BIT ? '1' : ''].join(','));
+      rows.push([id, csvField(found.name), found.ra, found.dec,
+                 found.mag === undefined ? '' : found.mag, found.type, found.hide].join(','));
     });
     if (!rows.length) return null;
     return ['# title: ' + TITLE, '# short_title: ' + TITLE, '# provider: fixed',
@@ -86,4 +96,4 @@ function createNgc(services) {
 }
 
 module.exports = {createNgc: createNgc, validIdList: validIdList, CATALOG_ID: CATALOG_ID,
-                  MAX_OBJECTS: MAX_OBJECTS};
+                  lookup: lookup, MAX_OBJECTS: MAX_OBJECTS};

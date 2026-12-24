@@ -27,6 +27,9 @@ See [limitations](#limitations-and-open-issues) before using it.
   up to 100 NGC or IC objects in the phone settings, for example
   `NGC 7331, IC 434`, and they appear on the watch as the NGC/IC
   catalog. The phone app holds the whole catalog.
+- Custom lists (Pebble Time 2 and Round 2 only): paste or load up to four lists
+  of your own in the phone settings, and they appear on the watch as catalogs.
+  See [Custom lists](#custom-lists).
 - Satellites (Pebble Time 2 and Round 2 only, off by default): when turned on in
   the phone settings, the phone downloads orbital elements for a list of NORAD
   catalog numbers from [CelesTrak](https://celestrak.org) and sends them to the watch.
@@ -80,13 +83,15 @@ System positions can take a moment on older watches; the banner then shows `...`
 until the next object is ready.
 
 Favorites is a catalog like the others: Select reaches it after the last
-built-in catalog, and it can be turned off under **Catalogs**. When empty, it
+built-in catalog, and **Show on watch** in its section turns it off. When empty, it
 shows "Hold Up to add objects" ("Hold Up to add" where that does not fit).
 Objects in it skip the altitude and magnitude filters; **Apply filters to
-Favorites** under **Advanced** turns them back on. Favorites refer to objects of
+Favorites and lists** under **Advanced** turns them back on. Favorites refer to objects of
 the built-in catalogs only. The settings page has a **Favorites** section, after
 **Catalogs**:
 
+- **Show on watch**: whether Select reaches Favorites. The rest of the section shows
+  while it is on; turning it off keeps your favorites.
 - **Sort by**: order added, catalog or name. The watch gets the list in that
   order.
 - The favorites to uncheck and remove.
@@ -112,6 +117,19 @@ disable it to browse objects below the horizon. On watches with a white
 backlight, the flashlight is disabled by default. The first visit to a catalog
 selects its first matching object; later visits restore the last selection even
 if it no longer passes the filters.
+
+## Custom lists
+
+On Pebble Time 2 and Round 2, the settings page has four **Custom lists** after
+**Favorites**. Turn one on to edit it and show it on the watch after the built-in
+catalogs: it has a name, a text box to paste into (or **Choose file** to load a
+text or CSV file into it) and a status line. Turning a list off removes it from
+the watch and keeps its text on the phone; clearing the text deletes it. The four
+lists start as seasonal samples, all off, which you can change or replace.
+
+The format, its limits and four sample lists (winter, spring, summer and fall
+showpieces) are in the [custom lists guide](https://ewsandor.github.io/Pebble-PushTo-Tool/custom-lists/), which
+the settings page links to.
 
 ## Interface mockups
 
@@ -359,6 +377,8 @@ node test/pkjs/companion.test.js   # includes catalog hiding, upgrade defaults a
 node test/pkjs/catalog_blob.test.js   # phone catalog encoder against the builder
 node test/pkjs/satellites.test.js     # CelesTrak parser, element cache, refresh rules and blob encoders
 node test/pkjs/ngc.test.js            # NGC/IC list parsing, bundled data and the phone catalog
+node test/pkjs/list_parser.test.js    # custom list formats, coordinates and references
+node test/pkjs/lists.test.js          # custom list storage, limits and phone catalogs
 ```
 
 `make -C test/astro` includes the SGP4 satellite propagator (`test_sgp4`, full and
@@ -461,6 +481,10 @@ python3 test/emulator/run.py --tier comprehensive --mode release --platform chal
 `NGC7331, IC 434, 891`, then checks the catalog's three objects, that a
 long Up says they are not supported in Favorites, and that the catalog survives
 an app restart (platforms without phone catalogs get nothing).
+
+`ui-custom-lists` (navigation, sanity) saves the settings page with one custom
+list (an own object, Jupiter and M31), checks the three objects and a restart,
+and turns the list off (platforms without phone catalogs get nothing).
 
 `ui-favorites` (navigation, sanity, every platform) covers the Favorites
 catalog: the empty state, adding and removing with a long Up, the phone's list

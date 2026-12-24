@@ -223,6 +223,9 @@ bool catalog_object(const Catalog *catalog, uint16_t index, CatalogObject *objec
                  catalog->record_size)) {
     return false;
   }
+  if (catalog_is_list(catalog) && (record[15] & CATALOG_RECORD_REFERENCE)) {
+    return favorites_reference_object(bytes_u32(record), object);
+  }
   memset(object, 0, sizeof(*object));
   object->provider = (uint8_t)catalog->provider;
   object->source_id = catalog->id;
