@@ -331,8 +331,8 @@ generated from CSV metadata, the personal/scientific-use notice (§13.2) and the
 ## 9.11 Design mockups
 
 The sheets on this page predate the object type icons (§9.12). These are design mockups (scale 2) with sample values, not captured runtime screenshots. The
-location icon and banner content are illustrative. The emery and gabbro renderings are also shown
-in the [README](../../README.md#interface-mockups). All images use the same scale; the top row
+location icon and banner content are illustrative. The [README](../../README.md#interface-mockups)
+shows emulator screenshots of the current emery and gabbro screens, with the icons. All images use the same scale; the top row
 shows required platforms and the bottom row best-effort platforms. Chalk has no footer or
 temperature (§9.4); aplite is not supported (§3.2).
 
